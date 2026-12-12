@@ -508,7 +508,7 @@ DM_VK_BIND_LOG	developer	Diagnostics			text			both
 DM_VK_BISECT	developer	Diagnostics			text			both						
 DM_VK_BLEND_COPY	developer	Graphics			text			both						
 DM_VK_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only
-DM_VK_CHUNK	developer	Graphics			text		0 with PowerVR's driver, 150 elsewhere	both						
+DM_VK_CHUNK	developer	Graphics			text		50 with PowerVR's driver, 150 elsewhere	both						
 DM_VK_CHUNK_PASS	developer	Graphics			text		0 with PowerVR's driver, 150 elsewhere	both						
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle		On with PowerVR's driver, off elsewhere	game		Game settings > Classic render passes				
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
@@ -806,7 +806,7 @@ DM_VK_SWAP_RB	developer	Diagnostics			text			both
 DM_VK_SYNCLOG	developer	Diagnostics			text			both						
 DM_VK_TABLE_POOL	developer	Memory			text			both						
 DM_VK_TABLE_PREMAKE	developer	Graphics			text			both						
-DM_VK_TBDR_BARRIER	developer	Performance			text		1 with PowerVR's driver, 0 elsewhere	both						
+DM_VK_TBDR_BARRIER	developer	Performance			text			both						
 DM_VK_TBDR_LOAD_DC	developer	Performance			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_TBDR_LOG	developer	Diagnostics			text			both						
 DM_VK_TBDR_STORE_DC	developer	Performance			text		1 with PowerVR's driver, 0 elsewhere	both						

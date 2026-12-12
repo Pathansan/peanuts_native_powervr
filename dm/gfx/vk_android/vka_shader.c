@@ -711,7 +711,7 @@ static uint8_t spv_kill_kind(const uint32_t *w, size_t nw, int has_alpha_test) {
     for (size_t i = 5; i < nw;) {
         uint32_t wc = w[i] >> 16, op = w[i] & 0xffffu;
         if (!wc || i + wc > nw) break;
-        if (op == 71u && wc == 4u && w[i + 2] == 11u && w[i + 3] == DMSH_VK_SPEC_ALPHA_FUNC) spec_id = w[i + 1];
+        if (op == 71u && wc == 4u && w[i + 2] == 1u && w[i + 3] == DMSH_VK_SPEC_ALPHA_FUNC) spec_id = w[i + 1];   // OpDecorate SpecId (1)
         if (op == 4416u || op == 5380u) return 0; // OpTerminateInvocation, OpDemoteToHelperInvocation
         if (op == 252u) { // OpKill
             int is_at = 0;

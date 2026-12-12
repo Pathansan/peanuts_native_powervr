@@ -41,7 +41,7 @@ static struct {
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static APerformanceHintSession *g_s; static int g_state;   // 0 not tried, 1 usable, -1 not available / off
 enum { MAXT = 16 };
-static int32_t g_tid[MAXT]; static int g_nt, g_dirty, g_recreate, g_is_pipe;
+static int32_t g_tid[MAXT]; static uint8_t g_tprio[MAXT]; static int g_nt, g_dirty, g_recreate, g_is_pipe;
 static int g_max_pipe, g_feat_surf, g_feat_auto_cpu, g_feat_auto_gpu, g_auto_cpu, g_auto_gpu;
 static ANativeWindow *g_win;
 static int64_t g_target = 16666667;
@@ -91,7 +91,9 @@ static void session_update(void) {   // g_mu held
             // PEANUTS: bind the ANativeWindow on API 36+ when supported so the platform links GPU work to this surface (DM_VK_ADPF_SURFACE=0 off)
             if (g_win && H.cfg_surfaces && g_feat_surf && VKA_ENV("DM_VK_ADPF_SURFACE", 1)) {
                 ANativeWindow *ws[1] = {g_win};
-                if (!H.cfg_surfaces(c, ws, 1, NULL, 0)) surf = 1;
+                int sr = H.cfg_surfaces(c, ws, 1, NULL, 0);
+                if (!sr) surf = 1;
+                else { static int sn; if (sn++ < 2) VLOG("ADPF setNativeSurfaces failed (%d)", sr); }
             }
             // PEANUTS: optional API 36 automatic timing mode (DM_VK_ADPF_AUTO: 0=manual [default], 1=auto GPU, 2=auto CPU+GPU)
             int am = VKA_ENV("DM_VK_ADPF_AUTO", 0);
@@ -128,8 +130,10 @@ void vka_perf_window(ANativeWindow *w) {
     }
     pthread_mutex_unlock(&g_mu);
 }
-// The calling thread takes part in frames: into the session (once)
-void vka_perf_thread(int nice) {
+// The calling thread takes part in frames: into the session (once).
+// prio=2 for host Vulkan pipeline threads (vk-present, vk-replay, vk-enc, vk-submit),
+// prio=1 for guest threads (dm_perf_time_constraint), so secondary guest workers never evict vk-submit from the 5-thread graphics-pipeline cap.
+static void vka_perf_thread_prio(int nice, uint8_t prio) {
     static __thread int in;
     if (in) return;
     in = 1;
@@ -138,10 +142,15 @@ void vka_perf_thread(int nice) {
     int32_t t = (int32_t)gettid();
     pthread_mutex_lock(&g_mu);
     int k = 0; while (k < g_nt && g_tid[k] != t) k++;
-    if (k == g_nt && g_nt < MAXT) { g_tid[g_nt++] = t; g_dirty = 1; }
+    if (k == g_nt && g_nt < MAXT) {
+        int pos = g_nt;
+        while (pos > 0 && g_tprio[pos - 1] < prio) { g_tid[pos] = g_tid[pos - 1]; g_tprio[pos] = g_tprio[pos - 1]; pos--; }
+        g_tid[pos] = t; g_tprio[pos] = prio; g_nt++; g_dirty = 1;
+    }
     session_update();
     pthread_mutex_unlock(&g_mu);
 }
+void vka_perf_thread(int nice) { vka_perf_thread_prio(nice, 2); }
 // Once per frame, on the thread that presents (mtl_present): the present period the game asked for, and this thread's CPU time since its last present as the work done
 // DM_VK_ADPF_SPAN=p (live; default 0 = off): the reports with GPU time say how long the frame's work took, not how long the frame was shown. Without it the total
 // duration of each report is the wall time between two presents, which is the present period itself: every report reads "exactly on target" whatever the work took
@@ -391,7 +400,7 @@ static void pace_tick(double period_s) {
 // hle_nvn.c's time-constraint request for its acquire / present thread (Apple's THREAD_TIME_CONSTRAINT_POLICY): that thread joins the session, at display priority
 void dm_perf_time_constraint(uint64_t period_ns, uint64_t comp_ns) {
     (void)comp_ns;
-    vka_perf_thread(-8);
+    vka_perf_thread_prio(-8, 1);
     if (!avail()) return;
     pthread_mutex_lock(&g_mu);
     int64_t c_ns = vka_cap_period_clamp((int64_t)period_ns);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
