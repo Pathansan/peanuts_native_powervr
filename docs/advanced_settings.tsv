@@ -490,6 +490,8 @@ DM_USERS	developer	Game			text			both
 DM_USER_IMAGES	developer	Game			text			both						
 DM_VK_ADPF	developer	Graphics			text			both						
 DM_VK_ADPF_AUTO	developer	Graphics			text			both						
+DM_VK_ADPF_BOOST	developer	Performance			text			both						
+DM_VK_ADPF_CPU_FLOOR	developer	Performance			text			both						
 DM_VK_ADPF_GPU	developer	Graphics			text			both						
 DM_VK_ADPF_PIPELINE	developer	Graphics			text			both						
 DM_VK_ADPF_SPAN	developer	Diagnostics			text			both						
@@ -673,7 +675,7 @@ DM_VK_NDSR	developer	Graphics			text			both
 DM_VK_NDSR_INPUT	developer	Graphics			text			both						
 DM_VK_NDSR_SHARP	developer	Graphics			text			both						
 DM_VK_NO_OCCLUSION	developer	Graphics			text			both						
-DM_VK_OCCLUSION	developer	Graphics			text			both						
+DM_VK_OCCLUSION	developer	Graphics			text		0 with PowerVR's driver, 1 elsewhere	both						
 DM_VK_ONE_LANE	developer	Graphics			text		The game profile's one-lane shaders with Qualcomm's driver, none with others	both						
 DM_VK_ONE_LANE_BASE	developer	Graphics			text			both						
 DM_VK_OQ_SPLIT_PASS	developer	Diagnostics			text		1 with Qualcomm's driver when the game profile asks for it, 0 otherwise	both						

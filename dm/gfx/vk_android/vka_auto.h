@@ -52,6 +52,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(p, "DM_VK_CHUNK_PASS", 0, NULL);                                                            // vka_exec.c avoid mid-pass TBDR tile store+reload on PowerVR (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_TBDR_LOAD_DC", 1, NULL);                                                          // vka_draw.c fullscreen LOAD_OP_DONT_CARE on PowerVR TBDR (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_TBDR_STORE_DC", 1, NULL);                                                         // vka_draw.c lookahead STORE_OP_DONT_CARE on PowerVR TBDR (PEANUTS)
+    VKA_AUTO_ADD(p, "DM_VK_OCCLUSION", 0, NULL);                                                             // vka_exec.c avoid PowerVR KickEmptyTileRenderWithOcclusionQuery stall in vkQueueSubmit (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_FF_FIX", 2, NULL);                                                            // vka_shader.c pvr_invert_frontfacing (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_BC_FIX", 1, NULL);                                                            // vka_shader.c pvr_bitcast_roundtrip (PEANUTS)
     VKA_AUTO_ADD(q && in->prof_one_lane, "DM_VK_ONE_LANE", 1, "the profile's subgroup_one_lane");            // vka_shader.c one_lane_env

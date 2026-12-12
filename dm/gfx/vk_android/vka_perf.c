@@ -36,6 +36,8 @@ static struct {
     // API 36: a session made from a creation config, marked as part of the graphics pipeline (the frame's work, CPU and GPU, rather than any thread's); the feature query
     void *(*cfg_create)(void); void (*cfg_release)(void *); void (*cfg_tids)(void *, const int32_t *, size_t); void (*cfg_target)(void *, int64_t); void (*cfg_pipeline)(void *, _Bool);
     int (*cfg_surfaces)(void *, ANativeWindow **, int, void **, int); int (*cfg_auto)(void *, _Bool, _Bool);
+    int (*sess_surfaces)(APerformanceHintSession *, ANativeWindow **, int, void **, int);
+    int (*workload_inc)(APerformanceHintSession *, _Bool, _Bool, const char *);
     int (*create_cfg)(APerformanceHintManager *, void *, APerformanceHintSession **); _Bool (*feature)(int); int (*max_pipe)(APerformanceHintManager *);
 } H;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -61,6 +63,7 @@ static int avail(void) {
     H.cfg_create = dlsym(h, "ASessionCreationConfig_create"); H.cfg_release = dlsym(h, "ASessionCreationConfig_release"); H.cfg_tids = dlsym(h, "ASessionCreationConfig_setTids");
     H.cfg_target = dlsym(h, "ASessionCreationConfig_setTargetWorkDurationNanos"); H.cfg_pipeline = dlsym(h, "ASessionCreationConfig_setGraphicsPipeline");
     H.cfg_surfaces = dlsym(h, "ASessionCreationConfig_setNativeSurfaces"); H.cfg_auto = dlsym(h, "ASessionCreationConfig_setUseAutoTiming");
+    H.sess_surfaces = dlsym(h, "APerformanceHint_setNativeSurfaces"); H.workload_inc = dlsym(h, "APerformanceHint_notifyWorkloadIncrease");
     H.create_cfg = dlsym(h, "APerformanceHint_createSessionUsingConfig"); H.feature = dlsym(h, "APerformanceHint_isFeatureSupported");
     H.max_pipe = dlsym(h, "APerformanceHint_getMaxGraphicsPipelineThreadsCount");
     if (H.max_pipe) g_max_pipe = H.max_pipe(H.get());
@@ -110,6 +113,13 @@ static void session_update(void) {   // g_mu held
         }
     }
     if (!g_s) g_s = H.create(H.get(), g_tid, (size_t)g_nt, g_target);
+    // PEANUTS: if ASessionCreationConfig_setNativeSurfaces did not bind the surface (e.g. returned non-zero on API 36/37), bind on the active session
+    if (g_s && !surf && g_win && H.sess_surfaces && g_feat_surf && VKA_ENV("DM_VK_ADPF_SURFACE", 1)) {
+        ANativeWindow *ws[1] = {g_win};
+        int sr = H.sess_surfaces(g_s, ws, 1, NULL, 0);
+        if (!sr) surf = 1;
+        else { static int sn2; if (sn2++ < 2) VLOG("ADPF session setNativeSurfaces failed (%d)", sr); }
+    }
     if (!g_s) { static int n; if (n++ < 2) VRED("ADPF session of %d threads not made", g_nt); }
     else VLOG("ADPF session%s%s%s: %d threads, target %.2f ms", pipe ? " (graphics pipeline)" : "", surf ? " +surface" : "",
               g_auto_cpu && g_auto_gpu ? " +auto(cpu+gpu)" : g_auto_gpu ? " +auto(gpu)" : "", pipe ? nt_pipe : g_nt, g_target / 1e6);
@@ -122,7 +132,12 @@ void vka_perf_window(ANativeWindow *w) {
         if (w) ANativeWindow_acquire(w);
         ANativeWindow *old = g_win;
         g_win = w;
-        if (H.cfg_surfaces && g_feat_surf && VKA_ENV("DM_VK_ADPF_SURFACE", 1)) {
+        if (g_win && H.sess_surfaces && g_feat_surf && g_s && VKA_ENV("DM_VK_ADPF_SURFACE", 1)) {
+            ANativeWindow *ws[1] = {g_win};
+            if (H.sess_surfaces(g_s, ws, 1, NULL, 0) != 0) { g_recreate = 1; g_dirty = 1; }
+        } else if (!g_win && H.sess_surfaces && g_feat_surf && g_s && VKA_ENV("DM_VK_ADPF_SURFACE", 1)) {
+            if (H.sess_surfaces(g_s, NULL, 0, NULL, 0) != 0) { g_recreate = 1; g_dirty = 1; session_update(); }
+        } else if (H.cfg_surfaces && g_feat_surf && VKA_ENV("DM_VK_ADPF_SURFACE", 1)) {
             g_recreate = 1; g_dirty = 1;
             if (!w && g_s) session_update();   // detach surface before caller releases old ANativeWindow
         }
@@ -219,12 +234,30 @@ void vka_perf_frame(double period_s) {
     session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
     if (g_s && !(g_auto_cpu && g_auto_gpu)) {
+        int64_t per_ns = period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 33333333ll;
         if (pct && !g_auto_gpu && gpu > 0 && s_total > 0 && s_start > 0) {
             if (s_total < gpu) s_total = gpu;
             if (s_total < cpu_work) s_total = cpu_work;
+            // PEANUTS: when a frame's total span approaches or exceeds the frame period (>85%), CPU recording/encoding/submitting
+            // is on the critical path. Reporting only raw cpu_work (<16.7 ms) causes Tensor G5 PowerHAL's CPU PID controller to cap
+            // uclamp.min at 480 (2 GHz mid cores), stretching replay+encoder from 5 ms to 10 ms. Elevate reported CPU duration to
+            // s_total only while near/over deadline (DM_VK_ADPF_CPU_FLOOR=0 disables) and notify workload increase (DM_VK_ADPF_BOOST=0 disables).
+            int64_t cpu_rep = cpu_work;
+            int near_miss = s_total > tgt && s_total > (per_ns * 85) / 100;
+            if (near_miss && VKA_ENV("DM_VK_ADPF_CPU_FLOOR", 1) && cpu_rep < s_total) cpu_rep = s_total;
+            if (near_miss && H.workload_inc && VKA_ENV("DM_VK_ADPF_BOOST", 1)) {
+                static __thread int64_t last_inc;
+                if (!last_inc || w - last_inc >= 500000000ll) {
+                    last_inc = w;
+                    int wr = H.workload_inc(g_s, 1, 1, "frame");
+                    static int wl;
+                    if (!wr && !wl++) VLOG("ADPF: notifyWorkloadIncrease(cpu=1, gpu=1) active");
+                    else if (wr && wr != 16 && wl++ < 3) VLOG("ADPF: notifyWorkloadIncrease failed (%d)", wr);
+                }
+            }
             static void *wd; if (!wd) wd = H.wd_create();
-            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, cpu_work); H.wd_gpu(wd, gpu);
-                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, CPU %.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, cpu_work / 1e6, gpu / 1e6, tgt / 1e6, pct); }
+            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, cpu_rep); H.wd_gpu(wd, gpu);
+                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, CPU %.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, cpu_rep / 1e6, gpu / 1e6, tgt / 1e6, pct); }
         } else if (!g_auto_gpu && gpu > 0 && w0 && w > w0) {
             int64_t tot = w - w0;
             if (tot < gpu) tot = gpu;

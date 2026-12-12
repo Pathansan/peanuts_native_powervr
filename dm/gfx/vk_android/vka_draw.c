@@ -348,8 +348,8 @@ static VkRenderPass rp_obtain(const rpkey *k) {
         at[na] = (VkAttachmentDescription){0, k->ds, sc, dlop, dsop, slop, ssop, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL};
         dr = (VkAttachmentReference){na++, VK_IMAGE_LAYOUT_GENERAL};
     }
-    VkSubpassDescription sd = {0, VK_PIPELINE_BIND_POINT_GRAPHICS, 0, NULL, k->n, cr, NULL, k->ds ? &dr : NULL, 0, NULL};
-    VkRenderPassCreateInfo ci = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = na, .pAttachments = at, .subpassCount = 1, .pSubpasses = &sd};
+    VkSubpassDescription sd = {0, VK_PIPELINE_BIND_POINT_GRAPHICS, 0, NULL, k->n, k->n ? cr : NULL, NULL, k->ds ? &dr : NULL, 0, NULL};
+    VkRenderPassCreateInfo ci = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = na, .pAttachments = na ? at : NULL, .subpassCount = 1, .pSubpasses = &sd};
     VkRenderPass r = VK_NULL_HANDLE; VkResult e = vk.vkCreateRenderPass(V.dev, &ci, NULL, &r);
     if (e) { VRED_ONCE("vkCreateRenderPass %d", e); r = VK_NULL_HANDLE; }
     else {
@@ -388,7 +388,7 @@ static VkFramebuffer fb_obtain(const fbkey *k) {   // (the recording thread only
     VkFramebufferAttachmentImageInfo ai[9];
     for (uint32_t a = 0; a < k->na; a++) ai[a] = (VkFramebufferAttachmentImageInfo){VK_STRUCTURE_TYPE_FRAMEBUFFER_ATTACHMENT_IMAGE_INFO, NULL, k->a[a].fl, k->a[a].u, k->a[a].w, k->a[a].h, k->a[a].nl, k->a[a].nvf, k->a[a].vf};
     VkFramebufferAttachmentsCreateInfo fa = {VK_STRUCTURE_TYPE_FRAMEBUFFER_ATTACHMENTS_CREATE_INFO, NULL, k->na, ai};
-    VkFramebufferCreateInfo ci = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .pNext = &fa, .flags = VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT, .renderPass = k->rp, .attachmentCount = k->na,
+    VkFramebufferCreateInfo ci = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .pNext = k->na ? &fa : NULL, .flags = k->na ? VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT : 0, .renderPass = k->rp, .attachmentCount = k->na,
                                   .width = k->w, .height = k->h, .layers = k->layers};
     VkFramebuffer fb = VK_NULL_HANDLE; VkResult e = vk.vkCreateFramebuffer(V.dev, &ci, NULL, &fb);
     if (e) { VRED_ONCE("vkCreateFramebuffer %d", e); return VK_NULL_HANDLE; }
@@ -793,7 +793,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     R.rast_discard = rd_only;
     if (has_rt) R.rt = *rt; R.has_rt = has_rt;
     R.rsc = rs; R.rsf = rs ? vka_rs_q / 4.0f : 1.0f;   // PEANUTS: (DM_RES_SCALE)
-    int n = has_rt ? (rt->n < 8 ? rt->n : 8) : 0;
+    int n = (!rd_only && has_rt) ? (rt->n < 8 ? rt->n : 8) : 0;
     for (int i = 0; i < n; i++) {
         ca[i] = (VkRenderingAttachmentInfo){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
                                             .loadOp = rd_only ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD,
@@ -840,7 +840,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     }
     R.ncolor = (uint32_t)n;
     VkRenderingAttachmentInfo *dp = NULL, *sp = NULL;
-    if (has_rt && rt->depth) {
+    if (!rd_only && has_rt && rt->depth) {
         vka_img *im = vka_tex_get(rt->depth, g_cb);
         if (im && im->f.kind >= 3 && (im->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) && (!samples || im->samples == samples)) {
             uint32_t lv, l0, nl; rt_range(im, &rt->dview, rt->has_dview, &lv, &l0, &nl);
@@ -862,8 +862,11 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         } else if (im) VRED_ONCE("depth target (format %#x) cannot be a Vulkan depth attachment: drawn without depth", rt->depth->d.format);
     }
     if (w == UINT32_MAX) {   // no attachment at all (rasterizer discard, or targets Vulkan cannot take): the viewport's size, for side effects
-        if (!d->has_vp) { VRED_ONCE("a draw with no render target and no viewport: skipped"); return 0; }
-        w = (uint32_t)fabsf(d->vp[0][2]); h = (uint32_t)fabsf(d->vp[0][3]); if (!w) w = 1; if (!h) h = 1; layers = 1;
+        if (rd_only) { w = 1; h = 1; layers = 1; }
+        else {
+            if (!d->has_vp) { VRED_ONCE("a draw with no render target and no viewport: skipped"); return 0; }
+            w = (uint32_t)fabsf(d->vp[0][2]); h = (uint32_t)fabsf(d->vp[0][3]); if (!w) w = 1; if (!h) h = 1; layers = 1;
+        }
     }
     R.full_w = w; R.full_h = h; R.area_cut = 0;
     uint32_t aw = w, ah = h;
@@ -908,13 +911,13 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
             int any_load = (dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) || (sp && sa.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
             for (int i = 0; !any_load && i < n; i++) if (ca[i].imageView && ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) any_load = 1;
             if (!any_load) { /* already cleared */ }
-            else if (R.rsc || R.layers > 1 || !full_prim || !fs || d->poly.mode != NVN_POLYGON_MODE_FILL || d->poly.cull != NVN_FACE_NONE || d->ms.a2c) { if (tbdr_log) g_tbdr.r_prim++; }
+            else if (R.layers > 1 || !full_prim || !fs || d->poly.mode != NVN_POLYGON_MODE_FILL || d->poly.cull != NVN_FACE_NONE || d->ms.a2c) { if (tbdr_log) g_tbdr.r_prim++; }
             else if (!fs->no_kill) { if (tbdr_log) { if (fs->e->flags & DMSH_VK_F_ALPHA_TEST) g_tbdr.r_ez_at++; else g_tbdr.r_ez++; } }
             else if ((fs->no_kill == 2 || (fs->e->flags & DMSH_VK_F_ALPHA_TEST)) && d->color.alpha_func && d->color.alpha_func != NVN_ALPHA_FUNC_ALWAYS) { if (tbdr_log) g_tbdr.r_at++; }
             else if (!d->has_vp) { if (tbdr_log) g_tbdr.r_vpsc++; }
             else {
-                float vx0 = fminf(d->vp[0][0], d->vp[0][0] + d->vp[0][2]), vy0 = fminf(d->vp[0][1], d->vp[0][1] + d->vp[0][3]);
-                float vx1 = vx0 + fabsf(d->vp[0][2]), vy1 = vy0 + fabsf(d->vp[0][3]);
+                float vx0 = fminf(d->vp[0][0], d->vp[0][0] + d->vp[0][2]) * R.rsf, vy0 = fminf(d->vp[0][1], d->vp[0][1] + d->vp[0][3]) * R.rsf;
+                float vx1 = vx0 + fabsf(d->vp[0][2]) * R.rsf, vy1 = vy0 + fabsf(d->vp[0][3]) * R.rsf;
                 int sc_ok = !has_sc;
                 if (has_sc) {
                     int64_t sx0, sy0, sx1, sy1; rs_sc(sc, R.rsc, &sx0, &sy0, &sx1, &sy1);
