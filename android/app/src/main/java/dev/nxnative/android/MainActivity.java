@@ -404,12 +404,15 @@ public final class MainActivity extends Activity {
         perf.addView(lsfgRow.view);
         Ui.Setting bctRow = new Ui.Setting(this, "🧩", "BCn texture transcode", null).chevron(this);
         bctRow.value(Prefs.BC_TRANSCODE_NAMES[Prefs.bcTranscode(this)]);
-        bctRow.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle("BCn texture transcode")
-                .setSingleChoiceItems(Prefs.BC_TRANSCODE_NAMES, Prefs.bcTranscode(this), (x, w) -> {
-                    Prefs.bcTranscode(this, w);
-                    bctRow.value(Prefs.BC_TRANSCODE_NAMES[w]);
-                    x.dismiss();
-                }).setNegativeButton("Cancel", null).show());
+        bctRow.view.setOnClickListener(v -> {
+            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this).setTitle("BCn texture transcode")
+                    .setSingleChoiceItems(Prefs.BC_TRANSCODE_NAMES, Prefs.bcTranscode(this), (x, w) -> {
+                        Prefs.bcTranscode(this, w);
+                        bctRow.value(Prefs.BC_TRANSCODE_NAMES[w]);
+                        x.dismiss();
+                    }).setNegativeButton("Cancel", null).show();
+            if (dlg.getWindow() != null) PadFocus.watch(dlg.getWindow());
+        });
         perf.addView(bctRow.view);
         TextView hint = Ui.small(this, "A game's own settings (tap its tile) override these.");
         hint.setPadding(dp(4), 0, dp(4), 0);

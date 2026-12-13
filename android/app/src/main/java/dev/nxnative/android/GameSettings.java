@@ -216,13 +216,15 @@ final class GameSettings {
         picture.add(new Ui.Setting(a, "📼", "CRT filter", v -> crt(a, g, again)).value(CrtFilter.label(CrtFilter.mode(a, id))).chevron(a));   // PEANUTS: CrtFilter
         if (!aspects(prof).isEmpty())   // a profile with a native aspect mod (game.tsv variant rows labelled w:h)
             picture.add(new Ui.Setting(a, "🔳", "Aspect ratio", v -> aspect(a, g, again)).value(aspectLabel(a, id)).chevron(a));
-        picture.add(new Ui.Setting(a, "🧩", "BCn texture transcode", v -> new PadFocus.Builder(a).setTitle("BCn texture transcode · " + g.name)
-                .setSingleChoiceItems(Prefs.BC_TRANSCODE_NAMES, Prefs.bcTranscode(a, id), (x, w) -> {
-                    Prefs.bcTranscode(a, id, w);
-                    x.dismiss();
-                    again.run();
-                }).setNegativeButton("Cancel", null).show())
-                .value(Prefs.BC_TRANSCODE_NAMES[Prefs.bcTranscode(a, id)]).chevron(a));
+        picture.add(new Ui.Setting(a, "🧩", "BCn texture transcode", v -> {
+            AlertDialog dlg = new AlertDialog.Builder(a).setTitle("BCn texture transcode · " + g.name)
+                    .setSingleChoiceItems(Prefs.BC_TRANSCODE_NAMES, Prefs.bcTranscode(a, id), (x, w) -> {
+                        Prefs.bcTranscode(a, id, w);
+                        x.dismiss();
+                        again.run();
+                    }).setNegativeButton("Cancel", null).show();
+            if (dlg.getWindow() != null) PadFocus.watch(dlg.getWindow());
+        }).value(Prefs.BC_TRANSCODE_NAMES[Prefs.bcTranscode(a, id)]).chevron(a));
 
         // ---- Speed ----
         Ui.Setting cap = speed.add(track(recRows, Recommend.FPS_CAP, new Ui.Setting(a, "⏱️", "Frame rate cap", v -> cap(a, g, again)).value(capLabel(a, id)).chevron(a)));
