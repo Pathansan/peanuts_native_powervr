@@ -58,14 +58,13 @@ public final class BuildLogUi {
     private static void share(Activity a, String titleId, String name, String gameName) {
         Context app = a.getApplicationContext();
         String shown = gameName != null && !gameName.isEmpty() ? gameName : String.valueOf(titleId);
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
+        Sheet.Body box = new Sheet.Body(a);
         ProgressBar bar = Strip.card(a);
         bar.setIndeterminate(true);
-        PUi.add(box, bar, 12);
+        box.group(bar);
         TextView text = PUi.body(a, "");
         text.setVisibility(View.GONE);
-        PUi.add(box, text, 4);
+        box.add(text, 0);   // in the bar's place: the bar goes when it shows
         AlertDialog d = PUi.sheet(a, "Build log of " + shown, box).setPositiveButton("Share", null).setNeutralButton("Save to a folder", null).setNegativeButton("Cancel", null).show();
         Button share = d.getButton(AlertDialog.BUTTON_POSITIVE), save = d.getButton(AlertDialog.BUTTON_NEUTRAL);
         share.setEnabled(false);
@@ -120,7 +119,7 @@ public final class BuildLogUi {
             a.startActivity(chooser, onThisDisplay(a));
         } catch (ActivityNotFoundException | SecurityException e) {
             Log.w(TAG, "share build log: " + e);
-            new AlertDialog.Builder(a).setMessage("No app on this phone can share a file. Save it to a folder instead.")
+            new Sheet(a).setMessage("No app on this phone can share a file. Save it to a folder instead.")
                     .setPositiveButton("Save to a folder", (x, w) -> saveTo(a, zip)).setNegativeButton("Cancel", null).show();
         }
     }
@@ -135,7 +134,7 @@ public final class BuildLogUi {
         a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SAVE, zip.getPath()).apply();   // the picker may outlive this process
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE, zip.getName());
         try { a.startActivityForResult(i, REQ_SAVE, onThisDisplay(a)); }
-        catch (ActivityNotFoundException e) { Toast.makeText(a, "This phone has no file picker to save with.", Toast.LENGTH_LONG).show(); }
+        catch (ActivityNotFoundException e) { Toasts.makeText(a, "This phone has no file picker to save with.", Toast.LENGTH_LONG).show(); }
     }
 
     /** The file picker's answer (LibrarySettings.result asks here first); true when it was Save to a folder's */
@@ -160,7 +159,7 @@ public final class BuildLogUi {
                 msg = "The build log was not saved: " + sentence(e.getMessage());
             }
             String fm = msg;
-            MAIN.post(() -> Toast.makeText(app, fm, Toast.LENGTH_LONG).show());
+            MAIN.post(() -> Toasts.makeText(app, fm, Toast.LENGTH_LONG).show());
         }, "peanuts-build-log-save").start();
         return true;
     }
@@ -262,20 +261,19 @@ public final class BuildLogUi {
     /** The worker could not read what Share log needs (no access to a folder, an unreadable file): said, nothing shared */
     private static void notRead(Activity a, Exception e) {
         Log.w(TAG, "share log: " + e);
-        Toast.makeText(a, "The logs could not be read: " + sentence(e.getMessage()), Toast.LENGTH_LONG).show();
+        Toasts.makeText(a, "The logs could not be read: " + sentence(e.getMessage()), Toast.LENGTH_LONG).show();
     }
 
     /** The choice: two rows, the game run and the build, each with its line */
     private static void ask(Activity a, CharSequence title, CharSequence run, Runnable shareRun, CharSequence build, Runnable shareBuild) {
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
+        Sheet.Body box = new Sheet.Body(a);
         AlertDialog[] d = new AlertDialog[1];
         PUi.Setting r = new PUi.Setting(a, "", "Newest game run", v -> { d[0].dismiss(); shareRun.run(); }).value(run).chevron(a);
         Icons.tile((TextView) r.view.getChildAt(0), "log-run");
-        box.addView(r.view);
+        box.row(r.view);
         PUi.Setting b = new PUi.Setting(a, "", "Newest build", v -> { d[0].dismiss(); shareBuild.run(); }).value(build).chevron(a);
         Icons.tile((TextView) b.view.getChildAt(0), "log-build");
-        box.addView(b.view);
+        box.row(b.view);
         d[0] = PUi.sheet(a, title, box).setNegativeButton("Cancel", null).show();
     }
 
@@ -334,7 +332,7 @@ public final class BuildLogUi {
             m.invoke(a, log, digest);
         } catch (ReflectiveOperationException | RuntimeException e) {
             Log.w(TAG, "share log: " + e);
-            Toast.makeText(a, "The log could not be shared from here. Settings › Share log sends it.", Toast.LENGTH_LONG).show();
+            Toasts.makeText(a, "The log could not be shared from here. Settings › Help › Share log sends it.", Toast.LENGTH_LONG).show();
         }
     }
 

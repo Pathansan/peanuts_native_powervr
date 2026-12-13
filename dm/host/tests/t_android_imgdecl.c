@@ -1,4 +1,5 @@
-// PEANUTS: vka_imgdecl.h vkid_spv_scan: a module's storage images at set 0 with their declared VkFormats, the set 1 image left out, a wrong magic word returns 0
+// PEANUTS: vka_imgdecl.h vkid_spv_scan: a module's storage images at set 0 with their declared VkFormats, the set 1 image left out, a wrong magic word returns 0.
+// vkid_float_rule: which integer storage image over a float texture is read as a float image (formatted reads, raw reads of half / 32-bit float texels), which keeps its bits
 #include <stdio.h>
 #include <string.h>
 #include "../../gfx/vk_android/vka_imgdecl.h"
@@ -45,6 +46,35 @@ int main(void) {
     memcpy(bad, mod, sizeof mod);
     bad[0] = 0x07230204u;   // wrong magic
     CHECK(vkid_spv_scan(bad, MOD_N, &t) == 0, "wrong magic returns 0");
+
+    // vkid_float_rule(decl, tex, tex_bytes, decl_views). VkFormat: R32_UINT 98, R32_SINT 99, R32_SFLOAT 100, R32G32_UINT 101, R32G32_SFLOAT 103, R32G32B32A32_UINT 107,
+    // R32G32B32A32_SINT 108, R32G32B32A32_SFLOAT 109, R16G16_SFLOAT 83, R16G16B16A16_SFLOAT 97, R8G8B8A8_UNORM 37, B10G11R11_UFLOAT 122, R16G16B16A16_UNORM 91, R16_SFLOAT 76
+    for (int dv = 0; dv <= 1; dv++) {
+        // a formatted read (R32G32B32A32 declared) of a texel of another size: the floats, whatever the texture's float format (FINAL FANTASY RESONANCE binding 9)
+        CHECK(vkid_float_rule(107, 97, 8, dv) == VKID_F_CAST, "formatted read of RGBA16F (views %d)", dv);
+        CHECK(vkid_float_rule(108, 37, 4, dv) == VKID_F_CAST, "formatted read (sint) of RGBA8 (views %d)", dv);
+        CHECK(vkid_float_rule(107, 122, 4, dv) == VKID_F_CAST, "formatted read of B10G11R11 (views %d)", dv);
+        CHECK(vkid_float_rule(107, 76, 2, dv) == VKID_F_CAST, "formatted read of R16F (views %d)", dv);
+        // a raw read of a texel whose bits only a view in the declared format gives: never floatized (Kirby Star Allies, Ocarina of Time, FIFA 18 image_raw32)
+        CHECK(vkid_float_rule(98, 37, 4, dv) == VKID_F_NONE, "raw R32 of RGBA8 keeps its bits (views %d)", dv);
+        CHECK(vkid_float_rule(98, 122, 4, dv) == VKID_F_NONE, "raw R32 of B10G11R11 keeps its bits (views %d)", dv);
+        CHECK(vkid_float_rule(101, 91, 8, dv) == VKID_F_NONE, "raw R32G32 of RGBA16 UNORM keeps its bits (views %d)", dv);
+        CHECK(vkid_float_rule(98, 97, 8, dv) == VKID_F_NONE, "raw R32 of an 8-byte RGBA16F texel (not its size) (views %d)", dv);
+        CHECK(vkid_float_rule(101, 83, 4, dv) == VKID_F_NONE, "raw R32G32 of a 4-byte RG16F texel (not its size) (views %d)", dv);
+        // nothing declared, or a declared float format, or no plain texel: as before
+        CHECK(vkid_float_rule(0, 97, 8, dv) == VKID_F_NONE, "no declared format (views %d)", dv);
+        CHECK(vkid_float_rule(100, 100, 4, dv) == VKID_F_NONE, "a float declared format (views %d)", dv);
+        CHECK(vkid_float_rule(107, 97, 0, dv) == VKID_F_NONE, "no texel size (views %d)", dv);
+    }
+    // a raw read the size of the texel: its declared-format view gives the bits when views are on; without them the module packs halves / bit-casts 32-bit floats
+    CHECK(vkid_float_rule(101, 97, 8, 1) == VKID_F_NONE, "raw R32G32 of RGBA16F with views: the R32G32_UINT view");
+    CHECK(vkid_float_rule(101, 97, 8, 0) == VKID_F_H4, "raw R32G32 of RGBA16F without views: halves packed");
+    CHECK(vkid_float_rule(98, 83, 4, 0) == VKID_F_H2, "raw R32 of RG16F without views: halves packed");
+    CHECK(vkid_float_rule(98, 100, 4, 0) == VKID_F_CAST, "raw R32 of R32F without views: bit-cast");
+    CHECK(vkid_float_rule(101, 103, 8, 0) == VKID_F_CAST, "raw R32G32 of RG32F without views: bit-cast");
+    CHECK(vkid_float_rule(107, 109, 16, 0) == VKID_F_CAST, "raw R32G32B32A32 of RGBA32F without views: bit-cast");
+    CHECK(vkid_float_rule(107, 109, 16, 1) == VKID_F_NONE, "R32G32B32A32 of RGBA32F with views: the R32G32B32A32_UINT view");
+    CHECK(vkid_float_rule(98, 83, 4, 1) == VKID_F_NONE, "raw R32 of RG16F with views: the R32_UINT view");
 
     printf("t_android_imgdecl: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;

@@ -67,21 +67,19 @@ public final class FrameStats {
         return 1;
     }
 
-    /** The label colours by group: FPS (and THR, FT, 1%L), GPU, CPU, TEMP (the SoC) and BAT, GAME and RAM, DRV; any other label is grey */
-    public static final int LABEL_FPS = 0xFF7FD4FF, LABEL_GPU = 0xFFA5E37A, LABEL_CPU = 0xFF5FA8FF, LABEL_SOC = 0xFFFF9E5E, LABEL_MEM = 0xFFE58CFF,
-            LABEL_DEFAULT = 0xFFB0B0B0;
-
-    /** The colour of a row's label, by its text (Hud) */
-    public static int labelColor(String label) {
-        switch (label) {
-            case "FPS": case "THR": case "FT": case "1%L": return LABEL_FPS;
-            case "GPU": return LABEL_GPU;
-            case "CPU": return LABEL_CPU;
-            case "TEMP": case "BAT": return LABEL_SOC;
-            case "GAME": case "RAM": return LABEL_MEM;
-            default: return LABEL_DEFAULT;
-        }
+    /**
+     * The 1% low's: 0 down to 75 % of the target's rate, 2 at half of it or below, else 1. Looser than {@link #level}, as the 1% low is always below the average
+     * and would read orange through smooth play
+     */
+    public static int lowLevel(float fps, float target) {
+        float pace = 1000f / target;
+        if (fps >= pace * 0.75f) return 0;
+        if (fps <= pace * 0.5f) return 2;
+        return 1;
     }
+
+    /** The frame rate's blue (the bottom screen's FPS slider, StatsView) */
+    public static final int LABEL_FPS = 0xFF7FD4FF;
 
     /** BAT's status from the battery temperature: 0 up to 42 °C, 1 (yellow) above 42, 2 (red) above 45; no reading (NaN) is 0 */
     public static int batteryLevel(float tempC) {
@@ -110,4 +108,24 @@ public final class FrameStats {
     public static int bucketOf(char c) { return Math.max(0, c - 'A') % BUCKETS; }
 
     public static int levelOf(char c) { return Math.min(2, Math.max(0, c - 'A') / BUCKETS); }
+
+    /** Power draw text (" 5.4W") when unplugged and watts is valid, else "" */
+    public static String powerText(float watts, boolean charging) {
+        return !charging && !Float.isNaN(watts) && watts > 0f ? String.format(java.util.Locale.ROOT, " %.1fW", watts) : "";
+    }
+
+    /** GPU row value: load % and clock (MHz) when available, plus frame time in ms when fresh; empty when nothing is readable */
+    public static String gpuText(float ms, boolean fresh, int busy, int mhz) {
+        StringBuilder b = new StringBuilder();
+        if (busy >= 0) b.append(busy).append('%');
+        if (mhz > 0) {
+            if (b.length() > 0) b.append(' ');
+            b.append(mhz).append('M');
+        }
+        if (fresh && ms >= 0f) {
+            if (b.length() > 0) b.append(' ').append(String.format(java.util.Locale.ROOT, "%.1fms", ms));
+            else b.append(String.format(java.util.Locale.ROOT, "%.1f ms", ms));
+        }
+        return b.toString();
+    }
 }

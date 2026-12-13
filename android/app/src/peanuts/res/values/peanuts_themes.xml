@@ -191,6 +191,24 @@
         <item name="pnWarnTint">#FF2F2A16</item>
     </style>
 
+    <!-- Lens: a deep ink ground with pools of coloured light, clear glass panels (ThemeParts.GLASS), pearl buttons, a sky-blue focus -->
+    <style name="PeanutsColors.Glass" parent="">
+        <item name="pnBg">#FF070A14</item>
+        <item name="pnCard">#FF161C30</item>
+        <item name="pnCardStroke">#FF2E3757</item>
+        <item name="pnTint">#FF222A47</item>
+        <item name="pnBanana">#FFEAF2FF</item>
+        <item name="pnBananaDeep">#FFB9D4FF</item>
+        <item name="pnOnBanana">#FF0B1430</item>
+        <item name="pnText">#FFF5F8FF</item>
+        <item name="pnText2">#FFCDD5EC</item>
+        <item name="pnAccent">#FF9CCFFF</item>
+        <item name="pnLeaf">#FF7FE3B0</item>
+        <item name="pnOnLeaf">#FF06261A</item>
+        <item name="pnDanger">#FFFF8FA0</item>
+        <item name="pnDangerTint">#FF3A1626</item>
+        <item name="pnWarnTint">#FF33291A</item>
+    </style>
     <!-- Game art: neutral greys under any cover, and the app's yellow (an accent taken from a cover would not be readable on every game) -->
     <style name="PeanutsColors.GameArt" parent="">
         <item name="pnBg">#FF0E0D0C</item>

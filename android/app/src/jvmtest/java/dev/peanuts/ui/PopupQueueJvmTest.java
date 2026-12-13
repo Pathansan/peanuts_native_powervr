@@ -127,6 +127,129 @@ public final class PopupQueueJvmTest {
         String nar = PopupQueue.wrap("aaaa bbbb cccc dddd eeee ffff gggg hhhh", 380, w);   // 390 wide: the first line at most three quarters
         yes(nar.indexOf('\n') * 10 <= 390 * 0.75 && nar.length() - nar.indexOf('\n') - 1 >= 39 / 4, nar);
         eq("Supercalifragilistic", PopupQueue.wrap("Supercalifragilistic", 100, w));   // no space: the view breaks it
+
+        // a second line comes along, and the same key takes both: no second line left over
+        q = new PopupQueue();
+        q.push(Kind.INFO, "Kai joined", "4 of 8 players in your room", "room", 3000, false, 0);
+        s = q.next(0, 4);
+        eq("4 of 8 players in your room", s.item.line);
+        q.still();
+        same = q.push(Kind.INFO, "Kai left", null, "room", 3000, false, 1000);
+        yes(same == s.item && same.line == null && same.text.equals("Kai left"), "the line goes with the text it belonged to");
+
+        // held: it stays past any time until it is ended, then goes at once; a held one waiting does not come once it is ended
+        q = new PopupQueue();
+        q.push(Kind.WARNING, "Connection lost", "Getting back into Lena's room", "link", 4500, true, 0);
+        s = q.next(0, 4);
+        yes(s.item.held(), "held");
+        q.still();
+        eq(null, q.next(4500 + 2 * M, 4));
+        eq(PopupQueue.HOLD_MS + 2 * M, q.wake());   // a minute at the latest
+        yes(q.end("link", 8000), "ended");
+        s = q.next(8000, 4);
+        yes(!s.in && s.item.text.equals("Connection lost") && !s.item.held(), "it goes now");
+        q.gone(s.item);
+        q.still();
+        yes(q.idle(), "nothing left");
+        q.push(Kind.INFO, "first", null, "x", 3000, false, 0);
+        q.push(Kind.WARNING, "Connection lost", null, "link", 0, true, 0);
+        q.next(0, 1);
+        q.still();
+        yes(q.end("link", 100), "ended while waiting");
+        eq(0, q.waiting());
+        yes(!q.end("nothing", 100), "no pop-up with that key");
+
+        // held, then a timed one with the same key takes its place and goes after its own time
+        q = new PopupQueue();
+        q.push(Kind.WARNING, "Connection lost", "Getting back into Lena's room", "link", 0, true, 0);
+        q.next(0, 4);
+        q.still();
+        same = q.push(Kind.SUCCESS, "Back in Lena's room", null, "link", 3000, false, 7000);
+        yes(same != null && !same.held() && same.kind == Kind.SUCCESS && same.line == null, "turned into the timed one");
+        eq(7000 + 3000 + 2 * M, q.wake());
+        // only small ones stack: a big one (a second line) comes in over the ones on screen, and the next one comes in over it
+        q = new PopupQueue();
+        q.push(Kind.INFO, "a", null, 3000, 0);
+        q.push(Kind.INFO, "b", null, 3000, 0);
+        for (int i = 0; i < 2; i++) { yes(q.next(0, 4).covers.isEmpty(), "small ones stack"); q.still(); }
+        q.push(Kind.INFO, "Kai joined", "4 of 8 players in your room", "room", 3000, false, 1000);
+        s = q.next(1000, 4);
+        yes(s.in && s.item.text.equals("Kai joined") && s.covers.size() == 2 && s.covers.get(0).leaving() && s.covers.get(1).leaving(), "over both");
+        eq(3, q.shown().size());   // the covered ones stay while they fade under it
+        for (Item c : s.covers) q.gone(c);
+        q.still();
+        q.push(Kind.INFO, "c", null, 3000, 1500);
+        s = q.next(1500, 4);
+        yes(s.in && s.covers.size() == 1 && s.covers.get(0).text.equals("Kai joined"), "a small one comes in over the big one too");
+        // One at a time: a big one waits like every other
+        q = new PopupQueue();
+        q.push(Kind.INFO, "a", null, 3000, 0);
+        q.push(Kind.INFO, "Kai joined", "4 of 8 players in your room", null, 3000, false, 0);
+        q.next(0, 1);
+        q.still();
+        eq(null, q.next(100, 1));
+        // a key gives a small one in a stack a second line: the others go
+        q = new PopupQueue();
+        q.push(Kind.INFO, "a", null, 3000, 0);
+        q.push(Kind.INFO, "Kai joined", "room", 3000, 0);
+        for (int i = 0; i < 2; i++) { q.next(0, 4); q.still(); }
+        yes(q.push(Kind.INFO, "Kai joined", "4 of 8 players in your room", "room", 3000, false, 500) != null, "on screen");
+        s = q.next(500, 4);
+        yes(!s.in && s.item.text.equals("a"), "the other one goes");
+
+        // a held one that was covered comes back once the screen is free, with what was left of its minute; never over the one that covered it
+        q = new PopupQueue();
+        q.push(Kind.WARNING, "Connection lost", "Getting back into Lena's room", "link", 0, true, 0);
+        q.next(0, 4);
+        q.still();
+        q.push(Kind.INFO, "Kai left", "3 of 8 players in your room", "room", 3000, false, 1000);
+        s = q.next(1000, 4);
+        eq(1, s.covers.size());
+        eq(1, q.waiting());
+        q.gone(s.covers.get(0));
+        q.still();
+        eq(null, q.next(2000, 4));
+        s = q.next(4000 + 2 * M, 4);
+        yes(!s.in && s.item.text.equals("Kai left"), "the one over it goes after its time");
+        q.gone(s.item);
+        q.still();
+        s = q.next(4000 + 3 * M, 4);
+        yes(s.in && s.item.text.equals("Connection lost") && s.item.held() && s.covers.isEmpty(), "back");
+        q.still();
+        eq(4000 + 3 * M + PopupQueue.HOLD_MS - 1000 + 2 * M, q.wake());
+        // its result does not wait: the same key comes in at once, over the one on screen
+        q = new PopupQueue();
+        q.push(Kind.WARNING, "Connection lost", "Getting back into Lena's room", "link", 0, true, 0);
+        q.next(0, 4);
+        q.still();
+        q.push(Kind.INFO, "Kai left", "3 of 8 players in your room", "room", 3000, false, 1000);
+        s = q.next(1000, 4);
+        q.gone(s.covers.get(0));
+        q.still();
+        eq(null, q.push(Kind.SUCCESS, "Back in Lena's room", null, "link", 3000, false, 2000));
+        s = q.next(2000, 4);
+        yes(s.in && s.item.text.equals("Back in Lena's room") && !s.item.held() && s.covers.size() == 1, "the result comes in over Kai left");
+        // ended while it waits to come back: it does not come
+        q = new PopupQueue();
+        q.push(Kind.WARNING, "Connection lost", "Getting back into Lena's room", "link", 0, true, 0);
+        q.next(0, 4);
+        q.still();
+        q.push(Kind.INFO, "Kai left", "3 of 8 players in your room", "room", 3000, false, 1000);
+        s = q.next(1000, 4);
+        q.gone(s.covers.get(0));
+        q.still();
+        yes(q.end("link", 1500), "ended");
+        eq(0, q.waiting());
+        // Settings' samples: one at a time plays one; more at once plays that many and one more, which waits its turn
+        eq(1, PopupQueue.samples(1, 4));
+        eq(3, PopupQueue.samples(2, 4));
+        eq(5, PopupQueue.samples(4, 4));
+        eq(5, PopupQueue.samples(6, 4));
+        q = new PopupQueue();
+        for (int i = 0; i < PopupQueue.samples(2, 4); i++) q.push(Kind.INFO, "s" + i, "sample" + i, 3000, 0);
+        for (int i = 0; i < 2; i++) { s = q.next(0, 2, x -> false); yes(s != null && s.in, "sample " + i + " comes in"); q.still(); }
+        eq(null, q.next(0, 2, x -> false));
+        eq(1, q.waiting());
         System.out.println("ok");
     }
 }

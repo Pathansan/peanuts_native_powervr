@@ -3,8 +3,8 @@
 
 Base 1.0.0 (`v0`), SDK 14.3.0 (`14_3_0`), Unreal Engine 4.27 (IoStore containers beside `.pak` archives, `FMallocBinned3`), NVN, CRIWARE sound and Sofdec VP9 movies.
 
-<!-- PEANUTS: 60 fps (patches.py) -->
-**Status:** boots and plays battles on Android (tested on Xiaomi `25053PC47I`, Adreno 825, Turnip `Turnip_Adreno_Driver_T30_Mr_Purple_666_` and Qualcomm system driver) at 60 fps (`fps_target 60`, `fps_modes 60`, [`patches.py`](patches.py) bypassing `bUseFixedFrameRate`) with sound, movies and save commits working.
+<!-- PEANUTS: 60 fps (patches.tsv) -->
+**Status:** boots and plays battles on Android (tested on Xiaomi `25053PC47I`, Adreno 825, Turnip `Turnip_Adreno_Driver_T30_Mr_Purple_666_` and Qualcomm system driver) at 60 fps (`fps_target 60`, `fps_modes 60`, [`patches.tsv`](patches.tsv) bypassing `bUseFixedFrameRate`) with sound, movies and save commits working.
 
 ## Builds
 
@@ -34,7 +34,7 @@ With the base NUP, a separate save and Turnip T30, the same APK loaded the v0 li
 <!-- PEANUTS: frame-rate behavior by game version -->
 ## Frame rate
 
-- **Base 1.0.0:** 60 fps (`fps_target 60`, `fps_modes 60`, [`patches.py`](patches.py) on `v0` `main` `764daf48e0d3500e369c1baffa5159d6`).
+- **Base 1.0.0:** 60 fps (`fps_target 60`, `fps_modes 60`, [`patches.tsv`](patches.tsv) on `v0` `main` `764daf48e0d3500e369c1baffa5159d6`).
 - **Update 2.0.76:** The build-gated `fpslocker target_f32` profile row writes `GEngine->FixedFrameRate` for `main` `68edafd68c7bc1a1af50b82aac838018`. The game's setter at `main+0x1e1e904` follows the GOT slot at `main+0x8dbfb40` to the global that holds the `GEngine` pointer and writes the rate at `GEngine+0x9c8`. A second build-gated FPSLocker row writes the interval to both copies of Unreal's `rhi.SyncInterval` through the value pointer at `main+0x99ab2e8`. The 60 fps mode uses a one-vsync interval. The v0 code cuts apply to the base build.
 - On the Odin 2 Portal with Turnip T30, a timed 2.0.76 match at the 60 fps target showed the battle clock going from 42 to 26 in 15.93 seconds of wall time. The rebuilt Android host applied the lock from the profile and showed 60 fps in active combat with a separate test save. A subsequent full timed match on Planet Namek in that APK reached the victory scene and saved. Combat windows measured 58.9–60.0 fps, and the clock went from 179 to 4 in 182.90 seconds of wall time. Start and victory scenes played, and the audio stream reported zero underruns in 58,000 callbacks between match launch and the result save. The tester confirmed that music and hit effects sounded balanced. A separate Cell Games Arena match at 60 fps matched the sampled introduction shots and Goku victory pose in a PC recording with the same lead fighters. The tester reported smooth playback and no perceptible speed-up in the cinematics they tried. The victory scene's duration and a direct Switch comparison remain unmeasured. With Game owned on the same hardware and stage, the same lead fighters reached the same victory scene at 29.6–30.0 fps. The clock went from 177 to 3 in 177.92 seconds of wall time. The reserve lineup and fight events differed across runs. In one Land of the Kais match, a live switch from 60 to 30 and back to 60 fps gave clock readings of 55 to 44 in 10.992 wall seconds, 40 to 22 in 18.015 seconds, and 18 to 2 in 16.806 seconds, respectively.
 - A Peanuts Native 0.1.9 development APK ran 2.0.76 on the same Odin with Turnip T30. The profile applied 60 fps to Unreal automatically, mounted 12 add-ons, and reused the ABI-compatible shader library with matching profile inputs (14,842 shaders, 23,200 modules). The tester played several DAIMA fighters. The tester also confirmed that selecting Game owned in the in-game Performance menu returned 2.0.76 to 30 fps. The log recorded 58.9–60.1 fps once gameplay was underway (16.6–17.0 ms) and no pipeline creation failures in the sampled interval.

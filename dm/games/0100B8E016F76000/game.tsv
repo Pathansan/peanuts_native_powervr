@@ -43,17 +43,14 @@ fps_target	60
 fps_limit	60
 fps_limit_min	30
 fps_modes	30,40,45,60
-# The renderer subtracts two raw timestamp reports to measure its GPU cost.
-gpu_timestamps	segment
-# The game fills texture storage on the CPU and publishes it with mapped-range flushes.
-tex_flush_upload	on
-# Some title backgrounds are filled after initialization without an NVN flush.
-tex_dirty_upload	on
-# PEANUTS: buffers in the game's 1.3 GiB memory pool (0x405e200000+0x53840000) lie across two of its placed parts that join to 288 to 368 MiB, past the
-# 256 MiB default: they were not joined and their draws were skipped (missing textures, a black box; GitHub issues #394, #651). With 512 a 6 GB phone
-# joined every range (24 joins, the largest 192 MiB in 123 ms, no "not joined" line). DM_VK_PLACE_JOIN_MB still overrides it
-place_join_mb	512
 
 # ---- Shader split ----
 shader_groups	/Enlighten/=enlighten /movie/=movie /sound/=sound /movie_logo/=movielogo
 shader_note	NieR:Automata The End of YoRHa Edition shaders
+
+# PEANUTS: the game's own frame interval and dynamic resolution (README.md, "Frame interval and dynamic resolution"), formerly hle_fpslock.c k_nier_dr: the display
+# object at main+0x192d600 (its first word points to the NVN device, whose +0x9c160 is the present interval; +0x504 is the frame-interval mode, 0: 60 fps, 1: 30 fps)
+fps_lock	98397a10419894652f372d4dc1b6fc2c	interval_mode_u32	@0x192db04	1	0	NieR frame-interval mode
+fps_lock	98397a10419894652f372d4dc1b6fc2c	interval_i32	0x192d600/0x9c160	1	0	NieR frame interval
+# the preset minimum and maximum scale at main+0x128f130; the checks: the scale clamp and the publish branch the rewrite (patches.py) checks, and the two fallback floors it replaces
+drs_floor	98397a10419894652f372d4dc1b6fc2c	@0x128f130	0x3f333333	@0x9c0928=0x1e254c80/@0x9c0938=0x54000489/@0x9c08e8=0x72a7f00c5280000c/@0x9c08f4=0x72a7f00c5280000c	NieR dynamic resolution

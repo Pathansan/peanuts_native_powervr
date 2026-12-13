@@ -66,11 +66,11 @@ final class CheatsUi {
         items.add(a.getString(R.string.cheats_import_file));
         items.add(a.getString(R.string.cheats_export));
         items.add(a.getString(R.string.cheats_import_zip));
-        new PadFocus.Builder(a).setTitle(a.getString(R.string.cheats_files_title) + " · " + g.name).setItems(items.toArray(new String[0]), (d, w) -> {
+        new dev.peanuts.ui.Sheet(a).setTitle(a.getString(R.string.cheats_files_title) + " \u00b7 " + g.name).setItems(items.toArray(new String[0]), (d, w) -> {
             if (w == 0) return;   // the game's own file: nothing to do
             if (w <= imported.size()) {
                 File f = imported.get(w - 1);
-                new PadFocus.Builder(a).setTitle(a.getString(R.string.cheats_remove) + " " + f.getName() + "?")
+                new dev.peanuts.ui.Sheet(a).setTitle(a.getString(R.string.cheats_remove) + " " + f.getName() + "?")
                         .setMessage("Its cheats leave the in-game panel from the next start. The game's own file stays.")
                         .setPositiveButton(a.getString(R.string.cheats_remove), (x, y) -> { Cheats.remove(folder, f.getName()); again.run(); })
                         .setNegativeButton("Cancel", null).show();
@@ -97,7 +97,7 @@ final class CheatsUi {
         try {
             if (request == PICK_FILE) {
                 File kept = Cheats.importFile(folder, read(cr, doc), name(cr, doc), builds);
-                Toast.makeText(a, a.getString(R.string.cheats_imported, kept.getName()), Toast.LENGTH_LONG).show();
+                dev.peanuts.ui.Toasts.makeText(a, a.getString(R.string.cheats_imported, kept.getName()), Toast.LENGTH_LONG).show();
             } else if (request == PICK_ZIP) {
                 Cheats.ZipContent c;
                 try (InputStream in = cr.openInputStream(doc)) {
@@ -107,14 +107,14 @@ final class CheatsUi {
                 int n = Cheats.takeZip(folder, c, builds);
                 if (c.master != null) Prefs.cheats(a, g.titleId, c.master);
                 if (c.on != null) Prefs.cheatsOn(a, g.titleId, c.on);
-                Toast.makeText(a, a.getString(R.string.cheats_zip_done, n), Toast.LENGTH_LONG).show();
+                dev.peanuts.ui.Toasts.makeText(a, a.getString(R.string.cheats_zip_done, n), Toast.LENGTH_LONG).show();
             } else {
                 String build = builds.isEmpty() ? "" : builds.iterator().next();
                 try (OutputStream os = cr.openOutputStream(doc)) {
                     if (os == null) throw new IOException("the place picked cannot be written");
                     Cheats.exportZip(os, g.titleId, build, folder, Prefs.cheats(a, g.titleId), Prefs.cheatsOn(a, g.titleId));
                 }
-                Toast.makeText(a, a.getString(R.string.cheats_exported), Toast.LENGTH_LONG).show();
+                dev.peanuts.ui.Toasts.makeText(a, a.getString(R.string.cheats_exported), Toast.LENGTH_LONG).show();
             }
         } catch (IOException | RuntimeException e) {
             a.error(a.getString(R.string.cheats_refused, e.getMessage()));

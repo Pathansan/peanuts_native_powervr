@@ -95,18 +95,39 @@ int main(void) {
         class G:
             def __init__(self, rows): self.rows = rows
             def values(self, key): return self.rows if key == 'guest_vulkan' else []
+            def builds(self): return {'v589824': {'display': '1.0.38233', 'main': 'aa'}, '0': {'display': '1.0.0', 'main': 'cc'}}
+            def get(self, key, default=None): return 'Hades' if key == 'name' else default
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             self.assertTrue(pack_android.verified_guest_bank(G([['aa']]), out, 'aa'))
-            for rows, main in (([['aa']], 'bb'), ([['aa'], ['aa']], 'aa'), ([['aa', 'bb']], 'aa'), ([['aa']], None)):
+            for rows, main in (([['aa']], 'bb'), ([['aa'], ['aa']], 'aa'), ([['aa', 'bb']], 'aa'), ([['aa']], None), ([['']], '')):
                 with self.assertRaises(pack_android.Error):
                     pack_android.verified_guest_bank(G(rows), out, main)
+        # PEANUTS: another main build (#2184, Hades' base game) is refused with the version the row's build is, which the launcher's card shows
+        self.assertIsNone(pack_android.guest_vulkan_main(G([]), 'bb'))
+        self.assertEqual(pack_android.guest_vulkan_main(G([['aa']]), 'aa'), 'aa')
+        with self.assertRaises(pack_android.Error) as e:
+            pack_android.guest_vulkan_main(G([['aa']]), 'bb')
+        self.assertTrue(str(e.exception).startswith(f'Hades {pack_android.GUEST_VULKAN_ONLY} version 1.0.38233 (v589824); the main build packed here is bb,'), str(e.exception))
+        with self.assertRaises(pack_android.Error) as e:
+            pack_android.guest_vulkan_main(G([['dd']]), 'bb')   # no build row has the row's main: the build is named instead
+        self.assertIn(f'{pack_android.GUEST_VULKAN_ONLY} version of main build dd;', str(e.exception))
+        # it runs before the rewrite (and before --keep-code's checks): the rewrite of Hades' base game took 13 minutes on a phone before the pack refused it
+        src = (Path(__file__).resolve().parents[3] / 'scripts/pack_android.py').read_text(encoding='utf-8')
+        body = src[src.index('def main():'):]
+        early = body.index("guest_vulkan_main(g, ids.get('main'))")
+        self.assertLess(body.index('ids = {m: nso_build_id(srcs[m]) for m in mods}'), early)
+        self.assertLess(early, body.index('if a.keep_code:'))
+        self.assertLess(early, body.index('rewrite(sys.executable, srcs | nros, out'))
         # the Hades profile's row names its v589824 main build
         root = Path(__file__).resolve().parents[3]
         rows = [l.split('\t') for l in (root / 'dm/games/0100535012974000/game.tsv').read_text().splitlines() if l.startswith('guest_vulkan\t')]
         builds = [l for l in (root / 'dm/games/0100535012974000/game.tsv').read_text().splitlines() if l.startswith('build\t')]
         self.assertEqual(len(rows), 1)
         self.assertTrue(any(f'main={rows[0][1]}' in b for b in builds))
+        with self.assertRaises(pack_android.Error) as e:   # PEANUTS: the base game's main of #2184's build log, with the real profile
+            pack_android.guest_vulkan_main(pack_android.game.load('0100535012974000'), 'c7c02b758c0e18407e87f68971d26c7f')
+        self.assertIn(f'Hades {pack_android.GUEST_VULKAN_ONLY} version 1.0.38233 (v589824); ', str(e.exception))
 
     def test_present_frame_limit(self):
         # PEANUTS (Hades): the guest's present waits for the host's frame limit before it holds the window, and a guest Vulkan profile gets the limit rows.
@@ -118,6 +139,21 @@ int main(void) {
         self.assertLess(body.index('dm_fps_lock_tick();'), body.index('vka_guest_begin_wsi('))
         rows = dict(l.split('\t', 1) for l in (root / 'dm/games/0100535012974000/game.tsv').read_text().splitlines() if l and not l.startswith('#') and '\t' in l)
         self.assertEqual(rows.get('fps_limit'), '60')
+
+    def test_swapchain_minimum_for_the_guest(self):
+        # The guest is told a minimum of at most 3 images (Android 15 and later surfaces say 4), gets its images in turn, and each present
+        # goes to the Android image its acquire took: an Android swapchain with more images never hands the guest an index past its own.
+        src = (Path(__file__).resolve().parents[3] / 'dm/gfx/vk_android/vka_guest.c').read_text()
+        def body(head):
+            b = src[src.index(head):]
+            return b[:b.index('\n}\n')]
+        caps = body('static VkResult guest_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(')
+        self.assertIn('out->minImageCount > 3', caps)
+        self.assertIn('out->minImageCount = 3;', caps)
+        acquire = body('static VkResult guest_vkAcquireNextImageKHR(')
+        self.assertIn('s->turn++ % s->n', acquire)
+        self.assertIn('s->real_of[i] = j;', acquire)
+        self.assertIn('j = s->real_of[i]', body('static VkResult guest_vkQueuePresentKHR('))
 
 
 if __name__ == '__main__':

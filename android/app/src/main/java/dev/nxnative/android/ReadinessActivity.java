@@ -297,7 +297,7 @@ public final class ReadinessActivity extends Activity {
     static void copy(Context c, String text) {
         ClipboardManager cm = c.getSystemService(ClipboardManager.class);
         if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Readiness report", text));
-        Toast.makeText(c, "Readiness report copied", Toast.LENGTH_SHORT).show();
+        dev.peanuts.ui.Toasts.makeText(c, "Readiness report copied", Toast.LENGTH_SHORT).show();
     }
 
     // ---- What the launcher knows without Vulkan (shared with GameActivity) ----
@@ -430,7 +430,7 @@ public final class ReadinessActivity extends Activity {
                         : why == ApplicationExitInfo.REASON_ANR ? "stopped responding" : normal ? "ended normally" : "ended (" + exitName(why) + ")";
                 String desc = lastGame.getDescription();
                 l.add(new Readiness.Check("Last game exit", normal ? Readiness.Status.PASS : Readiness.Status.WARNING, "The last game " + what + ", " + when + (desc != null && !desc.isEmpty() && !normal ? " (" + desc + ")" : "")
-                        + (normal ? "." : ". Settings › Share log sends its log."), null));
+                        + (normal ? "." : ". Settings › Help › Share log sends its log."), null));
             }
             if (kills > 0) l.add(new Readiness.Check("Memory kills", Readiness.Status.WARNING, kills + (kills == 1 ? " game was" : " games were") + " stopped for memory in the last 7 days, the last "
                     + DateUtils.getRelativeTimeSpanString(lastKill, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + ". Close other apps before playing.", null));

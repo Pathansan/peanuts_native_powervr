@@ -76,11 +76,14 @@ fail:
     return -1;
 }
 
-// vka_dev.c vka_gpu_floor, at each replayed submission's start, on kernels that take only the "highest" constraint: pct is DM_VK_GPU_FLOOR's level (0: no floor)
-void peanuts_gpu_floor_beat(int pct) {
-    if (pct <= 0 || g_state < 0 || !env_int("PN_GPU_FLOOR_BEAT", 1)) return;   // (live through DM_CTL "env": the floor lapses within the kernel's interval)
+// vka_dev.c vka_gpu_floor, at each replayed submission's start, on kernels that take only the "highest" constraint: pct is DM_VK_GPU_FLOOR's level (0: no floor), ms
+// PN_GPU_FLOOR_BEAT_MS. The caller reads PN_GPU_FLOOR_BEAT and PN_GPU_FLOOR_BEAT_MS through VKA_ENV (cached per call site, read again after a live "env" line) and calls
+// only while the beat is on: read here with getenv at every submission, the two scans were about 4 % of the replay thread in Rhythm Heaven Groove's RPG mode
+// (about 24 submissions a frame). Off, the floor lapses within the kernel's interval
+void peanuts_gpu_floor_beat(int pct, int ms) {
+    if (pct <= 0 || g_state < 0) return;
     uint64_t now = mono_ns();
-    if (g_state && now - g_last_ns < (uint64_t)env_int("PN_GPU_FLOOR_BEAT_MS", 8) * 1000000ull) return;
+    if (g_state && now - g_last_ns < (uint64_t)ms * 1000000ull) return;
     pthread_mutex_lock(&g_mu);
     if (!g_state) g_state = setup();
     if (g_state > 0) {

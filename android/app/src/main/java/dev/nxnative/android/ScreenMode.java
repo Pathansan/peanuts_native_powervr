@@ -11,7 +11,6 @@ import android.view.InputDevice;   // PEANUTS: builtInPad (the Handheld default 
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 final class ScreenMode {
@@ -22,23 +21,17 @@ final class ScreenMode {
     static final String[] SHORT = {"Docked", "Handheld"};
     /** Title IDs whose profile says op_mode handheld (build.gradle handheldGames) */
     private static final Set<String> HANDHELD = new HashSet<>(Arrays.asList(BuildConfig.NX_PEANUTS_HANDHELD.split(" ")));
-    /** Handheld in the profile for speed only, not because the game needs it: the player may choose (Fire Emblem: Three Houses, 1080p took 17.4 ms of GPU on the Thor) */
-    private static final Set<String> FREE = Set.of("010055D009F78000");
-    /** What a mode costs in a game, said under its row */
-    private static final Map<String, String> NOTES = Map.of(
-            "0100000000010000", "Handheld turns off this game's motion moves.",
-            "010055D009F78000", "Docked is 1080p and runs below 60 fps on some devices.",
-            "01006BB00C6F0000", "Docked is 1080p and dips below 60 fps on some devices.");
-
-    /** Handheld by default here although the profile says docked: Link's Awakening's 1920x1080 frame took the Thor's GPU 15 ms at the 90th percentile and play dipped to 50 fps; handheld holds 60 */
-    private static final Set<String> PREFER_HANDHELD = Set.of("01006BB00C6F0000");
-
-    /** PEANUTS: Handheld by default on a phone (no built-in gamepad) of 12 GB or less (Prefs.lowRam): Hogwarts Legacy docked on a Galaxy S24 Ultra (11 GB) froze for 1.2-3 s
-     *  four times in a minute through Hogsmeade, each with a burst of the low-memory killer, at GPU 22-24 ms a frame; handheld held 30 fps in two minutes of the same walk with
-     *  no frame over 135 ms and GPU 20 ms at a lower clock (2026-11-24). Devices with more RAM keep docked, and so do handhelds: a 12 GB AYN Thor reports about the same total
-     *  memory as the 12 GB S24 Ultra, so no RAM cutoff tells them apart, and the Thor held 30 docked at GPU 13-17 ms. A handheld is a device with a built-in gamepad */
-    private static final Set<String> PREFER_HANDHELD_LOW_RAM = Set.of("0100F7E00C70E000");
-    private static int ownMode(Context c, String id) { return own(id) == 1 || PREFER_HANDHELD_LOW_RAM.contains(id) && Prefs.lowRam(c) && !builtInPad() ? 1 : 0; }
+    /** op_mode handheld: an APK game by HANDHELD, as before; a game a build kit added (not compiled into NX_PEANUTS_HANDHELD) by its index row (Profile.kitHandheld) */
+    static boolean handheld(String id) { return HANDHELD.contains(id) || Profile.kitHandheld(id); }
+    // The rest of a game's row comes from its profile (game.tsv screen_mode_free, screen_mode_handheld, screen_mode_note; dm/games/README.md)
+    /** Handheld in the profile for speed only, not because the game needs it: the player may choose (screen_mode_free 1) */
+    private static boolean free(String id) { Profile p = Profile.of(id); return p != null && p.screenModeFree; }
+    /** What a mode costs in a game, said under its row (screen_mode_note), null without one */
+    private static String note(String id) { Profile p = Profile.of(id); return p == null || p.screenModeNote.isEmpty() ? null : p.screenModeNote; }
+    /** Handheld by default although the profile says docked (screen_mode_handheld always), or only on a phone of 12 GB or less without a built-in gamepad
+     *  (screen_mode_handheld low_ram: Prefs.lowRam, builtInPad; a 12 GB handheld reports about the same total memory as a 12 GB phone, so no RAM cutoff tells them apart) */
+    private static boolean preferHandheld(String id, String when) { Profile p = Profile.of(id); return p != null && p.screenModeHandheld.equals(when); }
+    private static int ownMode(Context c, String id) { return own(id) == 1 || preferHandheld(id, "low_ram") && Prefs.lowRam(c) && !builtInPad() ? 1 : 0; }
     /** A gamepad that is part of the device (InputDevice.isExternal false): a handheld such as the AYN Thor; a phone has none */
     static boolean builtInPad() {
         for (int id : InputDevice.getDeviceIds()) {
@@ -49,16 +42,16 @@ final class ScreenMode {
     }
 
     /** The mode the host starts the game in without a line (its profile's op_mode) */
-    static int profile(String id) { return HANDHELD.contains(id) ? 1 : 0; }
+    static int profile(String id) { return handheld(id) ? 1 : 0; }
 
     /** The mode a game has when nothing is chosen for it */
-    static int own(String id) { return HANDHELD.contains(id) || PREFER_HANDHELD.contains(id) ? 1 : 0; }
+    static int own(String id) { return handheld(id) || preferHandheld(id, "always") ? 1 : 0; }
 
     /** null: the player chooses; "": no row (the game's Resolution sets the mode); else the text of a row that cannot be changed */
     static String fixed(String id) {
         Profile p = Profile.of(id);
-        if (p != null && (p.resolution.startsWith("scale:") || p.renderCfg())) return "";
-        if (HANDHELD.contains(id) && !FREE.contains(id)) return "Handheld: this game needs it (touch or pointer)";
+        if (p != null && p.resolution.startsWith("scale:")) return "";
+        if (handheld(id) && !free(id)) return "Handheld: this game needs it (touch or pointer)";
         return null;
     }
 
@@ -98,20 +91,20 @@ final class ScreenMode {
         if (fx != null) return new Ui.Setting(a, "📺", "Console mode", null).value(fx);
         Ui.Setting s = new Ui.Setting(a, "📺", "Console mode", v -> {
             String[] labels = {"Default (" + (global(a) < 0 ? "this game: " + SHORT[ownMode(a, id)] /* PEANUTS: ownMode */ : "Settings: " + SHORT[global(a)]) + ")", NAMES[0], NAMES[1]};
-            new PadFocus.Builder(a).setTitle("Console mode · " + g.name).setSingleChoiceItems(labels, own(a, id) ? mode(a, id) + 1 : 0, (x, w) -> {
+            new dev.peanuts.ui.Sheet(a).setTitle("Console mode \u00b7 " + g.name).setSingleChoiceItems(labels, own(a, id) ? mode(a, id) + 1 : 0, (x, w) -> {
                 set(a, id, w == 0 ? null : w - 1);
                 x.dismiss();
                 done.run();
             }).setNegativeButton("Cancel", null).show();
         }).value(SHORT[mode(a, id)] + (own(a, id) ? "" : " (default)")).chevron(a);
-        String n = NOTES.get(id);
+        String n = note(id);
         return s.note((n != null ? n + " " : "The picture size the game draws at, as on a Switch. Handheld also turns on the game's touch screen. ") + "From the next start; while the game runs, its in-game panel changes it at once.");
     }
 
     /** Settings › Performance and picture */
     static Ui.Setting defaultRow(MainActivity a) {
         Ui.Setting[] s = new Ui.Setting[1];
-        s[0] = new Ui.Setting(a, "📺", "Console mode", v -> new PadFocus.Builder(a).setTitle("Console mode")
+        s[0] = new Ui.Setting(a, "📺", "Console mode", v -> new dev.peanuts.ui.Sheet(a).setTitle("Console mode")
                 .setSingleChoiceItems(new String[] {"Each game's own", NAMES[0], NAMES[1]}, global(a) + 1, (d, w) -> {
                     global(a, w - 1);
                     s[0].value(globalLabel(a));

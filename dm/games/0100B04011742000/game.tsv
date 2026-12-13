@@ -29,14 +29,12 @@ romfs_marker	re_chunk_000.pak.patch_001.pak
 zip_store	.pak:.metallib
 
 # ---- Graphics ----
-# RE Engine fills small textures from the CPU in place (the menu cursor's 8 × 8 BC1 texture: 32 bytes written into a CPU-visible pool, no packaged layout, no WriteTexels), so they must be uploaded
-# from guest memory (without these keys the cursor highlight composited black on black and the menus looked frozen)
-tex_flush_upload	on
-tex_dirty_upload	on
-# 60 fps (30 on the Switch): the host raises RE Engine's frame limit from 30 to 60 (hle_fpslock.c, FPSLocker's address for this build); the game still asks for present interval 2,
+# 60 fps (30 on the Switch): the host raises RE Engine's frame limit from 30 to 60 (the fps_lock row below, FPSLocker's address for this build); the game still asks for present interval 2,
 # which display mode ignores. The game steps by the time that really passed. DM_FPS_TARGET=30 (Documents/env.txt on the iPhone) keeps 30 and saves power
 fps_target	60
 present_interval	display
+# fps_lock <main build> <kind> <place> <copies> <scale> <name>: an engine frame limit the host sets to the frame rate cap (hle_fpslock.c; README.md, Engine frame-limit row)
+fps_lock	c9a3dd7702075ecd90101f4555389582	fps_f32	0x1295b3f0/0x434	1	0	RE Engine frame limit
 
 # ---- Memory ----
 # The NPDM declares no system resource, so there is no virtual address memory: the game sizes its heap as pool − used memory with SetHeapSize. 4 GB block: 256 MB alias, 256 MB stacks, 3.25 GB heap region

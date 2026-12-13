@@ -82,7 +82,21 @@ public final class LocalTextJvmTest {
         eq(s[1], "In the game, open its local play and look for rooms.", "step 2, any game");
         eq(s[2], "Pick the host's session. Your name in the game is Mia.", "step 3, a room by its code");
         eq(LocalText.joinNow(mk, "Lena"), "After the game starts, open Wireless Play and pick Lena's session.", "T3");
+        eq(LocalText.notOpen(mk, "Lena"), "Lena has not created the room in Wireless Play yet. You can start now: it shows up in your game as soon as Lena does.",
+                "P7 and T3, a room not open yet, Mario Kart");
+        eq(LocalText.notOpen(null, "Lena"), "Lena has not created the room in the game's local play yet. You can start now: it shows up in your game as soon as "
+                + "Lena does.", "the same, any game");
         eq(LocalText.codeRoom("C008M"), "Room C008M", "a room by its code");
+
+        // the Players tab before a room (a start without choosing)
+        eq(LocalText.codeAdded("C008M"), "Room C008M added. It shows up when the game looks for rooms.", "a typed code");
+        eq(LocalText.mark(RoomCompat.OK), null, "a room that shows up: no reason");
+        eq(LocalText.mark(RoomCompat.OTHER_MODS), "Other mods", "other mods");
+        eq(LocalText.mark(RoomCompat.OTHER_VERSION), "Other version", "other version");
+        for (RoomCompat k : RoomCompat.values()) if (k != RoomCompat.OK) eq(LocalText.mark(k) != null && LocalText.mark(k).length() <= 14, true, "a short mark for " + k);
+        for (String t : new String[] {LocalText.READY_TITLE, LocalText.READY_LINE, LocalText.SAME_WIFI, LocalText.PLAY_ALONE, LocalText.CODE_SUB})
+            eq(t.contains("Mario") || t.contains("Wireless"), false, "no game's own words: " + t);
+        eq(LocalText.joinSteps(mk, "Lena", "Sam")[1], "In Mario Kart, open Wireless Play and look for rooms.", "P7 unchanged");
 
         // P10
         eq(LocalText.NO_WIFI_STEPS.length, 3, "three steps");

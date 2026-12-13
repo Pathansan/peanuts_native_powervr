@@ -84,8 +84,21 @@ public final class PackFindJvmTest {
         finder(new File(t, "finder"));
         guestShaders(new File(t, "guest"));
         guestRomfs(new File(t, "guest-romfs"));   // PEANUTS: guest_vulkan: the main build is the check   // PEANUTS: no stale NVN fallback for a corrupt direct Vulkan pack.
+        keptKit(new File(t, "kept-kit"));
         scan(repo, new File(t, "scan"));
         System.out.println("ok " + n);
+    }
+
+    // PEANUTS: the library of a pack whose build kit record names its shader inputs (Kits.keep) is checked against them, not the profile's (abcdef012345):
+    // a kit fix with new shader tables counts from the build that takes it
+    static void keptKit(File dir) throws IOException {
+        pack(dir, DKB, "aa", BuildConfig.NX_DMSH_VK_CHAIN, "111111111111", false);
+        check(Pack.libraryProblem(dir, DKB) != null, "no record: the profile's inputs, which the library is not of");
+        write(new File(dir, "kit/kit.tsv"), "title_id\t" + DKB + "\nversion\t1.1.0\nshader_inputs\t111111111111\n");
+        check(Pack.libraryProblem(dir, DKB) == null, "the record's inputs, which the library is of");
+        write(new File(dir, "kit/kit.tsv"), "title_id\t" + DKB + "\nversion\t1.2.0\nshader_inputs\t222222222222\n");
+        String why = Pack.libraryProblem(dir, DKB);
+        check(why != null && why.contains("its build kit's (222222222222)"), "a library of other tables than the kit's: " + why);
     }
 
     // PEANUTS: a synthetic bank tests the same checks the real collection packs need, without guest bytes.

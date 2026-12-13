@@ -207,6 +207,28 @@ class PakV9(unittest.TestCase):
                 p, _ = self.pak(kind, {'Kizok/Content/Movies/op.usm': (b'CRID' * 4000, 2)})
                 self.assertIsNone(uepak.inline_shaders(p))
 
+    # PEANUTS(upstream-candidate): UE4 v9 pak carrying GlobalShaderCache alongside IoStore export bundles (Demon Slayer 1.53).
+    def test_v9_global_shader_cache_with_iostore_containers(self):
+        toc_magic = b'-==--==--==--==-'
+        for kind in ('legacy', 'frozen'):
+            with self.subTest(kind=kind):
+                p, _ = self.pak(kind, {'Engine/GlobalShaderCache-GLSL_SWITCH.bin': (b'GSC' * 100, 0)})
+                self.assertIs(uepak.inline_shaders(p), False)
+                utoc = os.path.join(os.path.dirname(p), 'pakchunk0-Switch.utoc')
+                # Minimal TOC v2 with 1 ExportBundleData chunk (type 1) and no ShaderCodeLibrary.
+                head = bytearray(144)
+                head[:16] = toc_magic
+                head[16] = 2
+                struct.pack_into('<9I', head, 20, 144, 1, 1, 12, 0, 32, 4096, 0, 1)
+                cid = struct.pack('<QHBB', 1, 0, 0, uepak.IO_EXPORT_BUNDLE_427)
+                rng = (0).to_bytes(5, 'big') + (16).to_bytes(5, 'big')
+                blk = (0).to_bytes(5, 'little') + (16).to_bytes(3, 'little') + (16).to_bytes(3, 'little') + b'\0'
+                with open(utoc, 'wb') as f:
+                    f.write(head + cid + rng + blk)
+                with open(utoc[:-5] + '.ucas', 'wb') as f:
+                    f.write(b'\0' * 16)
+                self.assertIs(uepak.inline_shaders(p), True)
+
     def test_unread_footer_is_red(self):
         import contextlib, io
         p, romfs = self.pak('legacy')
@@ -227,6 +249,32 @@ class PakV9(unittest.TestCase):
         ents = build_data(self.files)[1]
         with self.assertRaisesRegex(ValueError, 'names entry'):
             uepak.frozen_index(_bad_idx(frozen_index('../../../', ents), len(ents)), METHODS)
+
+    def test_zstd_blocks(self):
+        z = uepak.zstd_mod()
+        raw = b'LSLG_ZSTD_BLOCK_' * 9000   # 144,000 bytes -> 3 blocks at BLOCK=0x10000
+        comp = [z.compress(raw[i:i + BLOCK]) for i in range(0, len(raw), BLOCK)]
+        head = 53 + 4 + 16 * len(comp)
+        blocks, cur = [], head
+        for c in comp: blocks.append((cur, len(c))); cur += len(c)
+        size = sum(map(len, comp)); sha = hashlib.sha1(b''.join(comp)).digest()
+        body = serialized_entry(0, size, len(raw), 1, sha, blocks, BLOCK) + b''.join(comp)
+        idx = legacy_index('../../../', [('Engine/GlobalShaderCache-GLSL_SWITCH.bin', 0, size, len(raw), 1, sha, blocks, BLOCK)])
+        foot = bytes(16) + b'\x00' + struct.pack('<IIQQ', MAGIC, 9, len(body), len(idx)) + hashlib.sha1(idx).digest() + b'\x00'
+        for m in ('zstd', 'Zlib', '', '', ''): foot += m.encode().ljust(32, b'\x00')
+        p = os.path.join(self.tmp, 'zstd.pak')
+        with open(p, 'wb') as f: f.write(body + idx + foot)
+        pk = uepak.Pak(p)
+        self.assertEqual(pk.read('Engine/GlobalShaderCache-GLSL_SWITCH.bin'), raw)
+        with self.assertRaises(z.ZstdError):
+            uepak.zstd_block(b'not a zstd stream', 16)
+        with self.assertRaises(z.ZstdError):
+            uepak.zstd_block(comp[0], 10)
+        bad_body = serialized_entry(0, size, len(raw), 1, sha, blocks, BLOCK) + (b'\xff' * len(comp[0])) + b''.join(comp[1:])
+        p_bad = os.path.join(self.tmp, 'zstd-bad.pak')
+        with open(p_bad, 'wb') as f: f.write(bad_body + idx + foot)
+        with self.assertRaisesRegex(ValueError, 'does not decode'):
+            uepak.Pak(p_bad).read('Engine/GlobalShaderCache-GLSL_SWITCH.bin')
 
 
 def _bad_idx(img, n):

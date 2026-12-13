@@ -34,6 +34,9 @@ mem_alias	0x58000000
 mem_stack	0x10000000
 app_pool	0xCD500000
 sys_resource	0x2000000
+# Unreal's allocator on a host malloc zone (hle_uemalloc.c layout UE3; the launcher passes the row as DM_UE_MALLOC): main 1.0.5's allocator object (bss), its vtable (25 slots) and the
+# allocator cut of patches.py with the instruction it leaves there (b 0x192fea4, a4040014). UE3 has no FMallocBinned3 name for the rewriter to find, so the row names this build only
+ue_malloc	feae83dc9e9fb34c77d0a62f1fa9ae9f	UE3	0x51818c0	0x329a408	0x192ec14	0x140004a4
 
 # ---- Shader split ----
 shader_groups	/BmGame/=bmgame
@@ -47,15 +50,9 @@ shader_key_skip	0x770+0x78
 subgroup_one_lane	752e5bf8b7496d94
 subgroup_one_lane	da62b52f4641ad83
 option	DM_VK_ONE_LANE	Road tiles fix	Runs the tile shaders one lane at a time so roads draw without grey squares. Restart the game to apply.	restart
-# PEANUTS: recommended on Turnip for the grey road squares on Turnip (README.md, Android)
-recommend	driver.id=18	option.DM_VK_ONE_LANE=on
 # PEANUTS: dark stair-stepped 16-pixel blocks over the road markings: the road decals read depth the G-buffer pass's earlier draws wrote, which Turnip holds only in some
 # 16-pixel tiles at that point (docs/reference/rendering.md). TU_DEBUG=flushall draws them clean at the same 30 fps
 option	DM_VK_TU_FLUSHALL	Road markings fix	Flushes the GPU's caches after every draw, so road markings and decals draw without dark blocks. Turnip only. Restart the game to apply.	restart
-# PEANUTS: recommended on Turnip for the dark blocks over road markings on Turnip (README.md, Android; docs/reference/rendering.md)
-recommend	driver.id=18	option.DM_VK_TU_FLUSHALL=on
 # PEANUTS: road decals switching on and off with the camera still: the game hides a decal while its samples-passed report reads 0, and on Turnip most reports read 0
 # (docs/reference/rendering.md). With every report written 1 they stay drawn, at the same 30 fps
 option	DM_VK_NO_OCCLUSION	Decal blinking fix	Counts every object as visible so road markings and decals stop blinking. Restart the game to apply.	restart
-# PEANUTS: recommended on Turnip for the decals blinking on Turnip (README.md, Android; docs/reference/rendering.md)
-recommend	driver.id=18	option.DM_VK_NO_OCCLUSION=on

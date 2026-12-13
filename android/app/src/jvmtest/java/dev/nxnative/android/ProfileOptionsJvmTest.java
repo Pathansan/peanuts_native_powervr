@@ -19,6 +19,10 @@ public final class ProfileOptionsJvmTest {
         check(!tuned.threadTuningMatches("TestModel Plus", build), "model must match exactly");
         check(!tuned.threadTuningMatches("TestModel", "another-build"), "build must match exactly");
         check(!tuned.threadTuningMatches("TestModel", null), "unidentified pack has no tuning");
+        // PEANUTS: ue_malloc rows (column 49) as build.gradle ueMallocOf writes them, passed unchanged as DM_UE_MALLOC; an older table has none
+        String ue = build + ",UE3,0x51818c0,0x329a408,0x192ec14,0x140004a4";
+        check(baseline.ueMalloc.isEmpty() && tuned.ueMalloc.isEmpty(), "a table without column 49 has no ue_malloc rows");
+        check(Profile.parse(prefix + "\t".repeat(48) + ue).get(0).ueMalloc.equals(ue), "column 49 is the ue_malloc rows");
         // PEANUTS end
         check(Profile.parseOptions(null).isEmpty(), "null -> empty");
         check(Profile.parseOptions("").isEmpty(), "empty -> empty");
@@ -32,19 +36,19 @@ public final class ProfileOptionsJvmTest {
         check(hdEnv.equals(List.of("DM_P5R_HD=1", "DM_OPTION_PATCHES=" + hdWords.replace('~', ';'))), "HD words serialize separately from FPS plans");
         check(!hd.get(0).live && !hdEnv.toString().contains("DM_FPS"), "HD restart option is independent of FPS owned mode");
 
-        String single = "DM_OOT_MAX_RESOLUTION|Max resolution|Force full 3D resolution|restart|DM_OOT_TEXTURE_POOL_X2|OOT_PATCHES";
+        String single = "DM_TEST_MAX_RES|Max resolution|Force full 3D resolution|restart|DM_TEST_POOL_X2|TEST_MARKER";
         List<Profile.Option> s = Profile.parseOptions(single);
         check(s.size() == 1, "single option count: " + s.size());
         Profile.Option opt0 = s.get(0);
-        check(opt0.env.equals("DM_OOT_MAX_RESOLUTION"), "env: " + opt0.env);
+        check(opt0.env.equals("DM_TEST_MAX_RES"), "env: " + opt0.env);
         check(opt0.label.equals("Max resolution"), "label: " + opt0.label);
         check(opt0.description.equals("Force full 3D resolution"), "desc: " + opt0.description);
         check(!opt0.live, "restart is not live");
-        check(opt0.implies.equals("DM_OOT_TEXTURE_POOL_X2"), "implies: " + opt0.implies);
-        check(opt0.needs.equals("OOT_PATCHES"), "needs: " + opt0.needs);
+        check(opt0.implies.equals("DM_TEST_POOL_X2"), "implies: " + opt0.implies);
+        check(opt0.needs.equals("TEST_MARKER"), "needs: " + opt0.needs);
         check(opt0.hasImplies(), "hasImplies");
         check(opt0.hasNeeds(), "hasNeeds");
-        check(opt0.envLine().equals("DM_OOT_MAX_RESOLUTION=1"), "env line: " + opt0.envLine());
+        check(opt0.envLine().equals("DM_TEST_MAX_RES=1"), "env line: " + opt0.envLine());
 
         String backwardCompat = "DM_OLD|Old opt|No extra fields|restart";
         List<Profile.Option> bc = Profile.parseOptions(backwardCompat);
@@ -54,31 +58,31 @@ public final class ProfileOptionsJvmTest {
         List<Profile.Option> l = Profile.parseOptions(liveStr);
         check(l.size() == 1 && l.get(0).live, "live parsed as true");
 
-        String multi = "DM_OOT_MAX_RESOLUTION|Max resolution|Force full 3D resolution|restart|DM_OOT_TEXTURE_POOL_X2|OOT_PATCHES;"
-                + "DM_OOT_TEXTURE_POOL_X2|Texture pool ×2|Double graphics allocation|restart||OOT_PATCHES;"
-                + "DM_OOT_FPS_UNLOCK|Unlocked frame rate|Update step follows elapsed time|restart||OOT_PATCHES";
+        String multi = "DM_TEST_MAX_RES|Max resolution|Force full 3D resolution|restart|DM_TEST_POOL_X2|TEST_MARKER;"
+                + "DM_TEST_POOL_X2|Texture pool ×2|Double graphics allocation|restart||TEST_MARKER;"
+                + "DM_TEST_FPS_STEP|Unlocked frame rate|Update step follows elapsed time|restart||TEST_MARKER";
         List<Profile.Option> m = Profile.parseOptions(multi);
         check(m.size() == 3, "three options parsed: " + m.size());
-        check(m.get(1).env.equals("DM_OOT_TEXTURE_POOL_X2") && m.get(1).label.equals("Texture pool ×2"), "second opt");
-        check(m.get(1).needs.equals("OOT_PATCHES") && m.get(1).implies.isEmpty(), "second opt needs OOT_PATCHES");
-        check(m.get(2).env.equals("DM_OOT_FPS_UNLOCK") && m.get(2).label.equals("Unlocked frame rate"), "third opt");
-        check(m.get(2).needs.equals("OOT_PATCHES"), "third opt needs OOT_PATCHES");
+        check(m.get(1).env.equals("DM_TEST_POOL_X2") && m.get(1).label.equals("Texture pool ×2"), "second opt");
+        check(m.get(1).needs.equals("TEST_MARKER") && m.get(1).implies.isEmpty(), "second opt needs TEST_MARKER");
+        check(m.get(2).env.equals("DM_TEST_FPS_STEP") && m.get(2).label.equals("Unlocked frame rate"), "third opt");
+        check(m.get(2).needs.equals("TEST_MARKER"), "third opt needs TEST_MARKER");
 
         // Profile.findImpliedBy
         Set<String> testEnabled = new HashSet<>();
         check(Profile.findImpliedBy(m, m.get(1), testEnabled::contains) == null, "not implied when max res off");
-        testEnabled.add("DM_OOT_MAX_RESOLUTION");
+        testEnabled.add("DM_TEST_MAX_RES");
         Profile.Option source = Profile.findImpliedBy(m, m.get(1), testEnabled::contains);
-        check(source != null && source.env.equals("DM_OOT_MAX_RESOLUTION"), "implied by max res when max res on");
+        check(source != null && source.env.equals("DM_TEST_MAX_RES"), "implied by max res when max res on");
 
         // buildOptionsEnv (verifies that implied options are included even if not explicitly in predicate)
         Set<String> enabled = new HashSet<>();
         check(Profile.buildOptionsEnv(m, enabled::contains).isEmpty(), "none enabled -> empty env");
-        enabled.add("DM_OOT_MAX_RESOLUTION");
-        enabled.add("DM_OOT_FPS_UNLOCK");
-        // DM_OOT_TEXTURE_POOL_X2 is not in enabled, but is implied by DM_OOT_MAX_RESOLUTION!
+        enabled.add("DM_TEST_MAX_RES");
+        enabled.add("DM_TEST_FPS_STEP");
+        // DM_TEST_POOL_X2 is not in enabled, but is implied by DM_TEST_MAX_RES!
         List<String> env = Profile.buildOptionsEnv(m, enabled::contains);
-        check(env.equals(List.of("DM_OOT_MAX_RESOLUTION=1", "DM_OOT_TEXTURE_POOL_X2=1", "DM_OOT_FPS_UNLOCK=1")), "selected options env: " + env);
+        check(env.equals(List.of("DM_TEST_MAX_RES=1", "DM_TEST_POOL_X2=1", "DM_TEST_FPS_STEP=1")), "selected options env: " + env);
 
         // Profile.parse integration
         String line = "0400486024DEC000\tThe Legend of Zelda: Ocarina of Time\t22852\tabcdef012345\t131072 main=aa\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t1\t" + multi;
@@ -194,25 +198,25 @@ public final class ProfileOptionsJvmTest {
         check(pOld.options.isEmpty(), "old line has empty options");
 
         // Profile.hasFixupMarker & isSupported
-        check(!Profile.hasFixupMarker(null, "OOT_PATCHES"), "hasFixupMarker null");
+        check(!Profile.hasFixupMarker(null, "TEST_MARKER"), "hasFixupMarker null");
         check(!Profile.hasFixupMarker(null, null), "hasFixupMarker null marker");
         java.io.File nonExistent = new java.io.File("does_not_exist_pack_folder");
-        check(!Profile.hasFixupMarker(nonExistent, "OOT_PATCHES"), "hasFixupMarker non-existent");
+        check(!Profile.hasFixupMarker(nonExistent, "TEST_MARKER"), "hasFixupMarker non-existent");
         java.io.File tmpDir = java.nio.file.Files.createTempDirectory("pack_test").toFile();
         try {
-            check(!Profile.hasFixupMarker(tmpDir, "OOT_PATCHES"), "hasFixupMarker without main.fixups.tsv");
+            check(!Profile.hasFixupMarker(tmpDir, "TEST_MARKER"), "hasFixupMarker without main.fixups.tsv");
             java.io.File fixups = new java.io.File(tmpDir, "main.fixups.tsv");
             java.nio.file.Files.writeString(fixups.toPath(), "# TARGET_ANDROID 1\n# FPS_STATE_OFF 0x14000\n");
-            check(!Profile.hasFixupMarker(tmpDir, "OOT_PATCHES"), "hasFixupMarker without OOT_PATCHES row");
-            java.nio.file.Files.writeString(fixups.toPath(), "# TARGET_ANDROID 1\n# OOT_PATCHES 0\n");
-            check(!Profile.hasFixupMarker(tmpDir, "OOT_PATCHES"), "hasFixupMarker with OOT_PATCHES 0");
-            java.nio.file.Files.writeString(fixups.toPath(), "# TARGET_ANDROID 1\n# OOT_PATCHES 1\n");
-            check(Profile.hasFixupMarker(tmpDir, "OOT_PATCHES"), "hasFixupMarker with OOT_PATCHES 1");
-            java.nio.file.Files.writeString(fixups.toPath(), "# TARGET_ANDROID 1\n# OOT_PATCHES\t1\n");
-            check(Profile.hasFixupMarker(tmpDir, "OOT_PATCHES"), "hasFixupMarker with OOT_PATCHES tab 1");
+            check(!Profile.hasFixupMarker(tmpDir, "TEST_MARKER"), "hasFixupMarker without TEST_MARKER row");
+            java.nio.file.Files.writeString(fixups.toPath(), "# TARGET_ANDROID 1\n# TEST_MARKER 0\n");
+            check(!Profile.hasFixupMarker(tmpDir, "TEST_MARKER"), "hasFixupMarker with TEST_MARKER 0");
+            java.nio.file.Files.writeString(fixups.toPath(), "# TARGET_ANDROID 1\n# TEST_MARKER 1\n");
+            check(Profile.hasFixupMarker(tmpDir, "TEST_MARKER"), "hasFixupMarker with TEST_MARKER 1");
+            java.nio.file.Files.writeString(fixups.toPath(), "# TARGET_ANDROID 1\n# TEST_MARKER\t1\n");
+            check(Profile.hasFixupMarker(tmpDir, "TEST_MARKER"), "hasFixupMarker with TEST_MARKER tab 1");
 
             // isSupported
-            Profile.Option optWithNeeds = new Profile.Option("DM_A", "A", "Desc", false, "", "OOT_PATCHES");
+            Profile.Option optWithNeeds = new Profile.Option("DM_A", "A", "Desc", false, "", "TEST_MARKER");
             check(optWithNeeds.isSupported(tmpDir), "optWithNeeds supported when marker present");
             Profile.Option optOtherNeeds = new Profile.Option("DM_B", "B", "Desc", false, "", "NON_EXISTENT_MARKER");
             check(!optOtherNeeds.isSupported(tmpDir), "optOtherNeeds not supported when marker missing");
@@ -236,6 +240,24 @@ public final class ProfileOptionsJvmTest {
         check(fill.fillable(v190), "the host's camera patch (aspect rows) holds for every build");
         fill.aspectPlan = "";
         check(fill.fillable(v190), "and with no aspect_plan rows at all");
+        // Display's line where Fill is not offered (#362): none where it is, one for a game with no shape rows, another for a version the rows do not cover
+        String noGame = "Fill: not available for this game yet", noVersion = "Fill: not available for this version of the game yet";
+        check(Profile.noFill(fill, v190) == null, "a game that can fill: no line");
+        check(noGame.equals(Profile.noFill(null, v190)) && noGame.equals(Profile.noFill(null, null)), "no profile: not for this game");
+        Profile none = Profile.parse(oldLine).get(0);
+        check(noGame.equals(Profile.noFill(none, v160)) && noGame.equals(Profile.noFill(none, null)), "no shape rows: not for this game");
+        none.aspectPlan = v160 + ",ratio_fmov,m0xe0ad68,0018211e";
+        check(Profile.noFill(none, v160) == null && Profile.noFill(none, null) == null, "rows for the pack's build, or its build not known: no line");
+        check(noVersion.equals(Profile.noFill(none, v190)), "rows for another build only: not for this version");
+
+        // PEANUTS: two cards of one title on two builds (#701 review): a 1.6.0 folder and a 1.9.0 .nup, Fill stored for the title. Each card's dialog, checked item and
+        // row value follow its own pack's build, not the card played last
+        Profile two = Profile.parse(oldLine).get(0);
+        two.aspectPlan = v160 + ",ratio_fmov,m0xe0ad68,0018211e";
+        check(two.filling(v160, true), "the 1.6.0 card: Fill offered and stored, so it is the checked item");
+        check(!two.filling(v190, true), "the 1.9.0 card: Fill not offered there, so Fit or Stretch is checked although Fill is stored");
+        check(!two.filling(v160, false), "the 1.6.0 card without Fill stored (none, or a fixed shape such as 4:3): not filling");
+        check(two.filling(null, true), "a card whose pack cannot be read: as the profile has it");
 
         System.out.println("ok");
     }

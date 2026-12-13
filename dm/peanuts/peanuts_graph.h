@@ -19,6 +19,8 @@ void pn_graph_frame(void);
 void pn_graph_bars(int n);
 // On-pace bars light grey (1: the pill) or green (0: the table, the default); Bridge.graphPlain calls it
 void pn_graph_plain(int on);
+// The table's bars (1): on pace in the menu's yellow, slow orange, solid (alpha 255); Bridge.graphSolid calls it
+void pn_graph_solid(int on);
 // The bars' box in the slot-1 block, in its pixels (w or h 0 = none); Bridge.graphRect calls it
 void pn_graph_rect(int x, int y, int w, int h);
 // The place of the stats block (slot 1), as the host's vka_ovl.h: 0 top left, 1 top right (the default), 2 bottom left, 3 bottom right, 4 top centre, 6 bottom centre;

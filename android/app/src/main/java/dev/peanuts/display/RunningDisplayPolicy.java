@@ -12,12 +12,62 @@ public final class RunningDisplayPolicy {
         }
     }
 
-    /** The fourth native status field is the held cap; a zero configured game rate means unavailable state. */
+    /** The rates of the second native status field's bits (hle_fpslock.c k_rates) */
+    private static final int[] RATES = {15, 20, 30, 40, 45, 60};
+
+    /**
+     * The held cap, by the host's rule (hle_fpslock.c dm_fps_cap_get: the lower of the frame limit and a cap an engine limiter holds): the fourth native status field
+     * (the frame limit, 0: none) and the first (the cap) when an engine limiter of the game holds it (its bit in the second field), whichever is lower. Status
+     * 40 8 60 45 (a 45 limit, an engine holding 40) gives 40. Both the 30 fps rule (mode) and the even rule (evenMode) take it. A zero game rate (third field) means
+     * no state yet.
+     */
     public static int effectiveCap(String status) {
         if (status == null) return 0;
         String[] fields = status.trim().split("\\s+");
-        try { return fields.length >= 4 && Integer.parseInt(fields[2]) > 0 ? Integer.parseInt(fields[3]) : 0; }
+        try {
+            if (fields.length < 4 || Integer.parseInt(fields[2]) <= 0) return 0;
+            int held = Math.max(0, Integer.parseInt(fields[3])), cap = Integer.parseInt(fields[0]), rates = Integer.parseInt(fields[1]);
+            for (int i = 0; i < RATES.length; i++) if (RATES[i] == cap && (rates & (1 << i)) != 0 && (held == 0 || cap < held)) return cap;
+            return held;
+        }
         catch (NumberFormatException e) { return 0; }
+    }
+
+    /** hz is a whole multiple of fps (within 1 %) */
+    static boolean evenFor(float hz, int fps) {
+        if (fps <= 0) return false;
+        float m = hz / fps;
+        return m >= 0.99f && Math.abs(m - Math.round(m)) < 0.01f;
+    }
+
+    /**
+     * The rate the game's frames come at: the held cap (effectiveCap), else the game's own (the third native status field, hle_nvn.c nvn_game_fps: 60, or 30 while
+     * the game presents at interval 2). A cap that no limiter holds leaves the game at its own rate, so that counts then. 0: unknown
+     */
+    public static int contentRate(String status) {
+        int cap = effectiveCap(status);
+        if (cap > 0 || status == null) return cap;
+        String[] fields = status.trim().split("\\s+");
+        try { return fields.length >= 4 ? Math.max(0, Integer.parseInt(fields[2])) : 0; }
+        catch (NumberFormatException e) { return 0; }
+    }
+
+    /**
+     * A rate of at most 60 (a held 30 cap has mode below first) that does not fall on whole refreshes of the display's rate: the fastest mode at this resolution it
+     * does fall on, below maxHz when that is set (0: none; RunningDisplayMode sets it when the display did not take the request, so the next slower even mode is
+     * asked). The system's peak refresh rate is not a ceiling. A request already made (this rule's or the 30 fps rule's) that the rate falls on stays, so a cap change
+     * whose rate the current mode suits switches nothing (cap 30 then 60 keeps the 60 Hz of the 30 rule). A game's own 30 (interval 2) is a rate like any other
+     * (30 fps on 144 Hz asks 120 or 60). Frame limits above 60 ask nothing. Zero: no request. Why and what was measured: docs/reference/frame-rate.md, "A frame rate
+     * the panel's refresh does not divide is shown unevenly"
+     */
+    public static int evenMode(int rate, int frameGenerationEnabled, int width, int height, float hz, int requested, float maxHz, Mode[] modes) {
+        if (rate <= 0 || rate > 60 || frameGenerationEnabled != 0) return 0;
+        if (requested != 0) for (Mode mode : modes) if (mode.id == requested && mode.width == width && mode.height == height && evenFor(mode.hz, rate) && (maxHz <= 0 || mode.hz < maxHz)) return requested;
+        if (evenFor(hz, rate)) return 0;
+        int id = 0; float best = 0;
+        for (Mode mode : modes)
+            if (mode.width == width && mode.height == height && evenFor(mode.hz, rate) && (maxHz <= 0 || mode.hz < maxHz) && mode.hz > best) { best = mode.hz; id = mode.id; }
+        return id;
     }
 
     /**

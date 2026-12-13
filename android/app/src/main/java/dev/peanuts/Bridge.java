@@ -36,6 +36,8 @@ public final class Bridge {
     public static native void graphBars(int n);
     /** On-pace bars light grey (the pill) or green (the table): peanuts_graph.c pn_graph_plain */
     public static native void graphPlain(boolean on);
+    /** The table's bars: on pace in the menu's yellow, slow orange, solid (peanuts_graph.c pn_graph_solid) */
+    public static native void graphSolid(boolean on);
     /** The corner of the screen for the overlay's stats block (slot 1), as dm/gfx/vk_android/vka_ovl.h: 0 top left, 1 top right, 2 bottom left, 3 bottom right (dm/peanuts/peanuts_graph.c) */
     public static native void overlayCorner(int corner);
 
@@ -50,6 +52,17 @@ public final class Bridge {
     public static native int amiiboPlace(String desc);
     /** Takes the amiibo off the stand, and the one placed in advance */
     public static native void amiiboRemove();
+    /** Online play's state while a game runs (the online host, dm/peanuts/net): "tls_ok N tls_failed N connect_failed N tls_open N session 0|1", TLS handshakes to
+     *  Nextendo's servers that finished or failed, connects to them that failed, the connections open now (the game's online menus), and whether the game has
+     *  its online play open now (DeclareOpenOnlinePlaySession) */
+    public static native String onlineState();
+    /** onlineState(), or "" when the host does not have it or is not loaded */
+    public static String onlineStateSafe() { try { return onlineState(); } catch (UnsatisfiedLinkError e) { return ""; } }
+    /** The players the game met online in its open session (the names it set in the game, one a line, the last 12; not the player's own) */
+    public static native String onlinePlayers();
+    /** onlinePlayers(), or "" when the host does not have it or is not loaded */
+    public static String onlinePlayersSafe() { try { return onlinePlayers(); } catch (UnsatisfiedLinkError e) { return ""; } }
+
     /** amiiboStatus(), or "" when the host does not have it or is not loaded */
     public static String amiiboStatusSafe() { try { return amiiboStatus(); } catch (UnsatisfiedLinkError e) { return ""; } }
     /** amiiboPlace(desc), or 0 when the host does not have it */
@@ -74,6 +87,10 @@ public final class Bridge {
     public static native String localRoom();
     /** Peanuts Local: the host removes station node 1..7 (the module's KICK; the game sees "rejected"): 0 done, else the module's result */
     public static native int localKick(int node);
+    /** Peanuts Local: the rooms the app found, "&lt;name&gt; TAB &lt;a.b.c.d&gt; TAB &lt;port&gt;" lines, for the node to link to while the game looks (dm/peanuts/peanuts_local.h); kept, or -1 */
+    public static native int localHosts(String spec);
+    /** localHosts, -1 when the host has no such entry point (an older libnxhost, not loaded yet) */
+    public static int localHostsSafe(String spec) { try { return localHosts(spec); } catch (UnsatisfiedLinkError e) { return -1; } }
     /** localRoom() parsed; RoomState.NONE when there is no room or the host has no such entry point (an older libnxhost, not loaded yet) */
     public static dev.peanuts.local.RoomState localRoomSafe() {
         try { return dev.peanuts.local.RoomState.parse(localRoom()); } catch (UnsatisfiedLinkError e) { return dev.peanuts.local.RoomState.NONE; }

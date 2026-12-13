@@ -20,9 +20,6 @@ modules	main subsdk0 sdk
 romfs_marker	CaptainTsubasa2WF/Content/Paks/CaptainTsubasa2WF-Switch.ucas
 zip_store	.bk2:.mp4:.pak:.png:.txt:.ucas:.utoc:.metallib
 
-# PEANUTS: dynamic particle vertex handles use the driver's c2 texture and sampler tables.
-tex_dyn_slots	on
-
 # ---- Memory ----
 # Use the Android alias-region sizing applied by the Unreal rewriter.
 mem_reserve	0xF0000000
@@ -39,7 +36,6 @@ shader_note	Captain Tsubasa 2: World Fighters 1.0.6 shaders
 # PEANUTS begin: picture shapes, untested candidates (aspect_plan, dm/host/aspect_plan.h): Game settings > Display > Fill
 # NOT SEEN ON A DEVICE. Every place the 1.0.6 pack's main has the packed 1920x1080 sizes in code and the 16/9 float words (a scan of the code on 2026-11-21, no community patch behind them):
 # the 3D view may follow the screen, the 2D layer may not, or the game may draw wrongly or not start with Fill. Fit is unchanged. Take out the
-# rows that prove wrong, and aspect_plan_untested once a device has shown the rest right (the note says what was seen).
-aspect_plan_untested	1
+# rows that prove wrong, and list the game in peanuts/aspect-tested.tsv once a device has shown the rest right (the note says what was seen).
 aspect_plan	63ad5f65431ae17b1bb2304fd3abc521	ratio_f32	m0x6fb238c	398ee33f
 # PEANUTS end

@@ -16,6 +16,9 @@ static int fake_setxattr(const char *p, const char *name, const void *v, size_t 
 struct dm_flags g_flag; uint64_t g_t0_ns;
 uint64_t now_ns(void) { return 0; }
 void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
+const char *dm_mod_rom_redirect(const char *rest) { (void)rest; return NULL; }   // no mod library (hle_mod.c)
+void dm_mod_save_commit_extra(const char *name, const char *work_dir) { (void)name; (void)work_dir; }
+int dm_mod_save_hidden(const char *file) { (void)file; return 0; }
 static int checks, fails;
 #define CHECK(c, text) do { checks++; int ok = !!(c); fails += !ok; printf("%s %s\n", ok ? "✓" : "✗", text); } while (0)
 static int content(const char *path, const char *want) {
@@ -117,3 +120,4 @@ int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
 int dm_game_imports(const char *prefix) { (void)prefix; return 0; }
 int dm_mii_standin(const char *dir) { (void)dir; return 0; }
 void dm_thread_service_request(void) {}
+void dm_thread_save_request(void) {}   // PEANUTS

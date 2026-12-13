@@ -35,13 +35,10 @@ sys_resource	0x0
 # ---- Shader split ----
 shader_groups	/Tex/=tex /Icon/=icon /Pack/=pack /Model/=model /Sound/=sound /Parameter/=parameter /Effect/=effect /Layout/=layout /Data/=data /Phive/=phive /MiiNewsParam/=miinewsparam /AnimationEvent/=animationevent /RSDB/=rsdb /FocusLeading/=focusleading /UI/=ui /MapFile/=mapfile /AS/=as /VoiceText/=voicetext /Mii/=mii /MiiTouchCameraParam/=miitouchcamerapa /SoundLeakOutParam/=soundleakoutpara /Mals/=mals /WalkingGrid/=walkinggrid /Editor/=editor
 shader_note	Tomodachi Life: Living the Dream shaders (provisional profile)
-# PEANUTS: conditional rendering (GitHub issue #196 and #182): the game wraps clears and draws of its Mii and scene passes in render conditions
-render_cond	on
 # PEANUTS begin: picture shapes, untested candidates (aspect_plan, dm/host/aspect_plan.h): Game settings > Display > Fill
 # NOT SEEN ON A DEVICE. Every place the 1.0.4 pack's main has the packed 1920x1080 sizes in code and the 16/9 float words (a scan of the code on 2026-11-21, no community patch behind them):
 # the 3D view may follow the screen, the 2D layer may not, or the game may draw wrongly or not start with Fill. Fit is unchanged. Take out the
-# rows that prove wrong, and aspect_plan_untested once a device has shown the rest right (the note says what was seen).
-aspect_plan_untested	1
+# rows that prove wrong, and list the game in peanuts/aspect-tested.tsv once a device has shown the rest right (the note says what was seen).
 aspect_plan	b39fef373fb12154385d012aab3bc99e	width_movz	m0x8df6b0	08f080d2
 aspect_plan	b39fef373fb12154385d012aab3bc99e	ratio_f32	m0x298a594	398ee33f
 # PEANUTS end

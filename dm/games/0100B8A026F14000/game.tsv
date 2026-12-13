@@ -25,11 +25,6 @@ zip_store	.pak:.ttf:.txt:.ucas:.utoc:.metallib
 # ---- Graphics ----
 # 60 fps (30 on the Switch): the host writes rhi.SyncInterval 1 whenever the game sets it back (hle_fpslock.c), as the registered JP profile (dm/games/0100606026F12000)
 fps_target	60
-# PEANUTS: the fire lighting fix of the JP profile (igawa6/peanuts-native#489): the regional shader set is the JP one key for key (README.md, consolidation checks), so the translucency
-# lighting volume compute shader bdb8115dd17093e7 is the same here. Carried over from the JP profile; not seen on this build's fire scenes
-option	DM_VK_IMG_FLOAT	Fire lighting fix	Reads the lighting volumes the way the Switch does so fire and smoke do not flash blue-white.	live
-# recommended on every driver, as on the JP profile (#489; README.md, Android; docs/reference/shaders.md)
-recommend	any	option.DM_VK_IMG_FLOAT=on
 
 # ---- Memory ----
 # Unreal Engine 5.6.1: the allocator is replaced by the host's (hle_uemalloc.c layout UE5_6; the constructor call cut by dm/tools/ue_malloc.py) and the engine region given what the
@@ -45,10 +40,6 @@ sys_resource	0x1400000
 # ---- Input ----
 # A 3D field whose camera the right stick tilts and turns: the 3D pad layout. It plays docked (1920x1080)
 pad_layout	full
-
-# ---- NVN ----
-# 2,077 vertex shaders (Unreal's particle vertex factories) pick one of several c2 table slots at run time (as the registered JP profile)
-tex_dyn_slots	on
 
 # ---- Shader split ----
 # the decoded shader code archives: the engine's global shaders and the game's material shaders

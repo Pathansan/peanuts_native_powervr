@@ -90,4 +90,14 @@ static inline int vkh_release(uint64_t slo, uint64_t shi, uint64_t lo, uint64_t 
     *clo = a; *chi = e;
     return a == slo && e == shi ? 1 : 2;
 }
+// What vka_mem_release does with the segment [slo, shi) for a give-back of [lo, hi): VKH_NONE nothing of it is given back; VKH_HOLE the part given back, [*clo, *chi),
+// is now a hole in t and the segment stays, with its Vulkan memory and its references, even when every byte of it is a hole by now (a segment in the table is
+// referenced by a pool that is live or being finalized: it goes at that pool's finalize, through the pool's own references, so a later finalize never drops a
+// reference on a segment that went, or on another one placed at the same address since); VKH_GO the segment is taken from the GPU now (part_on 0,
+// DM_VK_RELEASE_PART=0: every segment the range touches, as before holes; or no memory for the hole)
+enum { VKH_NONE, VKH_HOLE, VKH_GO };
+static inline int vkh_release_plan(vkh_tab *t, uint64_t slo, uint64_t shi, uint64_t lo, uint64_t hi, int part_on, uint64_t *clo, uint64_t *chi) {
+    if (!vkh_release(slo, shi, lo, hi, clo, chi)) return VKH_NONE;
+    return part_on && vkh_add(t, *clo, *chi) ? VKH_HOLE : VKH_GO;
+}
 #endif

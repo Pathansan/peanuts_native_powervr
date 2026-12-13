@@ -30,7 +30,7 @@ No rewriter cut and no host rule of its own.
 ## Files and shaders
 
 - RomFS: 608 files, 9.66 GB: 401 `.pak` archives under `archives/` (igArchive version 13, 74,311 files in all), 163 ghost files, 17 Bink 2 movies.
-- `shader_split.py` found 1,947 shaders: 1,604 pixel, 341 vertex, 2 geometry. 1,933 are whole GLSLC outputs in the 86 shader `.igz` files of `archives/shaders_nx.pak` (2,582 outputs, one stage each; the other 400 archives hold none), read by the igArchive reader ([shaders.md](../../../docs/reference/shaders.md#glslc-outputs-in-alchemys-igarchive-files)); 12 are in `main` and 2 are the run-time captures below. Each output is one stage, so the 341 vertex shaders are paired with the pixel input cover.
+- `shader_split.py` found 1,947 shaders: 1,604 pixel, 341 vertex, 2 geometry. 1,933 are whole GLSLC outputs in the 86 shader `.igz` files of `archives/shaders_nx.pak` (2,582 outputs, one stage each; the other 400 archives hold none), read by the igArchive reader ([shaders.md](../../../peanuts-docs/reference/shaders.md#glslc-outputs-in-alchemys-igarchive-files)); 12 are in `main` and 2 are the run-time captures below. Each output is one stage, so the 341 vertex shaders are paired with the pixel input cover.
 - The Vulkan library: 1,947 of 1,947 translate, 2,063 modules, every one valid for `spirv-val`; 7.8 MB.
 
 ## Shaders compiled at run time
@@ -39,7 +39,7 @@ No rewriter cut and no host rule of its own.
 
 ## Audio
 
-The game opens two audio renderers, one at 32 kHz at boot and one at 48 kHz as its intro starts. A host that drives one stops presenting a few seconds later (`[RED] audren: a second renderer`). The host drives up to 4 ([audio.md](../../../docs/reference/audio.md#a-game-with-more-than-one-renderer)): on the Thor both render (`renderer 1 rendered 200 frames, 167 of them not silent`) and the game runs on. Judged by the log, not by ear.
+The game opens two audio renderers, one at 32 kHz at boot and one at 48 kHz as its intro starts. A host that drives one stops presenting a few seconds later (`[RED] audren: a second renderer`). The host drives up to 4 ([audio.md](../../../peanuts-docs/reference/audio.md#a-game-with-more-than-one-renderer)): on the Thor both render (`renderer 1 rendered 200 frames, 167 of them not silent`) and the game runs on. Judged by the log, not by ear.
 
 ## Frame rate
 
@@ -77,6 +77,6 @@ The companion of eden-duo-companions 1.0.0 loads its native module for this buil
 <!-- PEANUTS begin: picture shapes -->
 ## Picture shapes (Android)
 
-**Untested.** Game settings › Display offers **Fill the screen** on 1.0.15 through 1 `aspect_plan` row that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
+**Untested.** Game settings › Display offers **Fill the screen** on 1.0.15 through 1 `aspect_plan` row that nobody has seen on a device (the game is not in `peanuts/aspect-tested.tsv`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
 
 <!-- PEANUTS end -->

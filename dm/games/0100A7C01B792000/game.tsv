@@ -24,6 +24,18 @@ modules	main subsdk0 sdk
 romfs_marker	Dungeons/Content/Paks/Dungeons-Switch.ucas
 zip_store	.cache:.headers:.mp4:.pak:.ttf:.txt:.ucas:.utoc:.metallib
 
+# ---- Frame rate ----
+# Unreal Engine: where no reviewed rows apply, the shared Unreal rule writes t.MaxFPS and rhi.SyncInterval for this target; DM_FPS_TARGET=30 keeps the Switch rate.
+fps_target	60
+# Reviewed FPSLocker Warehouse memory writes for this exact main. Use the Unreal limiter with display pacing.
+# FPSLocker Warehouse, 0100A7C01B792000/C6B32F4D3D4243FF.yaml, update 1.1.3.0 only.
+present_interval	display
+fps_limit	60
+fps_modes	20,30,40,45,60
+fpslocker	c6b32f4d3d4243ff190b082b4f6aea18	frame_ms2_f32	0xadd65c8	2	0
+fpslocker	c6b32f4d3d4243ff190b082b4f6aea18	target_f32	0xae27510	2	0
+fpslocker	c6b32f4d3d4243ff190b082b4f6aea18	zero_i32	0x9dcb310	2	0
+
 # ---- Memory ----
 # Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The rewriter cuts the allocator in any Unreal 4 / 5 main (dm/tools/ue_malloc.py) and gives the region what the alias region has room for (dm/tools/ue_region.py), so an iPhone takes a smaller guest block, as Octopath Traveler 0's profile (docs/reference/memory.md)
 mem_reserve	0x1028000000
@@ -32,11 +44,6 @@ mem_stack	0x10000000
 app_pool	0xCD500000
 # the NPDM declares 20 MB of system resource
 sys_resource	0x1400000
-
-# ---- NVN ----
-# 64 vertex shaders (Unreal's particle vertex factories, as in FINAL FANTASY RESONANCE, the same engine version) pick their texture and sampler slots at run time from c2's tables;
-# the translator cannot trace them to one slot, and without the key their draws were skipped ([RED] dynamic texture handles, first run on the Thor 2026-11-23)
-tex_dyn_slots	on
 
 # ---- Shader split ----
 # The two shader libraries of the IoStore container Dungeons-Switch.utoc / .ucas (uepak.py; the PC build decodes them with unoodle, DM_OODLE_OOZ): the engine's global shaders and the game's material shaders

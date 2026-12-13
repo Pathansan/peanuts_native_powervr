@@ -30,7 +30,7 @@ It is not yet listed as a supported playable game.
 
 ## Builds and source
 
-The starter profile and allocator adaptation come from
+The starter profile and its former allocator adaptation come from
 [nxnative commit b32d0bf3](https://github.com/seedds/nxnative/commit/b32d0bf3b5fa7ddc8e0d9d006f3bad82ac82bd5c).
 Its upstream gameplay evidence covers Mac update 1.0.1, not this Android port.
 The ARH2 and mixed Maxwell/NVN2 HCPS readers and synthetic tests were compared
@@ -115,17 +115,24 @@ platform headers require Apple or Android ARM64; the Android host/APK builds.
 ## Memory
 
 The upstream profile's 5 GB reservation, 4.375 GB alias region and physical
-application pool `0xCD500000` are retained. The NPDM declares 32 MB of system
-resource. These settings have not been measured during Android gameplay.
+application pool `0xCD500000` are retained as the base layout. The NPDM declares
+32 MB of system resource and a 39-bit address space (update 1.0.2's
+`main.npdm`, META +0xc = `0x37`), which `address_space 39` states: the host then
+gives the alias region the Switch's 64 GB, reserved without commit, and the
+block grows to `0x1028000000` with the heap and stack regions unchanged
+([The Switch's alias region for a 39-bit address space](../../../peanuts-docs/reference/memory.md#the-switchs-alias-region-for-a-39-bit-address-space)).
 
-The game directly reserves 60 GB, then a 4 GB plus 128 KB first arena.
-The upstream platform-limit workaround reduces the outer region to 4 GB and
-the first arena to 512 MB plus 128 KB with six coordinated instruction cuts.
-The existing atomic function matcher finds all six on update 1.0.2 at
-`main+0xb9c070`, `+0xb9c080`, `+0xb9c104`, `+0xb9c10c`, `+0xb9c11c` and
-`+0x13e3fb0`; original-byte checks pass during the Android rewrite.
-No 1.0.1 fixed address is applied to the new build. Later-area occupancy and
-Android memory pressure remain open.
+The game directly reserves 60 GB, then a 4 GB plus 128 KB first arena. In the
+64 GB alias region both are the game's own, as on the Switch. Until then the
+upstream platform-limit workaround reduced the outer region to 4 GB and the
+first arena to 512 MB plus 128 KB with six coordinated instruction cuts, found
+by the atomic function matcher on update 1.0.2 at `main+0xb9c070`, `+0xb9c080`,
+`+0xb9c104`, `+0xb9c10c`, `+0xb9c11c` and `+0x13e3fb0`; they are gone from the
+profile with the 64 GB alias region (a pack rewrites once). The same allocator
+ran with its original six instructions and a 64 GB alias region for 1,173.6 s on
+a Mac in Xenoblade Chronicles 3 ([its note](../010074F013262000/README.md)).
+Phone runs of this layout (the A/B against the cut layout) are to follow.
+Later-area occupancy and Android memory pressure remain open.
 
 ## Files and shaders
 
@@ -157,8 +164,8 @@ beside the original game. No compiler or chain changes are needed.
 - Fifteen synthetic Monolith parser tests pass, including mixed Maxwell/NVN2
   programs, ARH2 alignment, truncated indexes and out-of-bounds members.
 - All three modules rewrite for Android with no red diagnostics in their
-  rewriter logs. Main applies all six function-matched allocator cuts; the SDK
-  applies two shared cuts.
+  rewriter logs. Main applied all six function-matched allocator cuts then (they
+  are gone with the 64 GB alias region, see Memory); the SDK applies two shared cuts.
 - The Linux Peanuts host tests, 176 Peanuts Python tests, 25 Android profile
   tests (three skipped), 16 patch-registry tests, 11 documentation tests and
   five tile-budget tests pass. Runtime-profile generation covers all 152
@@ -178,11 +185,11 @@ beside the original game. No compiler or chain changes are needed.
 
 ## Found on this game
 
-- [Monolith archive and shader containers](../../../docs/reference/shaders.md#monolith-arh1-xbc1-and-hcpsslct-shader-containers): ARH2 and mixed Maxwell/NVN2 HCPS programs.
-- [Reused completion-array addresses](../../../docs/reference/rendering.md#reused-completion-array-addresses-reported-as-duplicate-effects-android): allocator address reuse caused a false duplicate-effects diagnostic.
-- [Integer unbound-image placeholders](../../../docs/reference/rendering.md#integer-unbound-image-placeholders-using-normalized-views-android): cold-start integer descriptors fell back to normalized views.
+- [Monolith archive and shader containers](../../../peanuts-docs/reference/shaders.md#monolith-arh1-xbc1-and-hcpsslct-shader-containers): ARH2 and mixed Maxwell/NVN2 HCPS programs.
+- [Reused completion-array addresses](../../../peanuts-docs/reference/rendering.md#reused-completion-array-addresses-reported-as-duplicate-effects-android): allocator address reuse caused a false duplicate-effects diagnostic.
+- [Integer unbound-image placeholders](../../../peanuts-docs/reference/rendering.md#integer-unbound-image-placeholders-using-normalized-views-android): cold-start integer descriptors fell back to normalized views.
 
-- [Reviewed dynamic timing plans](../../../docs/reference/frame-rate.md#reviewed-dynamic-timing-plans-on-android): exact-build timing fixes and 30/60/120 fps controls.
+- [Reviewed dynamic timing plans](../../../peanuts-docs/reference/frame-rate.md#reviewed-dynamic-timing-plans-on-android): exact-build timing fixes and 30/60/120 fps controls.
 
 ## Open
 
@@ -193,8 +200,8 @@ beside the original game. No compiler or chain changes are needed.
 <!-- PEANUTS begin: picture shapes -->
 ## Picture shapes (Android)
 
-**Untested.** Game settings › Display offers **Fill the screen** on 1.0.2 through 1 `aspect_plan` row that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
+**Untested.** Game settings › Display offers **Fill the screen** on 1.0.2 through 1 `aspect_plan` row that nobody has seen on a device (the game is not in `peanuts/aspect-tested.tsv`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
 
 <!-- PEANUTS end -->
 
-- <!-- PEANUTS --> The [targeted shader split](../../../android/SHADERS.md#targeted-split) uses [1 observed RomFS files](shader_files.tsv) out of 53 on 1.0.2. A full split took 30.4 s and the targeted one 21.3 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.
+- <!-- PEANUTS --> The [targeted shader split](../../../peanuts-docs/development/android/SHADERS.md#targeted-split) uses [1 observed RomFS files](shader_files.tsv) out of 53 on 1.0.2. A full split took 30.4 s and the targeted one 21.3 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.

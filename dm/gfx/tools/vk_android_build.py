@@ -1121,9 +1121,18 @@ def run_batch(batch, count=True, procs=None):
         recs = {k: (*loc[k], _rec(*loc[k])) for k in batch}
         ps_in = {p: PS_INPUTS[p] for k in batch for p in PAIRS.get(k, ()) if p in PS_INPUTS} if STAGE_OF[batch[0]] == 'vs' else None
         rs = procs.submit(worker_batch, batch, recs, ps_in).result()
-    for key, st, err, r, ps_in in rs:
-        if procs is not None and ps_in is not None: PS_INPUTS[key] = ps_in   # (a thread's finish set it in this process)
-        write_result(key, st, err, r, ps_in)
+    # PEANUTS begin: flush and rename once per batch (sync_results) instead of an os.fsync per shader (73,496 fsyncs on FINAL FANTASY RESONANCE).
+    if len(batch) == 1:
+        for key, st, err, r, ps_in in rs:
+            if procs is not None and ps_in is not None: PS_INPUTS[key] = ps_in   # (a thread's finish set it in this process)
+            write_result(key, st, err, r, ps_in)
+    else:
+        tmps = []
+        for key, st, err, r, ps_in in rs:
+            if procs is not None and ps_in is not None: PS_INPUTS[key] = ps_in
+            tmps.append((write_result(key, st, err, r, ps_in, sync=False), key))
+        sync_results(tmps)
+    # PEANUTS end
     if count: progress('translate', len(batch))
 
 

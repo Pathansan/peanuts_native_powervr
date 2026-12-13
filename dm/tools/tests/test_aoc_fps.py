@@ -2,8 +2,7 @@
 
 Optional dependency: unicorn. On macOS its JIT needs execution outside the sandbox.
 """
-# PEANUTS: the measured update steps of Age of Calamity's frame step (dm/games/01002B00111A2000/patches.py)
-import importlib.util
+# PEANUTS: the measured update steps of Age of Calamity's frame step (dm/games/01002B00111A2000/patches.tsv)
 from pathlib import Path
 import struct
 import sys
@@ -17,18 +16,17 @@ try:
 except ImportError:
     uc = arm = None
 
-spec = importlib.util.spec_from_file_location('aoc_patches', Path(__file__).resolve().parents[2] / 'games/01002B00111A2000/patches.py')
-patch = importlib.util.module_from_spec(spec); spec.loader.exec_module(patch)
+import nso_match   # noqa: E402
+# each build's frame step, from the profile's step rows (as patch_nso.py takes it)
+FRAME_STEP = nso_match.read_patch_table(str(Path(__file__).resolve().parents[2] / 'games/01002B00111A2000/patches.tsv'))['FRAME_STEP']
+# each build's sites and globals, as its step rows put them
+V130 = {'main': 'c3cf52bf2b05d7310884971b50bcccb8', 'task': 0x166dab4, 'step': 0x166dc60, 'cfg': 0x8d94b0, 'timeline': 0x857d7c, 'left': 0x857da0, 'ui': 0xf87894,
+        'block': 0x269e150, 'dev': 0x2bac798, '59.94': 0x1ef5f3c}
+V141 = {'main': 'e5f275b5d0889899e55de1a164eef060', 'task': 0x1670124, 'step': 0x16702d0, 'cfg': 0x8d9ae0, 'timeline': 0x857d7c, 'left': 0x857da0, 'ui': 0xf89f04,
+        'block': 0x26a2280, 'dev': 0x2bb0798, '59.94': 0x1ef8ddc}
 
 FREQ = 19200000          # the Switch's system tick
-TASK_SITE, TASK_END = 0x166dab4, 0x166dab8
-CLOCK_SITE, CLOCK_END = 0x166dc60, 0x166dc6c
-DEVICE_PTR, DEVICE_RATE = 0x2bac798, 0x32d0
-BLOCK = 0x269e150
-NTSC = 0x1ef5f3c         # 59.94
-FRAME_ADD, FRAME_NEXT = 0x857d7c, 0x857d80   # PEANUTS: the scene timeline's frame advance (add w10,w10,#1) and the instruction after it
-LEFT_SUB, LEFT_NEXT = 0x857da0, 0x857da4     # PEANUTS: the timeline's frames-left count (sub w10,w10,#1) and the instruction after it
-UI_COUNT, UI_COUNT_NEXT, UI_CARRY = 0xf87894, 0xf87898, 0x40   # PEANUTS: the interface frame counter's add (add w8,w8,#2), the instruction after it, the state's carry
+DEVICE_RATE, UI_CARRY = 0x32d0, 0x40   # the device's frame rate (+0x32d0), the state's carry of the interface counter
 STEP_FLAG, LAST_TICK = 0x14, 0x15   # state page: scripts step this update, the tick they last stepped in
 TICKS, TICK_FRAC = 0x18, 0x1c   # state page: 1/30 s ticks of game time, and the fraction of one carried
 
@@ -42,8 +40,19 @@ class FrameStep(unittest.TestCase):
     image = 0x2c00000
     area, state = base + 0x2c00000, base + 0x2c20000
     clock, rate, task, device, stack = 0x8000000, 0x8001000, 0x8002000, 0x8004000, 0x8100000
+    A = V130   # the build's sites and globals; FrameStep141 runs every test on 1.4.1's
+
+    def sites(self):
+        A = self.A
+        self.TASK_SITE, self.TASK_END = A['task'], A['task'] + 4
+        self.CLOCK_SITE, self.CLOCK_END = A['step'], A['step'] + 0xc
+        self.DEVICE_PTR, self.BLOCK, self.NTSC = A['dev'], A['block'], A['59.94']   # NTSC: 59.94
+        self.FRAME_ADD, self.FRAME_NEXT = A['timeline'], A['timeline'] + 4   # the scene timeline's frame advance (add w10,w10,#1) and the instruction after it
+        self.LEFT_SUB, self.LEFT_NEXT = A['left'], A['left'] + 4             # the timeline's frames-left count (sub w10,w10,#1) and the instruction after it
+        self.UI_COUNT, self.UI_COUNT_NEXT = A['ui'], A['ui'] + 4             # the interface frame counter's add (add w8,w8,#2) and the instruction after it
 
     def setUp(self):
+        self.sites()
         self.u = uc.Uc(uc.UC_ARCH_ARM64, uc.UC_MODE_ARM)
         self.u.mem_map(self.base, self.image + 0x24000)
         for a in (self.clock, self.rate, self.task): self.u.mem_map(a, 0x1000)
@@ -54,9 +63,9 @@ class FrameStep(unittest.TestCase):
         self.puts = set()
         ctx = types.SimpleNamespace(here=lambda: self.cursor, emit=self.emit, site=lambda off, orig: None,
                                     put=self.put, state=self.state - self.base)
-        patch.frame_step(ctx)
-        self.u.mem_write(self.base + DEVICE_PTR, struct.pack('<Q', self.device))
-        self.u.mem_write(self.base + NTSC, struct.pack('<f', 59.94))
+        FRAME_STEP[self.A['main']](ctx)
+        self.u.mem_write(self.base + self.DEVICE_PTR, struct.pack('<Q', self.device))
+        self.u.mem_write(self.base + self.NTSC, struct.pack('<f', 59.94))
         self.u.reg_write(arm.UC_ARM64_REG_SP, self.stack + 0x8000)
         # The game's frame-rate object: step 1/30 s (timescale 1) at +0x34 and +0x44, fps 30 at +0x48
         self.u.mem_write(self.rate + 0x34, struct.pack('<f', 1 / 30))
@@ -99,7 +108,7 @@ class FrameStep(unittest.TestCase):
         """The update's start (main+0x166dab4): x19 the clock, x27 the task"""
         self.u.reg_write(arm.UC_ARM64_REG_X19, self.clock)
         self.u.reg_write(arm.UC_ARM64_REG_X27, self.task)
-        self.execute(self.base + TASK_SITE, self.base + TASK_END)
+        self.execute(self.base + self.TASK_SITE, self.base + self.TASK_END)
 
     def run_clock(self, seconds):
         """The update's end after its wait (main+0x166dc60): x0 now, x21 the last update's tick, d0 the tick frequency"""
@@ -109,7 +118,7 @@ class FrameStep(unittest.TestCase):
         self.u.reg_write(arm.UC_ARM64_REG_D0, struct.unpack('<Q', struct.pack('<d', float(FREQ)))[0])
         self.u.reg_write(arm.UC_ARM64_REG_X19, self.clock)
         self.u.reg_write(arm.UC_ARM64_REG_X23, self.rate)
-        self.execute(self.base + CLOCK_SITE, self.base + CLOCK_END)
+        self.execute(self.base + self.CLOCK_SITE, self.base + self.CLOCK_END)
         return self.f(self.clock + 0x18), struct.unpack('<f', struct.pack('<I', self.u.reg_read(arm.UC_ARM64_REG_S0) & 0xffffffff))[0]
 
     def update(self, seconds):
@@ -146,7 +155,7 @@ class FrameStep(unittest.TestCase):
         self.u.reg_write(arm.UC_ARM64_REG_X21, 0)
         self.u.reg_write(arm.UC_ARM64_REG_D0, struct.unpack('<Q', struct.pack('<d', float(FREQ)))[0])
         self.u.reg_write(arm.UC_ARM64_REG_X19, self.clock); self.u.reg_write(arm.UC_ARM64_REG_X23, self.rate)
-        self.execute(self.base + CLOCK_SITE, self.base + CLOCK_END)
+        self.execute(self.base + self.CLOCK_SITE, self.base + self.CLOCK_END)
         self.assertAlmostEqual(self.f(self.clock + 0x18), 1 / 30, places=6)
 
     def test_thirty_cap_keeps_the_switch_steps(self):
@@ -156,21 +165,21 @@ class FrameStep(unittest.TestCase):
             self.assertAlmostEqual(self.update(seconds)[0], 1 / 30, places=6)
         self.run_task()
         self.assertEqual(self.u32(self.clock + 0x30), 30)
-        self.assertAlmostEqual(self.f(self.base + BLOCK + 0xc), 30.0, places=3)
+        self.assertAlmostEqual(self.f(self.base + self.BLOCK + 0xc), 30.0, places=3)
         self.assertAlmostEqual(self.f(self.device + DEVICE_RATE), 29.97, places=3)
 
     def test_next_update_steps_the_battle_and_events_by_the_last_update(self):
         self.warm()
         self.update(1 / 45)
         self.run_task()
-        self.assertEqual(struct.unpack('<4I', self.u.mem_read(self.base + BLOCK, 16))[:3], (60, 1, 60))
-        self.assertAlmostEqual(self.f(self.base + BLOCK + 0xc), 45.0, places=2)                 # the battle steps 1 / it
+        self.assertEqual(struct.unpack('<4I', self.u.mem_read(self.base + self.BLOCK, 16))[:3], (60, 1, 60))
+        self.assertAlmostEqual(self.f(self.base + self.BLOCK + 0xc), 45.0, places=2)                 # the battle steps 1 / it
         self.assertAlmostEqual(self.f(self.device + DEVICE_RATE), 59.94 * 45 / 60, places=2)  # the event scripts step by it
         self.assertEqual(self.u32(self.clock + 0x30), 60)                                     # the task still waits for the cap
 
     def test_before_any_measured_update_the_block_is_the_cap(self):
         self.run_task()
-        self.assertAlmostEqual(self.f(self.base + BLOCK + 0xc), 60.0, places=3)
+        self.assertAlmostEqual(self.f(self.base + self.BLOCK + 0xc), 60.0, places=3)
         self.assertAlmostEqual(self.f(self.device + DEVICE_RATE), 59.94, places=3)
 
     def test_vsyncs_counted_for_the_hosts_speed_line(self):
@@ -187,7 +196,7 @@ class FrameStep(unittest.TestCase):
         self.run_task()
         self.assertEqual(self.u32(self.state + 0x28), 0)
         self.assertAlmostEqual(self.f(self.device + DEVICE_RATE), 29.97, places=3)
-        self.assertEqual(self.u.mem_read(self.base + BLOCK, 16), bytes(16))
+        self.assertEqual(self.u.mem_read(self.base + self.BLOCK, 16), bytes(16))
         step, second = self.run_clock(1 / 45)
         self.assertAlmostEqual(step, 1 / 30, places=6)
         self.assertAlmostEqual(second, 1 / 30, places=6)
@@ -213,11 +222,11 @@ class FrameStep(unittest.TestCase):
     # The scripts and the rest of the scene update run every update: holding the scene update, its script call or the KIDS timeline list task on the other
     # updates left grey frames or characters missing every other frame on the Thor
     def test_scene_update_and_scripts_are_not_held(self):
-        self.assertEqual(self.puts, {0x166dab4, 0x166dc60, 0x8d94b0, FRAME_ADD, LEFT_SUB, UI_COUNT})
+        self.assertEqual(self.puts, {self.A['task'], self.A['step'], self.A['cfg'], self.FRAME_ADD, self.LEFT_SUB, self.UI_COUNT})
 
     def frame_advance(self, frame):
         self.u.reg_write(arm.UC_ARM64_REG_X10, frame)
-        self.execute(self.base + FRAME_ADD, self.base + FRAME_NEXT)
+        self.execute(self.base + self.FRAME_ADD, self.base + self.FRAME_NEXT)
         return self.u.reg_read(arm.UC_ARM64_REG_X10) & 0xffffffff
 
     # The scene timeline's frame advances natively once a call (main+0x857d7c): at 60 updates real-time cutscenes ran at twice their speed
@@ -239,7 +248,7 @@ class FrameStep(unittest.TestCase):
 
     def frames_left(self, left):
         self.u.reg_write(arm.UC_ARM64_REG_X10, left)
-        self.execute(self.base + LEFT_SUB, self.base + LEFT_NEXT)
+        self.execute(self.base + self.LEFT_SUB, self.base + self.LEFT_NEXT)
         return self.u.reg_read(arm.UC_ARM64_REG_X10) & 0xffffffff
 
     # Beside the frame, the timeline counts the frames it has left (+4, main+0x857da0) once a call; below 2 it stops. Counted once an update with the frame held,
@@ -264,7 +273,7 @@ class FrameStep(unittest.TestCase):
         """The interface frame counter's add (main+0xf87894): w8 the counter, s8 the update's time; the counter after it"""
         self.u.reg_write(arm.UC_ARM64_REG_X8, count)
         self.u.reg_write(arm.UC_ARM64_REG_S8, struct.unpack('<I', struct.pack('<f', seconds))[0])
-        self.execute(self.base + UI_COUNT, self.base + UI_COUNT_NEXT)
+        self.execute(self.base + self.UI_COUNT, self.base + self.UI_COUNT_NEXT)
         return self.u.reg_read(arm.UC_ARM64_REG_X8) & 0xffffffff
 
     # The map's and the HUD's blinking icons take their frames from an interface counter that added 2 an update (the Switch's 1/30 s): twice their speed at 60
@@ -280,6 +289,21 @@ class FrameStep(unittest.TestCase):
                 count = 0
                 for _ in range(ups): count = self.ui_counter(count, 1 / ups)
                 self.assertIn(count, (59, 60))
+
+class FrameStep141(FrameStep):
+    """The same tests on 1.4.1's (v458752) rows: the load / store words that address a global carry its low bits"""
+    A = V141
+
+
+class SiteTables(unittest.TestCase):
+    """Every build's globals suit the words that address them"""
+    def test_globals_aligned_and_in_one_page(self):
+        for name, A in (('1.3.0', V130), ('1.4.1', V141)):
+            with self.subTest(build=name):
+                self.assertEqual(A['block'] % 4, 0); self.assertEqual(A['block'] >> 12, (A['block'] + 0xc) >> 12)   # 3 ints and a float under one adrp
+                self.assertEqual(A['dev'] % 8, 0); self.assertEqual(A['59.94'] % 4, 0)
+                self.assertEqual(A['step'] - A['task'], 0x1ac)   # the KIDS task's two sites, the same distance apart in both builds
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -66,7 +66,7 @@ import java.util.zip.ZipInputStream;
  * </ul>
  * Paths are relative to the mod's root, the folder that holds its {@code romfs/} and {@code exefs/}. Every other file of the mod keeps its path.
  * <p>
- * A recipe comes as a mod kit ({@code dev.peanuts.build.ModKits}, peanuts/docs/BUILD-KITS.md "Mod kits"): the APK brings each port's newest, and a newer one can
+ * A recipe comes as a mod kit ({@code dev.peanuts.build.ModKits}, peanuts-docs/development/BUILD-KITS.md "Mod kits"): the APK brings each port's newest, and a newer one can
  * come from the kits release. So a recipe never decides what is code: a port writes files of the game's RomFS only ({@link #data}), whatever its rows say.
  */
 public final class ModPort {

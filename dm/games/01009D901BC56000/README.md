@@ -16,7 +16,7 @@ Plays on Android at the game's own 60 fps. The profile offers no frame-rate cap:
 - The slow frames come at scene and level changes (frames 2308, 14266, 14282, 14688 of the run): the game's own main thread and its `BatchDel` thread are busy, with no new pipeline in those frames. 21 of the 141 gameplay windows had a frame over 33.4 ms.
 - First launch from an empty pipeline cache: 294 graphics and 117 compute pipelines made, none failed, 170 of them on the frame path.
 - Memory: footprint 2,302 MiB at the start, 2,763 MiB at its peak (frame 35400), 2,724 MiB at the end.
-- The opening movie `GI.mp4` needs the H.264 low-latency fix for streams in decode order (its 1920×1080 Main profile stream has `pic_order_cnt_type` 2): without it the decoder keeps the last two pictures and the game waits on the last frame. The fix is its own pull request.
+- The opening movie `GI.mp4` needs the H.264 low-latency fix for streams in decode order (its 1920×1080 Main profile stream has `pic_order_cnt_type` 2): without it the decoder keeps the last two pictures and the game waits on the last frame. The host does this for every game now (the profile key `avc_low_latency`, on by default; `DM_AVC_LOW_LATENCY=0` turns it off for one run), so the profile no longer sets it.
 
 ## Tested on
 
@@ -44,7 +44,7 @@ No game-code patch.
 
 ## Shaders
 
-- **Resolved:** the split stopped with `no bundle has a Shader type tree of the same hash to borrow`. The 214 Shader objects have hash `2ec7223dce3af4232b14ae1441bd7999`, the same as BALL x PIT's bundles. The shared reader now supplies that layout: [Unity Shader layouts written out for players without bundles](../../../docs/reference/shaders.md#unity-shader-layouts-written-out-for-players-without-bundles).
+- **Resolved:** the split stopped with `no bundle has a Shader type tree of the same hash to borrow`. The 214 Shader objects have hash `2ec7223dce3af4232b14ae1441bd7999`, the same as BALL x PIT's bundles. The shared reader now supplies that layout: [Unity Shader layouts written out for players without bundles](../../../peanuts-docs/reference/shaders.md#unity-shader-layouts-written-out-for-players-without-bundles).
 - The layout matches the bundle tree in types, field order and alignment flags. Every Shader object and all 16 ComputeShader objects read to their exact ends; compute uses the existing 2022.3 layout (`bfdf63ab…`).
 - All 19,314 shaders build for Mac and iOS, with no unresolved binding or driver-bank read the host cannot fill. The prewarm seed has 280 entries (160 shaders, 110 render pipelines, 10 compute pipelines), covering the tested opening route. A clean Mac startup prepared every entry in 0.04 seconds with no missing key or red line.
 - 19,314 stage shaders: 9,596 vertex, 9,600 pixel, 117 compute and one geometry; 9,602 vertex/pixel pairs. Of these, 19,303 come from the loose serialized files under `Data/`, and 11 are the player's GLSLC outputs in `main`. RomFS has 362 files (12.50 GB), including 14 MP4 movies and 74 FMOD resource files.
@@ -77,4 +77,4 @@ On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default
 
 ## Found on this game
 
-- The stripped Unity 6 Shader layout, hash `2ec7223d…`: [shaders.md](../../../docs/reference/shaders.md#unity-shader-layouts-written-out-for-players-without-bundles).
+- The stripped Unity 6 Shader layout, hash `2ec7223d…`: [shaders.md](../../../peanuts-docs/reference/shaders.md#unity-shader-layouts-written-out-for-players-without-bundles).

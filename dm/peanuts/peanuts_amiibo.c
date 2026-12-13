@@ -246,7 +246,9 @@ int nxhost_peanuts_amiibo_place(const char *desc) {
     pthread_mutex_unlock(&g_mu);
     if (deact) hle_signal_system_event_binding(db);
     if (act) hle_signal_system_event_binding(ab);
-    LOG("amiibo: %s placed (%s)", t->key[0] ? t->key : "?", r == 1 ? "the game was searching" : "ready for the game's next search");
+    char on[AREAS * 9 + 24] = "no game data on it";   // the access IDs of the areas it brings: a report's log shows whether its data came along
+    if (t->nareas) { int n = snprintf(on, sizeof on, "game data on it:"); for (int i = 0; i < t->nareas; i++) n += snprintf(on + n, sizeof on - (size_t)n, " %08x", t->area[i].access); }
+    LOG("amiibo: %s placed (%s); %s", t->key[0] ? t->key : "?", r == 1 ? "the game was searching" : "ready for the game's next search", on);
     free(t);
     return r;
 }
@@ -452,8 +454,8 @@ PN_FORCE("_ZN2nn3nfp19OpenApplicationAreaERKNS0_12DeviceHandleEj", "open this ga
     if (r == RES_OK) {
         int i = area_of(&g_on, id);
         g_last_access = id;
-        if (i < 0) r = NFP_RES(R_AREA_NONE);
-        else { g_open = i; memcpy(g_buf, g_on.area[i].data, AREA); g_dirty = 0; }
+        if (i < 0) { r = NFP_RES(R_AREA_NONE); LOG("amiibo: no area %08x on it (the game may create one)", id); }
+        else { g_open = i; memcpy(g_buf, g_on.area[i].data, AREA); g_dirty = 0; LOG("amiibo: area %08x opened", id); }
     }
     pthread_mutex_unlock(&g_mu);
     return r;

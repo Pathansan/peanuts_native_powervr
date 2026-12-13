@@ -88,6 +88,34 @@ int main(void) {
     CHECK(vkpn_absdiff(p.last, t) <= 30000, "the phase is the newest reading");
     vkpanel_seed(&p, SIXTY + 20000);
     CHECK(p.period, "the driver's figure wandering under 1 %% keeps the estimate");
+    // PEANUTS: the driver's figure alternating between a mode's nominal refresh and the panel's measured one is the same mode (an AYN Thor at 120 Hz: 120.00 Hz and
+    // 117.92-118.40 Hz, 1.35-1.76 %): the estimate stays. With the old 1 % bound each alternation dropped it
+    { const uint64_t nominal = 8333333, panel = 8478000;   // 120.00 Hz, 117.95 Hz
+      vkpanel a = {0}; int l = 0; vkpanel_seed(&a, nominal);
+      uint64_t ta = run(&a, 1000000000ull, panel, 400, &l);
+      CHECK(a.period && vkpn_absdiff(a.period, panel) < 500 && !l, "120 Hz seed, 117.95 Hz panel measured: %llu, lost %d", (unsigned long long)a.period, l);
+      uint64_t was = a.period; uint32_t blocks = a.blocks;
+      for (int i = 0; i < 20; i++) { vkpanel_seed(&a, i & 1 ? nominal : panel); ta = run(&a, ta, panel, 30, &l); }
+      CHECK(a.period && vkpn_absdiff(a.period, was) < 500 && a.blocks >= blocks && !l && a.seed == nominal, "20 alternations 120.00 / 117.95 Hz keep the estimate: %llu, lost %d", (unsigned long long)a.period, l);
+      CHECK(vkpanel_same_mode(nominal, 8445946) && vkpanel_same_mode(nominal, 8480610) && vkpanel_same_mode(nominal, 8210181) && vkpanel_same_mode(8480610, nominal),
+            "118.40, 117.92 and 121.80 Hz are 120 Hz, both ways");
+      CHECK(!vkpanel_same_mode(nominal, 11111111) && !vkpanel_same_mode(11111111, nominal) && !vkpanel_same_mode(SIXTY, nominal) && !vkpanel_same_mode(nominal, 6944444)
+            && !vkpanel_same_mode(20000000, 20833333) && !vkpanel_same_mode(0, nominal), "90 / 120, 60 / 120, 120 / 144, 50 / 48 Hz are other modes; no earlier reading is none");
+      vkpanel_seed(&a, 11111111); CHECK(!a.period && a.seed == 11111111, "a change to 90 Hz still starts over"); }
+    // PEANUTS: a nominal first seed (120.00 Hz) on a 117.95 Hz panel, frames held four refreshes (30 fps at 120 Hz), the driver alternating nominal / measured:
+    // without an estimate a same-mode reading replaces the seed, so the measured one gives a grid the four-refresh intervals fall on and the estimate forms
+    { const uint64_t nominal = 8333333, panel = 8478000;
+      vkpanel h = {0}; vkpanel_seed(&h, nominal); uint64_t th = 3000000000ull; int formed = 0;
+      for (int i = 0; i < 3000; i++) {
+          if (i % 240 == 0) vkpanel_seed(&h, (i / 240) & 1 ? nominal : panel);
+          th += 4 * panel; (void)vkpanel_sample(&h, (uint64_t)((int64_t)th + jitter(30000)));
+          formed += h.period != 0;
+      }
+      CHECK(formed > 2400 && vkpn_absdiff(h.period, panel) < 500, "hold 4 on a nominal seed: estimate on %d of 3000 frames, period %llu", formed, (unsigned long long)h.period);
+      vkpanel k = {0}; vkpanel_seed(&k, nominal); vkpanel_seed(&k, panel);
+      CHECK(k.seed == panel && !k.period, "no estimate yet: the newer same-mode reading is the seed");
+      uint64_t tk = run(&k, 5000000000ull, panel, 400, NULL); (void)tk; uint64_t per = k.period;
+      vkpanel_seed(&k, nominal); CHECK(k.seed == panel && k.period == per, "with an estimate a same-mode reading keeps seed and estimate"); }
 
     // readings off the grid (a few, not in a row long enough) and repeats are left out
     uint64_t was = p.period;

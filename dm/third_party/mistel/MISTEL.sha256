@@ -1,4 +1,4 @@
-# mistel e550a7a68d3781ee704f7437dc8a361e094ceaba format/lib/java/src/main/java/io/github/davdxpx/mistel/mncf (only the files Peanuts needs) and format/LICENSE, unchanged (peanuts/scripts/mncf-vendor.sh)
+# mistel 1cbf84925f38a19a9f1d4535c5ab5e7f0f3000fe format/lib/java/src/main/java/io/github/davdxpx/mistel/mncf (only the files Peanuts needs) and format/LICENSE, unchanged (peanuts/scripts/mncf-vendor.sh)
 48e7544a51bc6320d1564225be02d84c3d5c88a7bf9cac4dd34afe68fb96a33a  LICENSE
 b6b32b3726955dce0dbbd4d49893351cfec6e8c76ddb60f507fa1f35708b6052  java/io/github/davdxpx/mistel/mncf/Arm64.java
 6f122ada572a4e7f15782be10eb24c0f2cd189f44b40af0106a0625cf06cb918  java/io/github/davdxpx/mistel/mncf/Atmosphere.java
@@ -44,7 +44,7 @@ ce21102e4c75916907af755d5fb03e14d2e0116752175a56ad36d52646bbb449  java/io/github
 7da36975a0cf10224a5db30e487d4e3a6ab28f0e790d7fb65cce16dc02be5f37  java/io/github/davdxpx/mistel/mncf/Utf8.java
 6e31a1159f8c40103fd8836ba1fdb4d21b4e7c7c4a65f8162012c413af50bd54  java/io/github/davdxpx/mistel/mncf/ValueSpec.java
 cc9139002a1bdfb46d064d1ceced92835f54a7d63dd3ca0017b42fe2462bb73a  java/io/github/davdxpx/mistel/mncf/Values.java
-499a25bc7ca2603f518508b210239134daab70de57d89b23bc361c579406e254  java/io/github/davdxpx/mistel/mncf/Writer.java
+b696d0308116c3f40c0e70b1efeb2b9282670c564a71243535baaedf0ab3cf0e  java/io/github/davdxpx/mistel/mncf/Writer.java
 f92a609ed12785b766116551d22028e36a5c3c4384e131071a8c71e081ccdd0f  java/io/github/davdxpx/mistel/mncf/toml/Toml.java
 d66ecdbe25aa6b0ead59dd477b24c9587468a753b5fbd680fa4a2965cf9314fc  java/io/github/davdxpx/mistel/mncf/toml/TomlDateTime.java
 ecc463a530bcacadac01ad46970a945eda5330735576fe22c42d79df894b3463  java/io/github/davdxpx/mistel/mncf/toml/TomlException.java

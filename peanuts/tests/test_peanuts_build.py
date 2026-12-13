@@ -55,9 +55,9 @@ class Build(unittest.TestCase):
                 if v is not None: os.environ[k] = v
 
     def test_refuse_no_pc_decoder(self):
-        """New Pokémon Snap (PC_REFUSE) stops before the import with the phone named, unless a decoder is given; it is not in PC_DECODE"""
+        """New Pokémon Snap (pc_build.tsv: decode refuse) stops before the import with the phone named, unless a decoder is given"""
         app = '0100F4300BF2C000'
-        self.assertIn(app, pb.PC_REFUSE); self.assertNotIn(app, pb.PC_DECODE)
+        self.assertEqual(pb.pc_build(app)[0], 'refuse')   # its pc_build.tsv: the PC builder has no checked decoder
         env = {k: os.environ.pop(k, None) for k in ('DM_OODLE_OOZ', 'DM_OODLE_HOST', 'DM_OODLE_MODULES', 'DM_GLSLC_CAPTURE', 'DM_UE_SHADERS')}
         try:
             with self.assertRaises(SystemExit) as c: pb.check_device_steps(app, 'New Pokémon Snap')
@@ -73,6 +73,31 @@ class Build(unittest.TestCase):
                 os.environ.pop(k, None)
                 if v is not None: os.environ[k] = v
 
+    # the old PC_DECODE / PC_REFUSE table, now each game's own dm/games/<id>/pc_build.tsv
+    PC_FILES = {'01007E301AA90000': 'oodle', '010051C0134F8000': 'oodle', '0100A3D008C5C000': 'oodle', '01008F6008C5E000': 'oodle', '01001F5010DFA000': 'oodle',
+                '0100F43008C44000': 'oodle', '01009720213B0000': 'oodle', '0100AD80208A8000': 'oodle', '0100606026F12000': 'oodle',
+                '0100F7E00C70E000': 'oodle', '010069C01AB82000': 'oodle', '01005270232F2000': 'oodle', '01003E601E324000': 'unreal',
+                '0100A7C01B792000': 'oodle', '0100739018020000': 'unreal', '0100F4300BF2C000': 'refuse'}
+
+    def test_pc_build_files(self):
+        """Every pc_build.tsv has a valid decode row, and the files are exactly the games the PC builder handled before the move"""
+        found = {f.parent.name: pb.pc_build(f.parent.name)[0] for f in (REPO / 'dm/games').glob('*/pc_build.tsv')}
+        self.assertEqual(found, self.PC_FILES)
+        self.assertTrue(pb.pc_build('0100F4300BF2C000')[1])   # refuse carries its reason
+
+    def test_pc_build_bad_row_stops(self):
+        real = pb.REPO
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                pb.REPO = Path(d); g = Path(d, 'dm', 'games', '0100000000000007'); g.mkdir(parents=True)
+                (g / 'pc_build.tsv').write_text('# x\ndecode\toodel\ttypo\n')
+                with self.assertRaises(SystemExit) as c: pb.pc_build('0100000000000007')
+                self.assertIn('decode row must be', str(c.exception))
+                (g / 'pc_build.tsv').write_text('# x\ndecode\trefuse\n')
+                with self.assertRaises(SystemExit): pb.pc_build('0100000000000007')
+        finally:
+            pb.REPO = real
+
     def test_refuse_real_profiles(self):
         """The two games the guide names, while this tree has their profiles"""
         for app, marker in (('010055D009F78000', '/glslc_capture/'), ('01005270232F2000', '/ue_shaders/')):
@@ -85,19 +110,20 @@ class Build(unittest.TestCase):
     def decode_case(self, rows, env=None, linux=True, unoodle=('/w/unoodle', ''), nxaes=('/w/pymod', ''), mac=False):
         """pc_decode for the made-up profiles {title ID: a shader_map.tsv row} with the builds stubbed -> {title ID: its settings, or the refusal's text}"""
         keep = {k: os.environ.pop(k, None) for k in ('DM_OODLE_OOZ', 'DM_OODLE_HOST', 'DM_OODLE_MODULES', 'DM_UE_SHADERS', 'PYTHONPATH')}
-        real = pb.REPO, pb.LINUX, pb.MAC, pb.build_unoodle, pb.build_nxaes, pb.PC_DECODE
+        real = pb.REPO, pb.LINUX, pb.MAC, pb.build_unoodle, pb.build_nxaes
+        decode = {'0100000000000001': 'oodle', '0100000000000002': 'oodle', '0100000000000003': 'unreal'}
         out = {}
         try:
             with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
                 pb.REPO, pb.LINUX, pb.MAC, pb.build_unoodle, pb.build_nxaes = Path(d), linux, mac, lambda: unoodle, lambda: nxaes
-                pb.PC_DECODE = {'0100000000000001': True, '0100000000000002': True, '0100000000000003': False}
                 os.environ.update(env or {})
                 for app, row in rows.items():
                     g = Path(d, 'dm', 'games', app); g.mkdir(parents=True); (g / 'shader_map.tsv').write_text(row)
+                    if app in decode: (g / 'pc_build.tsv').write_text(f'# facts\ndecode\t{decode[app]}\tnote\n')
                     try: out[app] = pb.pc_decode(app, 'Game')
                     except SystemExit as e: out[app] = str(e)
         finally:
-            pb.REPO, pb.LINUX, pb.MAC, pb.build_unoodle, pb.build_nxaes, pb.PC_DECODE = real
+            pb.REPO, pb.LINUX, pb.MAC, pb.build_unoodle, pb.build_nxaes = real
             for k, v in keep.items():
                 os.environ.pop(k, None)
                 if v is not None: os.environ[k] = v

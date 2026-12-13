@@ -1,5 +1,5 @@
 # Pikmin 4: Nintendo EPD / Eighting, Unreal Engine 4.26.2 (IoStore containers beside one pak, PhysX 3.4, MallocBinned3), SDK 10.4.8, NVN, Wwise sound, VP9 movies through the SDK's
-# movie decoder; update 1.1.1 (v262144).
+# movie decoder; updates 1.1.1 (v262144) and 2.0.0 (v327680).
 # Started from the NSP script's provisional profile (dm/games/profile_guess.py) and brought up on the Mac (docs/agents)
 # Format: see dm/games/README.md
 
@@ -15,8 +15,9 @@ app_category	public.app-category.games
 
 # ---- Versions ----
 build	v262144	1.1.1	main=060f827bd2b38703e9ea11e3210d89bc	subsdk0=38933ad31c05c6e648f8c5c540bfc5db	sdk=30a1e87b52f5a2ac9879685cbfb93d7c
-package	v262144
-shader_versions	v262144
+build	v327680	2.0.0	main=1f66b8766b2e3b4b113ea2d2ef57ff26	subsdk0=38933ad31c05c6e648f8c5c540bfc5db	sdk=30a1e87b52f5a2ac9879685cbfb93d7c
+package	v327680
+shader_versions	v262144 v327680
 
 # ---- Files ----
 # load order as on Horizon: main, subsdk*, sdk (subsdk0 = NintendoSDK_movie: the title and the opening are VP9 movies)

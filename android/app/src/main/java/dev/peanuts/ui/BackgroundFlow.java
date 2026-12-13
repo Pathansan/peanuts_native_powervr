@@ -44,7 +44,7 @@ public final class BackgroundFlow {
         boolean onTop = d.getDisplayId() == t.getDisplayId();
         if (!onTop && d.getDisplayId() != b.getDisplayId()) return clocked(v, speedX, speedY);
         if (t.getDisplayId() != topId || b.getDisplayId() != bottomId) measure(t, b);
-        if (ValueAnimator.areAnimatorsEnabled()) phase = AnimationUtils.currentAnimationTimeMillis() / 1000.0;   // still while animations are off
+        if (ValueAnimator.areAnimatorsEnabled()) phase = ms(v) / 1000.0;   // still while animations are off
         float density = v.getResources().getDisplayMetrics().density;
         v.getLocationOnScreen(AT);
         // this view's centre in the field (dp)
@@ -68,6 +68,15 @@ public final class BackgroundFlow {
         float density = v.getResources().getDisplayMetrics().density;
         v.getLocationOnScreen(AT);
         return new float[] {AT[0] / density + (onTop ? 0 : (topW - bottomW) / 2f), AT[1] / density + (onTop ? 0 : topH + GAP_DP), topW, topH + GAP_DP + bottomH, topH};
+    }
+
+    /**
+     * The time a background view draws at (ms): the animation clock, or for Home's backgrounds (Ambient) that clock less the time they stood still while
+     * nobody used the app, so they go on where they stopped. The clock views ({@link #clock}) and the game's screens keep the plain clock
+     */
+    static long ms(View v) {
+        long now = AnimationUtils.currentAnimationTimeMillis();
+        return Ambient.gated(v) ? Ambient.clock(now) : now;
     }
 
     private static final java.util.Set<View> CLOCK = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());

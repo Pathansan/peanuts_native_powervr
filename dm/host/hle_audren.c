@@ -19,9 +19,7 @@
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
-#if PLAT_ANDROID
 #include <sys/resource.h>   // PEANUTS: setpriority for the render thread (render_main)
-#endif
 
 void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stack_size);
 void dm_guest_thread_join(void *tt);
@@ -38,7 +36,7 @@ __attribute__((weak)) int pn_audio_follow(int index, int16_t *buf, int n, int ca
 // PEANUTS(upstream-candidate): clock-paced render thread, general fix for AAudio's bursty release cadence, not Peanuts-specific.
 // NBUF: blocks in flight. Android's AAudio stream without a fast track releases a 20 ms burst (four blocks at once), so more than one burst must be queued for the clock-paced
 // renders below to run ahead of the output
-enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = 1024, NBUF = PLAT_APPLE ? 4 : 8, FRAME_NS = 5000000 };
+enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = 1024, NBUF = 8, FRAME_NS = 5000000 };
 static void *gsym(const char *n) { void *p = guest_sym(n); if (!p) die("audren: missing SDK symbol %s", n); return p; }
 static void cpu_manual(uint8_t *dst, const uint8_t *src) { memcpy(dst, src, P_SIZE); *(int32_t *)(dst + P_DEVICE) = 1; *(int32_t *)(dst + P_MODE) = 1; }
 
@@ -111,6 +109,7 @@ typedef struct {
     int16_t frame[FRAME_MAX * 2]; int frame_n;   // the latest frame (stereo int16)
     _Atomic uint64_t frames, nonsilent, updates, renders, catchups;
     uint64_t last_r; int updated;            // the render count at the last update, once there was one
+    int effects;                             // the effect count it was opened with, -1 when the parameter's layout is not known (ar_effects); whether its updates are held (ar_holds)
     int16_t cq[CQ][FRAME_MAX * 2]; int cq_n[CQ]; _Atomic uint32_t cq_head, cq_tail;   // output queue of catch-up frames
     pthread_mutex_t cq_mu; pthread_cond_t cq_cv;   // the render thread signals each frame it takes off the queue, and each render (catch-up pacing)
     int sink_logged;
@@ -121,19 +120,55 @@ static ar_t g_ar[AR_MAX];
 static pthread_mutex_t g_ar_mu = PTHREAD_MUTEX_INITIALIZER;   // the slots' handle and sys fields
 static __thread ar_t *t_ar;                  // the renderer this render thread drives
 static int ar_index(const ar_t *a) { return (int)(a - g_ar); }
+// The effect count of a renderer's AudioRendererParameter: +0x18, after the sample rate, samples per frame, mix buffers, submixes, voices and sinks (the counts ar_service_work_size
+// reads, in the order the service sizes them; SDK 8's extra word comes after the execution mode, since cpu_manual's +0x2c and +0x30 are its fields too). Read only from a parameter that carries a revision
+// ("REV" and a digit at +0x34, SDK 8: +0x38): anything else, or a count out of range, is -1, a layout not known, and such a renderer is held like one with effects
+static int ar_effects(const uint8_t *p) {
+    uint32_t revision = *(const uint32_t *)(p + 0x34);
+    if ((revision & 0xffffff) != 0x564552) revision = *(const uint32_t *)(p + 0x38);
+    if ((revision & 0xffffff) != 0x564552 || revision < 0x31564552) return -1;
+    int32_t n = *(const int32_t *)(p + 0x18);
+    return n < 0 || n > 0x100000 ? -1 : n;
+}
+// Whether a renderer's updates are held for a rendered frame (h_ars_Update): an effect flagged as new must be rendered once before the next update overwrites the flag, which only a
+// renderer with effects has. Not held, Tomodachi Life: Living the Dream (17 effects) crashed on the render thread at its first frames, a null read in the SDK's command processing.
+// DM_AUDREN_WAIT set (1 or 0, the way a held update gets its frame) holds every renderer, as before this rule. Read once, at the first open or update
+static int ar_holds(const ar_t *a) {
+    static int every = -1;
+    if (every < 0) every = getenv("DM_AUDREN_WAIT") != NULL;
+    return every || a->effects != 0;
+}
 static void cq_popped(ar_t *a) { pthread_mutex_lock(&a->cq_mu); pthread_cond_broadcast(&a->cq_cv); pthread_mutex_unlock(&a->cq_mu); }
 // The renderer an AudioRenderSystem belongs to, for the SDK's calls that name only that. A system not seen yet belongs to the one open renderer whose system is not known: the render thread
 // names its system at its first render, right after the open, and a game's first updates can come before that (two updates 0.04 ms apart at start-up, below)
-static ar_t *ar_of_sys(uint8_t *sys) {
-    pthread_mutex_lock(&g_ar_mu);
-    ar_t *found = NULL, *unknown = NULL; int nunknown = 0;
+static ar_t *ar_of_sys_locked(uint8_t *sys, int *nunknown) {   // g_ar_mu held; *nunknown: the open renderers whose system is not known
+    ar_t *found = NULL, *unknown = NULL; *nunknown = 0;
     for (int i = 0; i < AR_MAX && !found; i++) {
         if (g_ar[i].sys == sys) found = &g_ar[i];
-        else if (g_ar[i].handle[0] && !g_ar[i].sys) { unknown = &g_ar[i]; nunknown++; }
+        else if (g_ar[i].handle[0] && !g_ar[i].sys) { unknown = &g_ar[i]; (*nunknown)++; }
     }
-    if (!found && nunknown == 1) { found = unknown; found->sys = sys; }
-    pthread_mutex_unlock(&g_ar_mu);
+    if (!found && *nunknown == 1) { found = unknown; found->sys = sys; }
     return found;
+}
+static ar_t *ar_of_sys(uint8_t *sys) { pthread_mutex_lock(&g_ar_mu); int n; ar_t *a = ar_of_sys_locked(sys, &n); pthread_mutex_unlock(&g_ar_mu); return a; }
+// An update's renderer while two or more open renderers have no system known yet, one of them held: it waits (at most 15 ms) for their render threads' first renders to name
+// theirs (ar_exec broadcasts g_ar_cv). It used to go to the SDK unheld, so a renderer with effects that took two updates before its first render lost an effect's initialization, the crash the
+// hold is there for (h_ars_Update). Still unknown after the wait: unheld, as before
+static pthread_cond_t g_ar_cv = PTHREAD_COND_INITIALIZER;   // broadcast when a renderer's system becomes known or a renderer closes
+static ar_t *ar_of_sys_wait(uint8_t *sys) {
+    pthread_mutex_lock(&g_ar_mu);
+    int n, held = 0; ar_t *a = ar_of_sys_locked(sys, &n);
+    for (int i = 0; i < AR_MAX && !a; i++) held |= g_ar[i].handle[0] && !g_ar[i].sys && ar_holds(&g_ar[i]);   // renderers without effects only: nothing to wait for
+    if (!a && n > 1 && held) {
+        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 15000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
+        dm_host_work++;   // a wait for the render thread is not a thread running on its core (see render_lock)
+        while (!a && n > 1 && !pthread_cond_timedwait(&g_ar_cv, &g_ar_mu, &dl)) a = ar_of_sys_locked(sys, &n);
+        dm_host_work--;
+        if (!a) a = ar_of_sys_locked(sys, &n);
+        if (!a) { static int once; if (!once++) LOG("audren: an update of a renderer whose system is not known after 15 ms (%d renderers without one): not held", n); }
+    }
+    pthread_mutex_unlock(&g_ar_mu);
+    return a;
 }
 // PEANUTS(upstream-candidate): render lock widened to a recursive one guarding the whole catch-up/clock-pacing path above; general fix, not Peanuts-specific.
 // The render lock (recursive): the render thread holds it from its choice (a queued catch-up frame, or a render of its own) through the render, an update from its catch-up render
@@ -164,9 +199,7 @@ static void render_main(void *arg) {
     // time per 5 ms frame grew well past its budget as a session went on (mean 0.3 → 1.3 ms, max to 15 ms) and catch-up renders kept accumulating as a result. Raise it to
     // Android's own audio thread priority (THREAD_PRIORITY_AUDIO, nice -16: the same class Android's native audio mixer threads run at) so the scheduler favors it the way a
     // real low-latency audio thread would be, instead of leaving it level with every other guest thread
-#if PLAT_ANDROID
     setpriority(PRIO_PROCESS, (id_t)gettid(), -16);
-#endif
     LOG("audren: render thread %d started (%d buffers in flight, paced by the clock, held back by the output)", ar_index(a), NBUF);   // PEANUTS: clock-paced (see enum NBUF above); the renderer's number
     // One block per 5 ms by the clock, as the DSP timer on Horizon; the output's releases only say how far ahead the thread may run (queue full: it waits, so the sound card stays
     // the master; the clock is 0.5 % fast so it does). The Mac's output releases a block every 5 ms and the renders followed it; Android's AAudio without a fast track releases four
@@ -297,10 +330,12 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
         memset(a, 0, sizeof *a);
         pthread_mutex_init(&a->cq_mu, NULL); pthread_cond_init(&a->cq_cv, NULL);
         a->handle[0] = handle[0]; a->handle[1] = handle[1]; atomic_store(&a->open, 1);
+        a->effects = ar_effects(p);
     }
     pthread_mutex_unlock(&g_ar_mu);
     LOG("audren: renderer %d opened from %s+%#llx", a ? ar_index(a) : -1, m ? m->name : "host", m ? (unsigned long long)((uint8_t *)ra - m->base) : 0ULL);
     if (!a) { LOG("[RED] audren: more than %d renderers: this one is not rendered", AR_MAX); return r; }
+    LOG("audren: renderer %d: %d effects, its updates are %s", ar_index(a), a->effects, ar_holds(a) ? "held for a rendered frame" : "not held");
     a->render_tt = dm_guest_thread_spawn(render_main, a, 9, 0x10000);
     return r;
 }
@@ -319,7 +354,7 @@ HLE_FORCE("_ZN2nn5audio18CloseAudioRendererENS0_19AudioRendererHandleE", "close 
     void *owned = objmap_del(obj), *sev = rev_find(obj);
     orig(obj, state);
     free(owned);
-    if (a) { pthread_mutex_lock(&g_ar_mu); a->handle[0] = NULL; a->sys = NULL; pthread_mutex_unlock(&g_ar_mu); }   // PEANUTS
+    if (a) { pthread_mutex_lock(&g_ar_mu); a->handle[0] = NULL; a->sys = NULL; pthread_cond_broadcast(&g_ar_cv); pthread_mutex_unlock(&g_ar_mu); }   // PEANUTS
     if (sev) {   // the SDK's Close does not touch the event (SDK 3 to 18); destroying it closes the renderer's ends, and the game's copied read end stays the game's
         static void (*destroy)(void *); if (!destroy) destroy = gsym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
         destroy(sev); rev_set(sev, NULL);
@@ -586,7 +621,7 @@ static size_t impl_sys_off(void) {
 // PEANUTS: a render from the host's render thread names the thread's renderer and its system; a game that executes its own CPU renderer renders into that renderer's frame, which nothing plays, as before
 static Result ar_exec(uint8_t *sys) {
     ar_t *a = t_ar;
-    if (a && !a->sys) { pthread_mutex_lock(&g_ar_mu); a->sys = sys; pthread_mutex_unlock(&g_ar_mu); }
+    if (a && !a->sys) { pthread_mutex_lock(&g_ar_mu); a->sys = sys; pthread_cond_broadcast(&g_ar_cv); pthread_mutex_unlock(&g_ar_mu); }   // an update may wait for it (ar_of_sys_wait)
     if (!a) a = ar_of_sys(sys);
     if (!a) { LOG("[RED] audren: a render of a renderer the host did not open"); return RES_FAIL; }
     return render_once(a, sys, a->frame, &a->frame_n);
@@ -609,19 +644,23 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem29ExecuteAudioRendererRendering
 // queue was full ran it at 11,000 updates a second on one core, the game's sound about 50 times faster than the output. Waiting keeps the queue full instead: the render thread then
 // only plays queued frames, and the driver's own updates render every frame. A queued frame does not signal the renderer event: the SDK signals it in each render, and a game woken by a
 // queued frame updated with nothing rendered since, which rendered the next catch-up frame, and so on (Big Brain Academy: Brain vs. Brain, one catch-up per update instead of 37 a run)
-HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer update: if nothing was rendered since the last update, render a catch-up frame first (so effects get initialized), then hand over to the SDK",
+// Only a renderer with effects is held (ar_holds): the frame in between is for an effect's initialization, and a renderer opened without effects has none to initialize. Its updates go
+// straight to the SDK, as the console's renderer takes an update whenever it comes. Held, each update of a game that updates many times a frame waited for the render thread's next
+// frame, up to 5 ms each, and a game that updates under a lock its other threads take stalled them all for that long
+HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer update: for a renderer with effects, if nothing was rendered since the last update, render a catch-up frame first (so effects get initialized), then hand over to the SDK",
           Result, h_ars_Update, uint8_t *sys, void *o, size_t on, void *p, size_t pn, const void *in, size_t inn) {
     static Result (*orig)(void *, void *, size_t, void *, size_t, const void *, size_t); if (!orig) orig = gsym("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm");
     // PEANUTS: the update's own renderer (nxnative 18b435ac38): its counts, queue and render thread, in every a-> below
-    ar_t *a = ar_of_sys(sys);
-    if (!a) return orig(sys, o, on, p, pn, in, inn);   // two renderers just opened, neither has rendered: at most one catch-up frame less
+    ar_t *a = ar_of_sys_wait(sys);
+    if (!a) return orig(sys, o, on, p, pn, in, inn);   // two renderers just opened, neither has rendered within 15 ms
     uint64_t u = atomic_fetch_add(&a->updates, 1) + 1, r = atomic_load(&a->renders);
     // PEANUTS: an update with nothing rendered since the one before first waits for the render thread's next frame (at most 15 ms; DM_AUDREN_WAIT=0: no wait, as before), and
     // renders a catch-up frame only when none came. The console's renderer runs by its own 5 ms timer whatever the game does, so a sound thread that wakes late and updates
     // twice in a row moves nothing there; a catch-up frame here ran the voices 5 ms ahead of the clock each time. Fire Emblem: Three Houses streams its music through a
     // voice's four 5 ms wave buffers and refills them by the clock: one update in four rendered a catch-up frame, the voice reached buffers not refilled yet, and a quarter
     // of the sounding blocks were exact copies of the block 20 ms before (crackle); Animal Crossing: New Horizons the same
-    if (a->updated && r == a->last_r) {   // PEANUTS: a->
+    int hold = ar_holds(a);
+    if (hold && a->updated && r == a->last_r) {   // PEANUTS: a->
         static int wait_on = -1; if (wait_on < 0) { const char *e = getenv("DM_AUDREN_WAIT"); wait_on = !e || atoi(e); }
         if (wait_on && atomic_load(&a->cq_tail) == atomic_load(&a->cq_head)) {   // (no queued frame: the render thread renders its next one itself)   PEANUTS: a->
             struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 15000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
@@ -633,7 +672,7 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
             r = atomic_load(&a->renders);
         }
     }
-    if (a->updated && r == a->last_r) {   // PEANUTS: a->, to the end of this block
+    if (hold && a->updated && r == a->last_r) {   // PEANUTS: a->, to the end of this block
         uint64_t c = atomic_fetch_add(&a->catchups, 1) + 1;
         if (c <= 3) LOG("audren: renderer %d: no frame rendered before update %llu, rendering a catch-up frame first (%llu so far)", ar_index(a), (unsigned long long)u, (unsigned long long)c);
         uint32_t t = atomic_load(&a->cq_tail);
@@ -661,7 +700,8 @@ void dm_audren_dump(void) {   // PEANUTS: one line per renderer opened so far (a
     int n = 0;
     for (int i = 0; i < AR_MAX; i++) {
         ar_t *a = &g_ar[i]; if (!a->handle[0] && !atomic_load(&a->updates) && !atomic_load(&a->renders)) continue;
-        LOG("audren: renderer %d %s, %llu renders, %llu updates (%llu catch-up), catch-up queue %u of %d", i, atomic_load(&a->open) ? "open" : "closed", (unsigned long long)atomic_load(&a->renders),
+        LOG("audren: renderer %d %s, %d effects (%s), %llu renders, %llu updates (%llu catch-up), catch-up queue %u of %d", i, atomic_load(&a->open) ? "open" : "closed", a->effects,
+            ar_holds(a) ? "held" : "not held", (unsigned long long)atomic_load(&a->renders),
             (unsigned long long)atomic_load(&a->updates), (unsigned long long)atomic_load(&a->catchups), (unsigned)(atomic_load(&a->cq_tail) - atomic_load(&a->cq_head)), CQ);
         n++;
     }

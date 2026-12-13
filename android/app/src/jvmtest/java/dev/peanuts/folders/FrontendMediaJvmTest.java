@@ -77,6 +77,31 @@ public final class FrontendMediaJvmTest {
         same(null, found(es, FrontendMedia.COVER, "0100C2500FC21000", "Splatoon 3"), "a name with another ID is not this game's, by title or not");
         same("covers/Splatoon 3 [0100C2500FC20000].png", found(es, FrontendMedia.COVER, "0100c2500fc20000", ""), "the ID in any case");
 
+        File neo = new File(root, "NeoStation");
+        File ns = new File(neo, "media/switch");
+        put(ns, "box2d/Démo A [0100ABCD00002000].png");
+        put(ns, "fanarts/Démo A [0100ABCD00002000].webp");
+        put(ns, "screenshots/Démo A [0100ABCD00002000].png");
+        put(ns, "screenshots/Demo B.jpg");
+        same(ns, FrontendMedia.systemDir(neo), "NeoStation's user-data folder picked");
+        same(ns, FrontendMedia.systemDir(new File(neo, "media")), "NeoStation's media folder picked");
+        same(ns, FrontendMedia.systemDir(ns), "NeoStation's Switch folder picked");
+        same("NeoStation", FrontendMedia.layout(ns), "NeoStation's layout");
+        same("box2d/Démo A [0100ABCD00002000].png",
+                found(ns, FrontendMedia.COVER, "0100ABCD00002000", "Different title"), "NeoStation cover by the exported title ID");
+        same("fanarts/Démo A [0100ABCD00002000].webp",
+                found(ns, FrontendMedia.BANNER, "0100ABCD00002000", "Démo: A"), "NeoStation fanart before screenshots");
+        same("screenshots/Demo B.jpg", found(ns, FrontendMedia.BANNER, "0100ABCD00004000", "Demo B"),
+                "NeoStation screenshot when fanart is missing");
+        File screenshotsOnly = new File(root, "screenshots-only/media/switch");
+        put(screenshotsOnly, "screenshots/Demo B.jpg");
+        same("NeoStation", FrontendMedia.layout(screenshotsOnly), "NeoStation with only screenshots scraped");
+        put(screenshotsOnly, "covers/Demo B.png");
+        same("ES-DE", FrontendMedia.layout(screenshotsOnly), "ES-DE with covers and screenshots under media/switch");
+        File esScreenshots = new File(esde, "custom/downloaded_media/switch");
+        put(esScreenshots, "screenshots/Demo B.jpg");
+        same("ES-DE", FrontendMedia.layout(esScreenshots), "ES-DE with only screenshots scraped");
+
         // the IDs a game's update and DLC carry
         same(MK, FrontendMedia.owner("0100152000022800"), "an update's game");
         same(ACNH, FrontendMedia.owner("01006F800232712D"), "a DLC's game");

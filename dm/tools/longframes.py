@@ -47,6 +47,9 @@ FIELDS = {
     'lko': r"lock waited for: replay [\d.]+, others " + NUM,
     'new_n': r'new images (\d+), ',
     'new_ms': r'new images \d+, ' + NUM + ' ms',
+    'kept': r'kept-result pipelines waited for ' + NUM + ' ms',   # PEANUTS: the pipelines' share of the replay recording (vka_perf.c, 2026-12-06)
+    'pfill': r'pipeline states filled ' + NUM + ' ms',
+    'skip': r'skipped draws (\d+)',
 }
 TEXT = {
     'gw_what': re.compile(r'guest waits [\d.]+ \(longest [\d.]+: ([^)]*)\)'),
@@ -76,7 +79,7 @@ def cause(r):
     span, gpu = r.get('span'), r.get('gpu', 0.0)
     if share(r.get('lkr', 0) + r.get('lko', 0)):
         return 'waiting for a pool placement (lock)'
-    if r.get('pso', 0) and share(r.get('make', 0) + r.get('pw', 0)):
+    if share(r.get('kept', 0) + r.get('pfill', 0)) or (r.get('pso', 0) and share(r.get('make', 0) + r.get('pw', 0) + r.get('kept', 0) + r.get('pfill', 0))):   # PEANUTS: kept, pfill
         return 'pipelines'
     if r.get('up_ms', 0) and share(r['up_ms']):
         return 'texture uploads'
@@ -125,9 +128,11 @@ def main(argv=None):
     for c, (n, t) in sorted(by.items(), key=lambda kv: -kv[1][1]):
         print(f'  {c:44s} {n:5d} frames {t / 1000:8.1f} s')
     print(f'pipelines made on the frame path: {sum(r.get("pso", 0) for r in rows):.0f}, {sum(r.get("make", 0) for r in rows) / 1000:.1f} s; draws with a linked (GPL) pipeline: {sum(r.get("hy", 0) for r in rows):.0f}')
+    print(f'kept-result pipelines waited for: {sum(r.get("kept", 0) for r in rows) / 1000:.1f} s; pipeline states filled: {sum(r.get("pfill", 0) for r in rows) / 1000:.1f} s; '
+          f'skipped draws: {sum(r.get("skip", 0) for r in rows):.0f} in {sum(1 for r in rows if r.get("skip", 0))} frames')   # PEANUTS
     print(f'longest {a.top}:')
     for r in sorted(long_, key=lambda r: -r['fr'])[:a.top]:
-        keys = ('gpu', 'span', 'pso', 'make', 'up', 'up_ms', 'fence', 'cpu', 'pcpu', 'majflt', 'file_ms', 'room', 'rec', 'enc', 'pw', 'rec_cpu', 'gw', 'gsl', 'gnat', 'place', 'give', 'lkr', 'lko')
+        keys = ('gpu', 'span', 'pso', 'make', 'up', 'up_ms', 'fence', 'cpu', 'pcpu', 'majflt', 'file_ms', 'room', 'rec', 'enc', 'pw', 'rec_cpu', 'gw', 'gsl', 'gnat', 'place', 'give', 'lkr', 'lko', 'kept', 'pfill', 'skip')
         print(f'  {r.get("t", 0):8.2f} s {r["fr"]:8.1f} ms  {cause(r):30s} ' + ' '.join(f'{k}={r[k]:g}' for k in keys if k in r)
               + (f' [{r["gw_what"]}]' if r.get('gw_what') else '') + (f' [{r["busy"]}]' if r.get('busy') else ''))
     return 0

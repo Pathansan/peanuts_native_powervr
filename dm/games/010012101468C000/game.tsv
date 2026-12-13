@@ -41,11 +41,6 @@ sys_resource	0x0
 shader_groups	/Worlds/=worlds /Preload/=preload /UI/=ui
 shader_note	Metroid Prime Remastered shaders
 
-# ---- Movies ----
-# PEANUTS: the title menu's 1600x900 60 fps H.264 movie (Main, level 4.2, one P then three B pictures) has no VUI bitstream_restriction: c2.qti.avc.decoder kept 6 pictures
-# before its first one and the player showed 24 of 60 pictures a second; its packets' times reorder by one picture (README, Movies)
-avc_reorder	1
-
 # ---- After the rewrite ----
 # the rewritten modules are larger than the default 64 MB of used memory
 mem_used	0x6600000

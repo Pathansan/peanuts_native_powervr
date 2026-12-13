@@ -2,8 +2,9 @@
 # PEANUTS: new file (a third-party IPS code patch turned into a variant's cut rows: Animal Crossing: New Horizons' 60 fps speed fix, dm/games/01006F8002326000/speedfix60)
 """Turns an Atmosphère exefs patch (IPS or IPS32 named by the module's build ID, offsets counting the NSO's 0x100-byte header: ips.py) into rows of the
 rewriter's cut form, with each record's original bytes read from the module it was made for: <image offset> <original bytes> <new bytes>, hex, one row per
-record, in the patch's order. A profile's patches.py reads them into VARIANT_CUTS (dm/tools/patch_nso.py), which asserts every original before it writes the
-new bytes, so the patch applies to that one build of the module and to nothing else. An emulator .pchtxt of the same patch may be given for its comments:
+record, in the patch's order. A profile's patches.tsv names the file in a variant_rows row (dm/games/README.md), and nso_match.py cut_rows reads it into
+VARIANT_CUTS (dm/tools/patch_nso.py), which asserts every original before it writes the new bytes, so the patch applies to that one build of the module and to
+nothing else. The rows written are read back with cut_rows before the file is written (the same parser the rewriter uses). An emulator .pchtxt of the same patch may be given for its comments:
 each row group then carries the comment above it (the rows must be the same bytes as the IPS: checked).
 
 Usage: ips_rows.py <patch.ips> <module NSO> <out rows> [--pchtxt <file>]   (exit 1 on error)
@@ -13,6 +14,7 @@ import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ips   # noqa: E402
 import nso   # noqa: E402
+import nso_match   # noqa: E402
 
 
 class Error(Exception): pass
@@ -73,8 +75,11 @@ def main(argv):
             with open(pch, encoding='utf-8') as f: notes, data = pchtxt_comments(f.read())
             if {r.offset: r.data for r in ips.parse(patch)} != data: raise Error(f'{pch}: its rows are not the bytes of {src}')
         rs = rows(patch, mod.image, notes)
-    except (Error, ips.Error) as e: sys.exit(f'[RED] {e}')
-    with open(out, 'w', encoding='utf-8', newline='\n') as f: f.write(format_rows(rs))
+        text = format_rows(rs)
+        back = nso_match.cut_rows(text, 'check')
+        if [(o, ob, nb) for o, ob, nb, _ in back] != [(at, ob.hex(), nb.hex()) for at, ob, nb, _ in rs]: raise Error('the rows do not read back as written')
+    except (Error, ips.Error, nso_match.TableError) as e: sys.exit(f'[RED] {e}')
+    with open(out, 'w', encoding='utf-8', newline='\n') as f: f.write(text)
     print(f'{len(rs)} rows, {sum(len(r[2]) for r in rs)} bytes, build {mod.build_id[:16].hex()}: {out}')
 
 

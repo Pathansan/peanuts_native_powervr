@@ -358,7 +358,7 @@ public final class Writer {
         String body = s.replace("\\", "\\\\").replace("\"\"\"", "\"\"\\\"");
         for (int i = 0; i < body.length(); i++) {
             char ch = body.charAt(i);
-            if (ch < 0x20 && ch != '\n' && ch != '\t') {
+            if ((ch < 0x20 && ch != '\n' && ch != '\t') || ch == 0x7F) {
                 return string(s);
             }
         }

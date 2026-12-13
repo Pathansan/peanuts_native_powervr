@@ -24,6 +24,14 @@ On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default
 - 2.2.1 (European release), built on the phone by the app: title, New Game and the first battle won, no crash. Present times over 63 s of the battle average 30.10 fps.
 - The European release has British English but not American English. The launcher gives the game a language it has (`[nxlaunch] game language: DM_LANG=en-GB`), from its NACP; before #639 a phone set to US English crashed at boot.
 - Not checked: Qualcomm's own driver, releases other than the European one, DLC, a dual-screen handheld.
+
+### Frame rate (AYN Odin 2, Turnip 27.0.0-R2, 2026-12-01)
+
+Reviewed FPSLocker Warehouse 2.2.1 (`82D187FE9EF9BE92`) rows in `game.tsv` (each address explained there) make 60 fps selectable (`fps_modes 30,60`, default `fps_limit 30`, `present_interval display`): the vsync interval and UI timestep follow the cap, cutscenes and the title drop back to 30 fps on the game's own cutscene flag, and a code plan fixes the dynamic-resolution base frame time and clamps the ether-gathering frame time. `Game owned` skips the code plan cleanly (`0 words; Game owned`, 30.1 fps).
+
+- Measured on AYN Odin 2 (Snapdragon 8 Gen 2 / Adreno 740, 16 GB RAM, Android 13, Turnip 27.0.0-R2, `peanuts-native-0.1.9-dev` `27b9a63d68c2`, 2.2.1 EU pack built on-device): 14 minutes (44,155 frames) through New Game, opening cutscene (auto-dropped to 30.0 fps), first battle won, Everblight Plain exploration, and Level 2 combat with no crashes and no visual glitches (`VmHWM 4,168,448 kB`). SurfaceFlinger over 63.81 s of live field and combat play measured 60.01 fps (3,830 frames, p50/p95/p99/max 16.67 ms, GPU busy 9.8 to 14.5 ms). Paired 60 fps vs 30 fps camera rotation (`RRight` 1.0 s on Everblight Plain) turned identically (1.0x speed), and live cap switching (`60 -> 30 -> 60`) worked in-session. Unsupported caps (`45`, `40`, `20`) are refused.
+- Open: Qualcomm system driver (`1a285a84ae`, `0x802a4000`, `< 512.800`) renders the title at 30 fps (`GPU 9.2 ms`) but hits `VK_ERROR_DEVICE_LOST` (`-4`) at submission 1664 upon starting New Game (after unbound storage view shape `0x81` on shader `570940180d9bb760`). Heavy ether gathering (`etherFix` trigger), later chapters, DLC, and non-EU releases remain untested at 60 fps.
+- Re-verified on 0.1.10 (`95eabf400` + runtime handoff/audio-sync/streaming-eviction/`depth_mode gl`, AYN Odin 2, Turnip 27.0.0-R2, 2026-12-03): Launch-1 shader parts built `17,648/17,648` programs in `154.3 s` for `near=-w (gl)` with 0 discarded. Across 10+ minutes of active Everblight Plain combat and movement (`36,471` frames), five 2-minute SurfaceFlinger windows measured `60.00`, `60.01`, `60.00`, `60.00`, and `60.00 fps` (`med=16.67 ms`, `p99=16.67 ms`, only 4 frames at 33.33 ms, 0 frames > 35 ms); live cap toggle measured `60 -> 30` (`30.96 fps`, `med=33.33 ms`) and `30 -> 60` (`60.01 fps`, `max=16.67 ms`). Audio: 0 underruns across 810,000 device callbacks, 0 `sound follows` drift events. Image VRAM stayed flat at `607 MiB` (`1,532` images, `2,410 MiB` total Vulkan) with >1,024 overwritten compressed streaming textures evicted.
 <!-- PEANUTS end -->
 
 ## Profile and memory
@@ -34,20 +42,25 @@ On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default
 - `mem_map_limit` (on for every game): startup attempts 1 MB physical commits until allocation
   fails, then frees its probe. An unlimited host lets it map all 60 GB; enforcing
   the hardware pool makes that probe stop at the expected physical limit.
-- **Address-space adaptation:** `nninitStartup` calls `main+0x128e58c`, reserving 60 GB.
-  Its first arena reserves 4 GB + 128 KB (`main+0x1241860`), so reducing only the
-  containing region cannot work. [patches.py](patches.py) changes that arena's
-  bump increment, subtraction and capacity together, to 512 MB + 128 KB, and its
-  containing region to 4 GB. All changes are gated by main build ID `82d187fe9ef9be921b8e1b1cddf7bd28`,
-  also reported for 2.2.0 below.
+- **Address space:** `nninitStartup` calls `main+0x128e58c`, reserving 60 GB.
+  Its first arena reserves 4 GB + 128 KB (`main+0x1241860`). The profile states the
+  NPDM's 39-bit address space (`address_space 39`), so the host gives the alias
+  region the Switch's 64 GB, reserved without commit, and both are the game's own
+  ([The Switch's alias region for a 39-bit address space](../../../peanuts-docs/reference/memory.md#the-switchs-alias-region-for-a-39-bit-address-space)).
+  Before that, six cuts gated by main build ID `82d187fe9ef9be921b8e1b1cddf7bd28`
+  (also reported for 2.2.0 below) changed that arena's bump increment, subtraction
+  and capacity together, to 512 MB + 128 KB, and its containing region to 4 GB, so
+  they fit the 4.375 GB alias region; they are gone from the profile. The original
+  layout is the one the Mac run below played for 1,173.6 s with a 64 GB alias region.
   The SDK build takes the existing node-area and large-region alignment cuts.
 - A 40-second diagnostic run with the original arenas had 2,092.4 MB committed:
   about 203 MB in the first arena, about 1.8 GB in subsequent windows, and a 64 MB
   allocation near the end of the reservation. Original-layout opening battle
-  (`boot29wide`) commits 225.44 MB in the first arena. That leaves about 286 MB
-  of capacity in the compact first arena; later-game peaks remain unvalidated.
+  (`boot29wide`) commits 225.44 MB in the first arena. That left about 286 MB
+  of capacity in the compact first arena of the former cuts; with the original
+  4 GB arena later-game peaks have the game's own room.
 - Compact runs stayed at the title for over ten minutes without an allocator
-  failure. This validates the title allocation pattern, not later gameplay peaks.
+  failure (the former cut layout).
 - `pad_layout full` supplies both sticks and the D-pad.
 
 ### Update 2.2.0 and address-space evidence
@@ -144,7 +157,9 @@ iPad gameplay and DLC content beyond those menus remain unvalidated.
   retains the Switch physical-memory pool and all map work. The original-layout
   battle's reservation sequence predicts 159.56 MB of remaining outer space;
   corrected compact gameplay (`boot33compact512`) confirms bump `0xf6070000`,
-  a 512 MB + 128 KB first-arena capacity and about 225 MB committed there.
+  a 512 MB + 128 KB first-arena capacity and about 225 MB committed there. (That
+  was the former cut layout; with the 64 GB alias region the arena is the
+  original 4 GB one, whose window the 390 MB buffer fits.)
 
 ## Mac validation and remaining work
 
@@ -191,12 +206,12 @@ During a movie, Plus then a held X skips it. The diagnostic watchdog is off when
 
 ## Found on this game
 
-- [Monolith ARH1, XBC1 and HCPS/SLCT shader containers](../../../docs/reference/shaders.md#monolith-arh1-xbc1-and-hcpsslct-shader-containers).
-- [Subgroup operations rewritten for a one-lane subgroup](../../../docs/reference/shaders.md#subgroup-operations-rewritten-for-a-one-lane-subgroup).
-- [IMAGE usage does not split texture storage](../../../docs/reference/rendering.md#image-usage-does-not-split-texture-storage).
-- [Rasterizer discard preserves vertex storage writes](../../../docs/reference/rendering.md#rasterizer-discard-preserves-vertex-storage-writes).
-- [Primitive barriers order vertex storage writes](../../../docs/reference/rendering.md#primitive-barriers-order-vertex-storage-writes).
-- [Transform feedback captured by a vertex entry point](../../../docs/reference/rendering.md#transform-feedback-captured-by-a-vertex-entry-point): interleaved outputs and geometry capture.
-- [A host lock held across a same-core handoff](../../../docs/reference/threads.md#a-host-lock-held-across-a-same-core-handoff): contended native decoder waits must release a handoff.
-- [oe calls answered without an applet proxy](../../../docs/reference/services.md#oe-calls-answered-without-an-applet-proxy): enabling album-image notifications dereferenced the absent SelfController.
-- [The SDK's address-region node area](../../../docs/reference/memory.md#the-sdks-address-region-node-area) and [1 GB alignment of regions of 1 GB and more](../../../docs/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).
+- [Monolith ARH1, XBC1 and HCPS/SLCT shader containers](../../../peanuts-docs/reference/shaders.md#monolith-arh1-xbc1-and-hcpsslct-shader-containers).
+- [Subgroup operations rewritten for a one-lane subgroup](../../../peanuts-docs/reference/shaders.md#subgroup-operations-rewritten-for-a-one-lane-subgroup).
+- [IMAGE usage does not split texture storage](../../../peanuts-docs/reference/rendering.md#image-usage-does-not-split-texture-storage).
+- [Rasterizer discard preserves vertex storage writes](../../../peanuts-docs/reference/rendering.md#rasterizer-discard-preserves-vertex-storage-writes).
+- [Primitive barriers order vertex storage writes](../../../peanuts-docs/reference/rendering.md#primitive-barriers-order-vertex-storage-writes).
+- [Transform feedback captured by a vertex entry point](../../../peanuts-docs/reference/rendering.md#transform-feedback-captured-by-a-vertex-entry-point): interleaved outputs and geometry capture.
+- [A host lock held across a same-core handoff](../../../peanuts-docs/reference/threads.md#a-host-lock-held-across-a-same-core-handoff): contended native decoder waits must release a handoff.
+- [oe calls answered without an applet proxy](../../../peanuts-docs/reference/services.md#oe-calls-answered-without-an-applet-proxy): enabling album-image notifications dereferenced the absent SelfController.
+- [The SDK's address-region node area](../../../peanuts-docs/reference/memory.md#the-sdks-address-region-node-area) and [1 GB alignment of regions of 1 GB and more](../../../peanuts-docs/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).

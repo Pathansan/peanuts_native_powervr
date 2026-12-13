@@ -16,13 +16,17 @@
 #include <signal.h>
 #include <sys/clonefile.h>                // declared before the define, so only hle_fs.c's calls go to the fake
 static ssize_t fake_pwrite(int fd, const void *buf, size_t n, off_t off);
+static ssize_t fake_pread(int fd, void *buf, size_t n, off_t off);   // PEANUTS: #1444 ReadFile EFAULT retry tests
 static int fake_clonefile(const char *src, const char *dst, uint32_t flags);
 #define pwrite fake_pwrite
+#define pread fake_pread   // PEANUTS: #1444
 #define clonefile fake_clonefile
 #include "../hle_fs.c"
 #undef pwrite
+#undef pread   // PEANUTS: #1444
 #undef clonefile
 ssize_t pwrite(int, const void *, size_t, off_t);
+ssize_t pread(int, void *, size_t, off_t);   // PEANUTS: #1444
 static int g_clone_enotsup;                   // 1: clonefile fails as on HFS+ and exFAT (ENOTSUP), checked on disk images of both
 static int fake_clonefile(const char *src, const char *dst, uint32_t flags) {
     if (g_clone_enotsup) { errno = ENOTSUP; return -1; }
@@ -30,7 +34,8 @@ static int fake_clonefile(const char *src, const char *dst, uint32_t flags) {
 }
 
 struct dm_flags g_flag; uint64_t g_t0_ns; uint64_t now_ns(void) { return 0; }   // stubs for log timestamps and the read path (not used by the write path)
-void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
+static int g_rmode, g_rcalls, g_rprep, g_rfaults, g_rstep_armed;   // PEANUTS: #1444 pread EFAULT fault-injection state
+void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; g_rprep++; g_rstep_armed = 0; }   // PEANUTS: #1444
 extern int g_nfail, g_lasterr;                                        // front-end notification count (the strong implementation in t_fs_stub.c replaces the weak one in hle_fs.c)
 static int g_mode, g_calls;                   // 0 write normally; 1 always return 0; 2 write only 3 bytes the first time
 static ssize_t fake_pwrite(int fd, const void *buf, size_t n, off_t off) {
@@ -39,6 +44,22 @@ static ssize_t fake_pwrite(int fd, const void *buf, size_t n, off_t off) {
     if (g_mode == 2 && g_calls == 1 && n > 3) n = 3;
     return pwrite(fd, buf, n, off);
 }
+// PEANUTS begin: #1444 pread EFAULT simulation (mode 1: 4 KiB progress then EFAULT until prepared; mode 2: persistent zero-progress EFAULT)
+static ssize_t fake_pread(int fd, void *buf, size_t n, off_t off) {
+    if (!g_rmode) return pread(fd, buf, n, off);
+    g_rcalls++;
+    if (g_rcalls > 1000) { printf("  ✗ pread retried over 1000 times (endless loop)\n"); exit(1); }
+    if (g_rmode == 2) { errno = EFAULT; return -1; }
+    if (g_rmode == 1) {
+        if (g_rstep_armed) { g_rfaults++; errno = EFAULT; return -1; }
+        size_t chunk = n > 4096 ? 4096 : n;
+        ssize_t r = pread(fd, buf, chunk, off);
+        if (r > 0 && (size_t)r < n) g_rstep_armed = 1;
+        return r;
+    }
+    return pread(fd, buf, n, off);
+}
+// PEANUTS end
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("  ✗ "); } else printf("  ✓ "); printf(__VA_ARGS__); printf("\n"); } while (0)
 static void put(const char *p, const char *s) { FILE *f = fopen(p, "w"); fputs(s, f); fclose(f); }
@@ -54,7 +75,7 @@ static Result write_save(const char *path, const char *s) {           // open ->
 static int mnt_find(const char *name) { for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) return 1; return 0; }
 static int read_fs(const char *path, char *out, size_t n) { uint64_t h; size_t got = 0; if (h_fs_OpenFile(&h, path, MODE_READ)) return 0; Result r = h_fs_ReadFile(&got, h, 0, out, n - 1); h_fs_CloseFile(h); out[got] = 0; return !r; }
 
-// ---------- NUP container (nup_image.h, android/NUP.md) ----------
+// ---------- NUP container (nup_image.h, peanuts-docs/development/android/NUP.md) ----------
 // A .nup written here from SPEC.md's layout, independently of dm/tools/nup_pack.py: four packages (base, two updates, an add-on), raw, empty and
 // zstd files, and one extent shared by two files (dedup)
 #include "nup_fixture_zst.h"
@@ -550,8 +571,49 @@ int main(void) {
         h_fs_Unmount("aoc");
         g_test_users = 1;
         unsetenv("DM_AOC_DIR");
+
+        // ReadFile EFAULT retry behavior (#1444): >8 EFAULTs with forward progress succeed; persistent zero-progress EFAULT fails after 8 retries
+        printf("ReadFile EFAULT retries (#1444)\n");
+        enum { EF_SZ = 52 * 1024 };   // 13 x 4 KiB chunks -> 12 EFAULTs across the read (> 8)
+        char ef_dir[1100], ef_file[1200]; snprintf(ef_dir, sizeof ef_dir, "%s/ef_rom", root); mkdir(ef_dir, 0755);
+        snprintf(ef_file, sizeof ef_file, "%s/big.bin", ef_dir);
+        uint8_t *ef_want = malloc(EF_SZ), *ef_got = calloc(1, EF_SZ);
+        for (size_t i = 0; i < EF_SZ; i++) ef_want[i] = (uint8_t)((i * 31u + 7u) & 0xffu);
+        { FILE *f = fopen(ef_file, "wb"); fwrite(ef_want, 1, EF_SZ, f); fclose(f); }
+        g_nmnt = 0; setenv("DM_ROMFS", ef_dir, 1); unsetenv("DM_ROMFS_OVERLAY");
+        CHECK(h_fs_MountRom("efrom", NULL, 0) == RES_OK, "mount folder for ReadFile EFAULT tests");
+        uint64_t efh = 0; CHECK(h_fs_OpenFile(&efh, "efrom:/big.bin", MODE_READ) == RES_OK && efh, "open 52 KiB file for EFAULT tests");
+        size_t efgot = 0;
+        g_rmode = 1; g_rcalls = 0; g_rprep = 0; g_rfaults = 0; g_rstep_armed = 0;
+        Result efr = h_fs_ReadFile(&efgot, efh, 0, ef_got, EF_SZ);
+        g_rmode = 0;
+        CHECK(efr == RES_OK && efgot == EF_SZ && !memcmp(ef_got, ef_want, EF_SZ) && g_rfaults == 12 && g_rprep == 13,
+              "ReadFile survives 12 forward-progress EFAULTs across 52 KiB (got=%zu faults=%d preps=%d)", efgot, g_rfaults, g_rprep);
+        efgot = 0;
+        g_rmode = 2; g_rcalls = 0; g_rprep = 0; g_rfaults = 0; g_rstep_armed = 0;
+        Result efz = h_fs_ReadFile(&efgot, efh, 0, ef_got, EF_SZ);
+        g_rmode = 0;
+        CHECK(efz != RES_OK && g_rcalls == 9 && g_rprep == 9,
+              "ReadFile fails cleanly after 8 zero-progress EFAULT retries (rcalls=%d preps=%d)", g_rcalls, g_rprep);
+        h_fs_CloseFile(efh);
+        h_fs_Unmount("efrom");
+        free(ef_want); free(ef_got);
     }
     // PEANUTS end
+
+    printf("⑪ Read-only mount of this program's save data (MountSaveDataReadOnly, IsSaveDataExisting)\n");
+    {   g_nmnt = 0;
+        CHECK(h_fs_SaveExisting(DM_GAME_PROGRAM_ID, NULL) == 1, "IsSaveDataExisting answers yes for this program");
+        CHECK(h_fs_SaveExisting(0, NULL) == 1, "IsSaveDataExisting treats app=0 as this program");
+        CHECK(h_fs_SaveExisting(DM_GAME_PROGRAM_ID + 1, NULL) == 0, "IsSaveDataExisting answers no for another program");
+        CHECK(h_fs_MountSaveRO("ro_other", DM_GAME_PROGRAM_ID + 1, NULL) == RES_TARGET_NOT_FOUND && !mnt_find("ro_other"), "MountSaveDataReadOnly refuses another program and leaves no mount");
+        CHECK(h_fs_MountSaveRO("savero", DM_GAME_PROGRAM_ID, NULL) == RES_OK && read_fs("savero:/a", got, sizeof got) && !strcmp(got, "pending"), "MountSaveDataReadOnly mounts this program's committed save read-only (a = %s)", got);
+        CHECK(write_save("savero:/a", "nope") != RES_OK, "writing through the read-only save mount fails");
+        h_fs_Unmount("savero");
+        CHECK(!mnt_find("savero"), "Unmount releases the read-only save mount");
+        CHECK(h_fs_MountSaveRO("savero0", 0, NULL) == RES_OK && read_fs("savero0:/a", got, sizeof got) && !strcmp(got, "pending"), "MountSaveDataReadOnly treats app=0 as this program");
+        h_fs_Unmount("savero0");
+    }
 
     char cmd[1200]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", root); system(cmd);
     printf("== %d checks, %d failed ==\n", checks, fails);

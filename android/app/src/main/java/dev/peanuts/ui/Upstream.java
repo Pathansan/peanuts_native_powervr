@@ -18,22 +18,32 @@ import java.util.Map;
 
 /**
  * Upstream's launcher classes (dev.nxnative.android, package-private) read through reflection, as dev.peanuts.Games does, so no upstream file needs a hook: the APK's
- * profiles (BuildConfig.NX_PROFILES, public), a dump's or .nup's title ID (Pack.titleIdOf), a .nup's packages (Nup.open().packages), SAF URIs → paths (PathUtil),
+ * profiles (BuildConfig.NX_PROFILES, public, with a remote APK's build kit index over it: dev.peanuts.build.Kits.index), a dump's or .nup's title ID (Pack.titleIdOf), a .nup's packages (Nup.open().packages), SAF URIs → paths (PathUtil),
  * the game list and its readiness (Game.load, Game.ready). Everything that reads files runs off the main thread.
  */
 final class Upstream {
     private static final String P = "dev.nxnative.android.";
     private Upstream() {}
 
-    /** Title ID → name of every game this APK runs (NX_PROFILES: one line per game, title ID then name, tab-separated; Profile.java) */
+    /** Title ID → name of every game this APK runs (NX_PROFILES: one line per game, title ID then name, tab-separated; Profile.java), and every game a build kit added (Kits.index, as Profile.all) */
     static Map<String, String> profiles() { return Profiles.MAP; }
 
-    // NX_PROFILES is a compile-time constant: parse it once (Library asks hasProfile several times per row on every render)
+    /**
+     * Whether two title IDs on one file are two games of a collection's .nup (upstream's GameList.otherProgram: programs 1 and 3 of Kingdom Hearts HD 1.5+2.5
+     * ReMIX, one card each): another title ID of the same application in the same .nup. A list entry and a scanned title of the same file are the same game
+     * unless this is true
+     */
+    static boolean otherProgram(String idA, String idB, String path) {
+        if (idA == null || idB == null || idA.equalsIgnoreCase(idB) || path == null || !path.toLowerCase(Locale.ROOT).endsWith(".nup")) return false;
+        try { return (Long.parseUnsignedLong(idA, 16) & ~0xFL) == (Long.parseUnsignedLong(idB, 16) & ~0xFL); } catch (NumberFormatException e) { return false; }
+    }
+
+    // NX_PROFILES is a compile-time constant and the kit index is read once a process (as Profile.all): parse it once (Library asks hasProfile several times per row on every render)
     private static final class Profiles {
         static final Map<String, String> MAP;
         static {
             Map<String, String> out = new LinkedHashMap<>();
-            for (String line : BuildConfig.NX_PROFILES.split("\n")) {
+            for (String line : dev.peanuts.build.Kits.index(BuildConfig.NX_PROFILES).split("\n")) {
                 String[] c = line.split("\t");
                 if (c.length >= 1 && c[0].matches("[0-9A-F]{16}")) out.put(c[0], c.length > 1 && !c[1].isEmpty() ? c[1] : c[0]);
             }
@@ -111,6 +121,8 @@ final class Upstream {
     static String treeToPath(Uri tree) { return path("treeToPath", tree); }
     /** A file picker's document URI → its path (PathUtil.documentToPath); null when the provider gives none */
     static String documentToPath(Uri doc) { return path("documentToPath", doc); }
+    /** What a folder picker says when treeToPath gives no path (PathUtil.refused): a drive not readable yet, or a folder off the phone's storage */
+    static String refused(Uri tree) { return path("refused", tree); }
 
     private static String path(String method, Uri u) {
         try {
@@ -149,6 +161,22 @@ final class Upstream {
             put.invoke(null, c, g);
             return true;
         } catch (Throwable t) { Log.w("peanuts", "add to list " + game + ": " + cause(t)); return false; }
+    }
+
+    /**
+     * Upstream's game list without the readiness check (every entry's ready is false): Game.load alone, which reads the list file and no pack or game file.
+     * For what needs only where each game is (Library.staleCheck every 30 s: Game.ready opened and parsed every built game's .nup each tick)
+     */
+    static List<Entry> list(Context c) {
+        List<Entry> out = new ArrayList<>();
+        try {
+            Class<?> game = Class.forName(P + "Game");
+            Method load = game.getDeclaredMethod("load", Context.class); load.setAccessible(true);
+            Field titleId = field(game, "titleId"), name = field(game, "name"), gameDir = field(game, "gameDir"), packDir = field(game, "packDir");
+            for (Object g : (List<?>) load.invoke(null, c))
+                out.add(new Entry(str(titleId.get(g)).toUpperCase(Locale.ROOT), str(name.get(g)), str(gameDir.get(g)), str(packDir.get(g)), false));
+        } catch (Throwable t) { Log.w("peanuts", "game list unreadable: " + cause(t)); }
+        return out;
     }
 
     /** Upstream's game list with each entry's readiness (reads packs: off the main thread) */

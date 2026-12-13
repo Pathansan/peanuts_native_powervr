@@ -17,7 +17,7 @@ import java.util.List;
 
 import dev.nxnative.android.BuildConfig;
 
-/** Makes the generic host's per-title APK assets, and the game's pairs from tools.zip, available as ordinary files to the game and pack processes. */
+/** Makes the generic host's per-title APK assets, and the game's pairs and recorded programs from tools.zip, available as ordinary files to the game and pack processes. */
 public final class GenericProfile {
     private GenericProfile() {}
 
@@ -41,6 +41,7 @@ public final class GenericProfile {
 
         File override = packDir == null ? null : new File(packDir, "profile.bin");
         boolean kept = plays(c, titleId, packDir);
+        File[] kit = kept ? null : kitPlay(c, titleId, dir);   // PEANUTS: a game a build kit added (Kits.overlay), before its pack keeps the kit's: the APK has no play files of it
         File profile;
         if (override != null && override.isFile()) {
             try (InputStream in = new FileInputStream(override)) {
@@ -48,17 +49,22 @@ public final class GenericProfile {
             }
         } else if (kept) {   // a remote build's own, from its build kit (a fix of the play files replaces it)
             profile = Kits.kept(packDir, Kits.PROFILE);
+        } else if (kit != null) {
+            profile = kit[0];
         } else {
             profile = asset(c, new File(dir, titleId + ".profile.bin"), installed, true);
         }
-        File seed = kept ? Kits.kept(packDir, Kits.SEED) : asset(c, new File(dir, titleId + ".seed"), installed, false);
+        File seed = kept ? Kits.kept(packDir, Kits.SEED) : kit != null ? kit[1] : asset(c, new File(dir, titleId + ".seed"), installed, false);
         // The game's programs (vertex and pixel shader pairs): their shader parts are compiled before the game starts (vka_pso.c pp_prepare).
         File pairs = pairs(c, new File(dir, titleId + ".pairs"), installed, titleId, packDir);
-        File programs = kept ? Kits.kept(packDir, Kits.PROGRAMS) : asset(c, new File(dir, titleId + ".programs"), installed, false);
+        File programs = kept ? Kits.kept(packDir, Kits.PROGRAMS) : kit != null ? kit[2] : asset(c, new File(dir, titleId + ".programs"), installed, false);
+        // and the programs recorded in real play (pso_manifest.tsv's R rows), 64-byte records of the host's program list
+        File manifest = manifest(c, new File(dir, titleId + ".manifest"), installed, titleId);
         return java.util.Arrays.asList("DM_PROFILE_PATH=" + profile.getPath(),
                 "DM_PROFILE_SEED=" + (seed != null && seed.length() > 0 ? seed.getPath() : ""),
                 "DM_PROFILE_PAIRS=" + (pairs != null && pairs.length() > 0 ? pairs.getPath() : ""),
-                "DM_PROFILE_PROGRAMS=" + (programs != null && programs.length() > 0 ? programs.getPath() : ""));
+                "DM_PROFILE_PROGRAMS=" + (programs != null && programs.length() > 0 ? programs.getPath() : ""),
+                "DM_PROFILE_MANIFEST=" + (manifest != null && manifest.length() > 0 ? manifest.getPath() : ""));
     }
 
     /**
@@ -73,6 +79,26 @@ public final class GenericProfile {
         try (InputStream in = c.getAssets().open("profiles/" + titleId + ".profile.bin")) { own = form(in); }
         catch (FileNotFoundException e) { return true; }   // nothing else to play with
         try (InputStream in = new FileInputStream(f)) { return java.util.Arrays.equals(own, form(in)); }
+    }
+
+    /**
+     * A game a build kit added (no profile.bin of it in the APK, Kits.overlay): its kit's profile.bin, seed and programs (null for one the kit lacks) as files, for the
+     * packer's steps (PackService) and a start before the pack keeps them (Kits.keep). null in a bundled APK, for a game the APK has, or without its kit (asset then
+     * says the file is missing, as before)
+     */
+    private static File[] kitPlay(Context c, String titleId, File dir) throws IOException {
+        if (!Kits.remote()) return null;
+        try (InputStream in = c.getAssets().open("profiles/" + titleId + ".profile.bin")) { return null; }   // the APK's own game: its assets, as before
+        catch (FileNotFoundException e) { /* a game the APK lacks */ }
+        File kit = Kits.kit(c, titleId);
+        if (kit == null) return null;
+        java.util.Map<String, byte[]> got = Kits.playFiles(kit, titleId);
+        if (!got.containsKey(Kits.PROFILE)) return null;
+        String[] names = {Kits.PROFILE, Kits.SEED, Kits.PROGRAMS};
+        File[] out = new File[3];
+        for (int i = 0; i < 3; i++)
+            if (got.containsKey(names[i])) out[i] = install(new ByteArrayInputStream(got.get(names[i])), new File(dir, titleId + ".kit." + names[i]), 0);
+        return out;
     }
 
     private static byte[] form(InputStream in) throws IOException {
@@ -131,6 +157,35 @@ public final class GenericProfile {
             // build.gradle stores the zips (noCompress), so this is an APK without tools.zip, or one that compressed it
             try (InputStream in = c.getAssets().open(TOOLS)) {
                 bytes = ProfilePairs.fromStream(in, titleId);
+            } catch (FileNotFoundException none) {
+                return null;
+            }
+        }
+        return install(new ByteArrayInputStream(bytes), dest, installed);
+    }
+
+    /**
+     * The game's recorded programs, made from its profile's pso_manifest.tsv in the APK's tools.zip (ProfileManifest) once per installed APK, as the pairs are;
+     * null in an APK without the packer's tools. Empty when the profile has no manifest or no row of it maps to a program. A remote APK's tools.zip has no
+     * tables: made from the cached build kit, else the list an earlier launch made is kept.
+     */
+    private static File manifest(Context c, File dest, long installed, String titleId) throws IOException {
+        if (Kits.remote()) {
+            File kit = Kits.kit(c, titleId);
+            if (kit == null) return dest.length() > 0 ? dest : null;
+            try (FileInputStream in = new FileInputStream(kit)) {
+                return install(new ByteArrayInputStream(ProfileManifest.fromZip(in.getChannel(), 0, kit.length(), titleId)), dest, 0);
+            } catch (IOException e) {
+                return null;   // a damaged kit in the cache: the game starts without these programs
+            }
+        }
+        if (installed > 0 && dest.isFile() && dest.lastModified() == installed) return dest;
+        byte[] bytes;
+        try (AssetFileDescriptor fd = c.getAssets().openFd(TOOLS); FileInputStream in = fd.createInputStream()) {
+            bytes = ProfileManifest.fromZip(in.getChannel(), fd.getStartOffset(), fd.getLength(), titleId);
+        } catch (FileNotFoundException notStored) {
+            try (InputStream in = c.getAssets().open(TOOLS)) {
+                bytes = ProfileManifest.fromStream(in, titleId);
             } catch (FileNotFoundException none) {
                 return null;
             }

@@ -58,7 +58,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('PILL_BARS = 6, PILL_FRAMES = 20;', (OV / 'Hud.java').read_text())
         self.assertIn('SECONDARY_SIZE = 1f, GRAPH_SIZE = 1f;', (OV / 'Hud.java').read_text())   # PEANUTS: the pill in the in-game menu's look (#1201)
         self.assertIn('new ChipSpan(col)', (OV / 'Hud.java').read_text())
-        self.assertIn('view.setBackground(new PillBg());', (OV / 'Hud.java').read_text())
+        self.assertIn('view.setBackground(new PillBg(radius));', (OV / 'Hud.java').read_text())
         self.assertIn('EDGE = dev.peanuts.ingame.Look.HAIRLINE', (OV / 'PillBg.java').read_text())   # PEANUTS: the pill in the in-game menu's look (#1201)
 
     def test_graph_hook(self):
@@ -114,14 +114,14 @@ class Wiring(unittest.TestCase):
         for k in ('icon(d, IconSpan.TEMP, lv)', 'icon(d, IconSpan.BATTERY, lv)', 'icon(d, IconSpan.RAM, lv)', 'GREY = dev.peanuts.ingame.Look.QUIET, ICON = dev.peanuts.ingame.Look.TEXT'):   # PEANUTS: the pill in the in-game menu's look (#1201)
             self.assertIn(k, h)
         span = (OV / 'HistogramSpan.java').read_text()
-        self.assertIn('{0xFF4CAF50, 0xFFFFC107, 0xFFF44336}', span)   # the table keeps green bars on pace
-        self.assertIn('PLAIN = 0xFFBDBDBD', span)                       # light grey only for the pill
+        self.assertIn('{0xFF4CAF50, 0xFFFFC107, 0xFFF44336}', span)
+        self.assertIn('PLAIN = 0xFFBDBDBD', span)                       # light grey bars for the pill and the table
         self.assertIn('new HistogramSpan(PILL_BARS, true)', (OV / 'Hud.java').read_text())
-        self.assertIn('(plain ? 0xBDBDBD : 0x4CAF50)', (REPO / 'dm' / 'peanuts' / 'peanuts_graph.c').read_text())   # PEANUTS: the pill in the in-game menu's look (#1201)
+        self.assertIn('(solid ? 0xFFD54F : plain ? 0xBDBDBD : 0x4CAF50)', (REPO / 'dm' / 'peanuts' / 'peanuts_graph.c').read_text())   # PEANUTS: the pill in the in-game menu's look (#1201)
         s = (OV / 'HudSettings.java').read_text()
         self.assertIn('PILL_MINIMAL = {"fps"}', s)
         self.assertIn('PILL_NORMAL = {"fps", "soc"}', s)   # PEANUTS: the pill in the in-game menu's look (#1201)
-        self.assertIn('PILL_FULL = {"fps", "graph", "low", "soc", "battery", "memory"}', s)
+        self.assertIn('PILL_FULL = {"fps", "graph", "low", "soc", "battery", "power", "memory"}', s)
         self.assertIn('new String[] {"Pill", "Table", "Classic"}, new String[] {"pill", "table", "classic"}, () -> Hud.style(p)', s)
         self.assertIn('new String[] {"t", "b"}, () -> Hud.corner(p).substring(0, 1)', s)
         self.assertIn('new String[] {"l", "c", "r"}, () -> Hud.corner(p).substring(1)', s)
@@ -129,6 +129,43 @@ class Wiring(unittest.TestCase):
         for name in ('PILL_MINIMAL', 'PILL_NORMAL', 'PILL_FULL'):
             block = s[s.index(name + ' = {'):]
             self.assertLessEqual(set(re.findall(r'"(\w+)"', block[:block.index('}')])), labels | {'low'}, name)
+
+    def test_table(self):
+        # the table in the pill's look: its background with firmer corners, floating, the presets' rows, the power row, no throttle dot
+        h = (OV / 'Hud.java').read_text()
+        self.assertIn('radius = pill ? -1f : TABLE_CORNER_DP * dp;', h)
+        self.assertIn('int gap = pill || table ? Math.round(FLOAT_DP * dp) : 0, side = Math.max(l, r);', h)
+        self.assertIn('if (table) tableFitTo(view, view.getMeasuredHeight());', h)
+        self.assertIn('java.util.Set<String> on = HudSettings.tableItems(preset(p));', h)
+        self.assertIn('new RowSpan(r.label, r.value, r.icon, GREY, r.color, r.big, tableEm, lead, first, last)', h)
+        self.assertIn('new HistogramSpan(tableEm / GRAPH_LINE, RowSpan.PAD / GRAPH_LINE, BARS, first, last)', h)
+        self.assertIn('Bridge.graphSolid(solid)', (OV / 'HistogramSpan.java').read_text())
+        self.assertIn('public static native void graphSolid(boolean on);', (PEA / 'Bridge.java').read_text())
+        self.assertIn('Java_dev_peanuts_Bridge_graphSolid', (REPO / 'dm' / 'peanuts' / 'peanuts_graph.c').read_text())
+        rs = (OV / 'RowSpan.java').read_text()
+        self.assertNotIn('BIG', rs)   # the fps value is the rows' size, medium
+        self.assertIn('static int edge(float size)', rs)   # the same room above, below and at the sides
+        self.assertIn('new Row(2, "", drv)', h)   # the driver: a centred caption, not counted in the width
+        for k in ('IconSpan.TEMP', 'IconSpan.POWER', 'IconSpan.BATTERY', 'IconSpan.GAME', 'IconSpan.RAM'):
+            self.assertIn(k, h)
+        self.assertNotIn('TypefaceSpan("monospace")', h)
+        self.assertIn('POWER = 3, GAME = 4', (OV / 'IconSpan.java').read_text())
+        s = (OV / 'HudSettings.java').read_text()
+        self.assertIn('TABLE_MINIMAL = {"fps", "graph"}', s)
+        self.assertIn('TABLE_NORMAL = {"fps", "graph", "low", "frame", "soc", "power", "battery"}', s)
+        self.assertIn('noDot = !"classic".equals(Hud.style(p))', s)
+        self.assertNotIn('noPower', s)
+        self.assertIn('float w = has.test("power") ? power(c, charging) : Float.NaN;', h)
+        self.assertIn('Prefs.overlayItem(ctx, "power") && dev.peanuts.overlay.Hud.classic(ctx)', (NX / 'Overlay.java').read_text())
+        self.assertIn('{"power", "Power draw (W)"}', s.split('LABELS = {')[1].split('};')[0].splitlines()[11])   # LABELS[10]
+        labels = set(re.findall(r'\{"(\w+)", "[^"]*"\}', s[s.index('LABELS = {'):s.index('};', s.index('LABELS = {'))]))
+        for name in ('TABLE_MINIMAL', 'TABLE_NORMAL', 'TABLE_FULL', 'NORMAL'):
+            block = s[s.index('    static final String[] ' + name + ' = {'):]
+            self.assertLessEqual(set(re.findall(r'"(\w+)"', block[:block.index('}')])), labels | {'low', 'frame'}, name)
+        # the switches a table preset ticks read what its rows show
+        norm = s[s.index('    static final String[] NORMAL = {'):]
+        for k in ('fps', 'graph', 'soc', 'battery', 'power'):
+            self.assertIn('"%s"' % k, norm[:norm.index('}')])
 
     def test_peanuts_md(self):
         t = (REPO / 'PEANUTS.md').read_text()
@@ -145,7 +182,7 @@ class Wiring(unittest.TestCase):
         block = block[:block.index('};')]
         labels = re.findall(r'\{"(\w+)", "([^"]*)"\}', block)
         self.assertEqual(sorted(items), sorted(labels))
-        self.assertEqual(len(items), 10)
+        self.assertEqual(len(items), 11)
 
     def test_prefs_file_name(self):
         p = (NX / 'Prefs.java').read_text()
@@ -170,7 +207,9 @@ class FrameStatsJvm(unittest.TestCase):
 @unittest.skipUnless(shutil.which('javac') and jar(), 'no JDK or android.jar')
 class Compiles(unittest.TestCase):
     def test_android_classes(self):
-        srcs = [OV / n for n in ('Hud.java', 'HudSettings.java', 'HistogramSpan.java', 'IconSpan.java', 'ChipSpan.java', 'PillBg.java', 'SocTemp.java', 'SocZones.java', 'FrameStats.java')] + [PEA / 'Bridge.java', PEA / 'ui/PanelPolish.java', PEA / 'ingame/Look.java']   # PEANUTS: the pill in the in-game menu's look (#1201)
+        srcs = [OV / n for n in ('Hud.java', 'HudSettings.java', 'HistogramSpan.java', 'IconSpan.java', 'RowSpan.java', 'ChipSpan.java', 'PillBg.java', 'SocTemp.java', 'SocZones.java', 'FrameStats.java')] + [PEA / 'Bridge.java', PEA / 'ui/PanelPolish.java', PEA / 'ingame/Look.java']   # PEANUTS: the pill in the in-game menu's look (#1201)
+        srcs.append(PEA / 'ui/GameStats.java')   # PEANUTS: the table's power row reads watts as the bottom stats page does
+        srcs.append(PEA / 'ui/DeviceStats.java')   # PEANUTS: Hud.gpuText reads kgsl load % and clock via DeviceStats
         srcs.append(PEA / 'local/RoomState.java')   # PEANUTS: Bridge.localRoomSafe parses with dev.peanuts.local.RoomState (Peanuts Local)
         with tempfile.TemporaryDirectory() as d:
             c = subprocess.run(['javac', '-encoding', 'UTF-8', '-Xlint:-deprecation', '-cp', str(jar()), '-d', d] + [str(s) for s in srcs], capture_output=True, text=True)

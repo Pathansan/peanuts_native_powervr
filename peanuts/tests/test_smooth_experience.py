@@ -73,10 +73,14 @@ class Names(unittest.TestCase):
 
 
 class Defaults(unittest.TestCase):
-    def test_smooth_off_its_items_on(self):
+    def test_smooth_on_and_its_items_on(self):
+        """With no stored key the switch and every part are on, so a new player starts without the log lines and notices; a stored choice wins"""
         prefs = read(APP / 'main/java/dev/peanuts/PeanutsPrefs.java')
-        self.assertIn('getBoolean("smooth", false)', prefs)
-        self.assertIn('getBoolean("smooth_" + key, true)', prefs)
+        self.assertIn('getBoolean("smooth", dev.peanuts.smooth.SmoothItems.ON_BY_DEFAULT)', prefs)
+        self.assertIn('getBoolean("smooth_" + key, dev.peanuts.smooth.SmoothItems.PART_ON_BY_DEFAULT)', prefs)
+        self.assertIn('public static final boolean ON_BY_DEFAULT = true, PART_ON_BY_DEFAULT = true;', read(SMOOTH / 'SmoothItems.java'))
+        self.assertIn('return SmoothItems.hides(on(c), PeanutsPrefs.smoothItem(c, key));', read(SMOOTH / 'Smooth.java'))
+        self.assertRegex(read(APP / 'main/java/dev/peanuts/ui/SettingsHelp.java'), r'put\(m, "Smooth Experience", "[^"]+", "On"\);')
 
     def test_developer_view_as_it_was_for_an_installed_app(self):
         """On for an app Android updated at least once, off for a new install, decided once and kept (a later update must not turn it on)"""
@@ -96,7 +100,7 @@ class Hooks(unittest.TestCase):
                                    'dev.peanuts.smooth.Smooth.hides(this, dev.peanuts.smooth.SmoothItems.SKIP)',
                                    '{ String t = dev.peanuts.smooth.DevView.startToast(this, unknownNotes); if (t != null) android.widget.Toast.makeText(',
                                    'if (!dev.peanuts.smooth.DevView.plain(this)) android.widget.Toast.makeText(this, "Environment lines "'],
-        UP / 'MainActivity.java': ['if (!dev.peanuts.smooth.DevView.plain(this)) Toast.makeText(this, "A command from another app'],
+        UP / 'MainActivity.java': ['if (!dev.peanuts.smooth.DevView.plain(this)) dev.peanuts.ui.Toasts.makeText(this, "A command from another app'],
         UP / 'SidePanel.java': ['fpsNow.setText(dev.peanuts.smooth.DevView.panel(act, s));',
                                 'lsfgNow.setText(dev.peanuts.smooth.DevView.frameGen(act, st, '],
         UP / 'Lsfg.java': ['t.setText(dev.peanuts.smooth.DevView.panel(c, "Not in this build (built with -PnxLsfg=false)."));',
@@ -140,7 +144,7 @@ class Hooks(unittest.TestCase):
         self.assertIn('" is not a switch of this build: nothing reads it"', read(SMOOTH / 'PlayerWords.java'))
         self.assertIn(') is not a switch of this build: nothing reads it"', read(UP / 'Readiness.java'))
         self.assertIn('"[nxlaunch] DM_TEST_CRASH not taken: the test app only"', read(UP / 'GameActivity.java'))
-        self.assertIn('            Toast.makeText(this, ShaderLibs.LEGACY_WARNING, Toast.LENGTH_LONG).show();\n', read(UP / 'MainActivity.java'))
+        self.assertIn('            dev.peanuts.ui.Toasts.makeText(this, ShaderLibs.LEGACY_WARNING, Toast.LENGTH_LONG).show();\n', read(UP / 'MainActivity.java'))
 
     def test_listed_as_hook_sites(self):
         peanuts = read(REPO / 'PEANUTS.md')

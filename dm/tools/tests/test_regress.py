@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # scripts/regress.py: the parts that need no game, GPU or git revision: the MSL interface reader (GitHub issue #283), the [RED] normalization, the routes, and the comparisons
-import importlib.util, json, tempfile, unittest
+import importlib.util, json, sys, tempfile, unittest
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
+# PEANUTS: regress.py runs the Mac builds and loads /usr/lib/libproc.dylib as it is imported, so off macOS the module is skipped, not an import error
+if sys.platform != 'darwin': raise unittest.SkipTest('scripts/regress.py is for the Mac builds (it loads libproc.dylib)')
 spec = importlib.util.spec_from_file_location('regress', REPO / 'scripts/regress.py')
 assert spec is not None and spec.loader is not None
 regress = importlib.util.module_from_spec(spec); spec.loader.exec_module(regress)
@@ -150,6 +152,7 @@ class Regress(unittest.TestCase):
     def test_routes(self):   # every profile's smoke.tsv reads
         for f in (REPO / 'dm/games').glob('*/smoke.tsv'):
             r = regress.read_route(f)
+            if r is None: continue   # a phone-only route (android_* rows): device_smoke.py's, the Mac skips it
             self.assertTrue(r['secs'] > 0 and r['quick'] > 0, f)
             self.assertIsInstance(r['keys'], str, f)   # title-screen routes need no input
             if r['reach']: self.assertTrue(r['reach'][1] <= r['secs'], f)
@@ -164,6 +167,15 @@ class Regress(unittest.TestCase):
                     self.assertEqual(r['keys'], keys)
                     self.assertEqual(r['save'], 'new')
                     self.assertEqual(r['reach'], (1200, 30.0))
+
+    def test_route_android_rows_are_skipped(self):   # a phone's own values (peanuts/scripts/device_smoke.py) leave the Mac's route as it was
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / 'smoke.tsv'
+            f.write_text('save\tnew\nkeys\t1:A\nreach\t1200@30\nandroid_keys\tf900:A\nandroid_reach\t1200@60\nandroid_save\tmenu\n')
+            r = regress.read_route(f)
+            self.assertEqual((r['save'], r['keys'], r['reach']), ('new', '1:A', (1200, 30.0)))
+            f.write_text('# a phone-only route\nandroid_save\tnew\nandroid_keys\tf900:A\nandroid_reach\t1200@60\n')
+            self.assertIsNone(regress.read_route(f))   # no route on the Mac: the game is skipped as one without the file
 
     def test_chain_diff(self):
         b = {'shaders': {'a': {'st': 'ok', 'msl': '1'}, 'b': {'st': 'ok', 'msl': '2'}, 'c': {'st': 'metal failed'}, 'd': {'st': 'ok', 'msl': '4'}},

@@ -30,12 +30,6 @@ zip_store	.pak:.ttf:.txt:.ucas:.utoc:.metallib
 # the game by the time that really passed: DM_NVN_REGLUM traces of the same keys from the same save at 30 and 60 fps (59.8 fps, frame time p99 18 ms on the Mac) match from the load
 # through a 3 s walk (thumbnail difference ≤ 0.006). DM_FPS_TARGET=30 (Documents/env.txt on the iPhone) keeps the game's 30 and saves power
 fps_target	60
-# PEANUTS: the fire in the burning castle drawn blue-white and the picture strobing: the translucency lighting volume compute shader bdb8115dd17093e7 reads its RGBA16F
-# volumes through integer storage images and wrote NaN into them (igawa6/peanuts-native#489, docs/reference/shaders.md "Integer storage images bound to float textures").
-# AYN Thor, Turnip v27.0.0-R1, the issue's save: NaN in both volumes every frame with it off, none with it on; the same picture on Turnip 27.0.0-R2 either way
-option	DM_VK_IMG_FLOAT	Fire lighting fix	Reads the lighting volumes the way the Switch does so fire and smoke do not flash blue-white.	live
-# PEANUTS: recommended on every driver for the NaN lighting volume above (#489; docs/reference/shaders.md)
-recommend	any	option.DM_VK_IMG_FLOAT=on
 
 # ---- Memory ----
 # Unreal Engine 5.6.1: nninitStartup (main+0x13370) reserves one 62 GB region for the engine, and its FMallocBinned3
@@ -58,11 +52,6 @@ sys_resource	0x1400000
 # A 3D field whose camera the right stick tilts and turns: the 3D pad layout. It plays docked (1920x1080)
 pad_layout	full
 
-# ---- NVN ----
-# 2,077 vertex shaders (Unreal's particle vertex factories) pick one of several c2 table slots at run time: texture table words 0x168-0x1c0 and sampler table words 0x568-0x590, and no other
-# word of c2. The translator cannot trace them to one slot: slot indices in c2, the bound slots in its arrays (without the key the first one aborted the host in a double free, now fixed)
-tex_dyn_slots	on
-
 # ---- Shader split ----
 # The two shader libraries of the IoStore container FFRS-Switch.utoc / .ucas (no shader code archive in the pak): the engine's global shaders and the game's material shaders. Their tables and
 # shader groups are Oodle-compressed, which the game's own decoder undoes in the Mac host's tool mode (uepak.py Toc / io_archive / OodleHost, no boot). Unreal combines vertex and pixel
@@ -83,8 +72,7 @@ fpslocker	84e182f72ee1da4f477804bd05b54c15	target_f32	0x8c29b00	2	0
 # PEANUTS begin: picture shapes, untested candidates (aspect_plan, dm/host/aspect_plan.h): Game settings > Display > Fill
 # NOT SEEN ON A DEVICE. Every place the 1.0.1 pack's main has the packed 1920x1080 sizes in code and the 16/9 float words (a scan of the code on 2026-11-21, no community patch behind them):
 # the 3D view may follow the screen, the 2D layer may not, or the game may draw wrongly or not start with Fill. Fit is unchanged. Take out the
-# rows that prove wrong, and aspect_plan_untested once a device has shown the rest right (the note says what was seen).
-aspect_plan_untested	1
+# rows that prove wrong, and list the game in peanuts/aspect-tested.tsv once a device has shown the rest right (the note says what was seen).
 aspect_plan	84e182f72ee1da4f477804bd05b54c15	width_movz	m0x42d30c8	00f080d2
 aspect_plan	84e182f72ee1da4f477804bd05b54c15	ratio_f32	m0x62f5c2c	398ee33f
 # PEANUTS end

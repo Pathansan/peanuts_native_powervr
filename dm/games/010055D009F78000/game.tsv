@@ -12,6 +12,8 @@ program_id	010055D009F78000
 name	Fire Emblem: Three Houses
 # PEANUTS: handheld: the game renders at 1280x720 instead of 1920x1080; on the AYN Thor (Adreno 740) its 1080p frame took about 17.4 ms of GPU time (47-54 fps), handheld holds close to 60 (2026-11-14)
 op_mode	handheld
+# Console mode: handheld for speed only (1080p docked took 17.4 ms of GPU a frame on the AYN Thor), so the player may choose (dev.nxnative.android.ScreenMode)
+screen_mode	free	Docked is 1080p and runs below 60 fps on some devices.
 ipa	FireEmblemThreeHouses.ipa
 app_category	public.app-category.role-playing-games
 # camera on the right stick in the monastery and in battle
@@ -19,9 +21,9 @@ pad_layout	full
 
 # ---- Presentation ----
 # KTGL updates the game 60 times a second on the main thread and presents the latest update from its render thread with the render mode's interval (2 on the Switch: 30 fps).
-# Rewriter cuts on 1.2.0 main (patches.py) set every mode's interval to 1, as in the engine's own 60 fps modes, so game mode gives 60 fps at the same game speed;
-# one more drops the render thread's forced 30 fps in the opening movie and scenes such as character creation; two more make the frame limiter sleep instead of yield
-# and the render thread wait a frame instead of 16 µs
+# Rewriter cuts on 1.2.0 main (patches.tsv) set every mode's interval to 1, as in the engine's own 60 fps modes, so game mode gives 60 fps at the same game speed;
+# one more drops the render thread's forced 30 fps in the opening movie and scenes such as character creation; another makes the render thread wait a frame instead of 16 µs
+# (the frame limiter's yield loop is left to the host's yield pacing)
 
 # ---- Versions ----
 build	v327680	1.2.0	main=89048449ba238c8cf565518b83bf02d3	subsdk0=8d073b25b9abda677e6967cef9ef6070	subsdk1=b9c00c0216af9b5b7f958ddbd25271c8	sdk=b2872a7bcc589969fb7afb8e372414e4
@@ -78,9 +80,3 @@ aspect_plan	89048449ba238c8cf565518b83bf02d3	ratio_f32	m0xcb801c	398ee33f
 aspect_plan	89048449ba238c8cf565518b83bf02d3	nop	m0x55a6c4	bb611394
 aspect_plan	89048449ba238c8cf565518b83bf02d3	nop	m0x5653f8	6e361394
 # PEANUTS end
-# PEANUTS: Android: the clustered light culling (compute 6797af67f88a4ddd, 20x12x16 groups) stores each cluster's light list through a storage buffer bound with a size,
-# and the lighting reads the lists as buffer textures through an image binding in the same submission. Read as the row image of the CPU's bytes they were an earlier
-# frame's lists: whole screen tiles lost their lights for a frame while the camera moved (black flicker in battles and at the monastery; issue #281). On an AYN Thor in
-# the last battle of Cindered Shadows the black tiles were gone with the sized storage buffer's stores counted, on the system driver and on Turnip, 60 fps, GPU 7.3 ms a
-# frame, and came back at once without (#833). DM_VK_SB_GW still overrides it
-sb_gw	on

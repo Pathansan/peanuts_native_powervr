@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable;
 /**
  * PEANUTS: the overlay pill's background (Hud.margins sets it on the stats block's view), in the in-game menu's look (dev.peanuts.ingame.Look, as the side
  * panel and the bottom screen stats): a flat round-ended shape in the panel's grey with its hairline edge. No gradient or glow, so the game stays first.
+ * The table has the same background with firmer corners ({@code radius} px; negative: round ends).
  */
 final class PillBg extends Drawable {
     /** Look.SHEET at about 90 %, Look.HAIRLINE */
@@ -18,13 +19,14 @@ final class PillBg extends Drawable {
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int alpha = 255;
+    final float radius;
 
-    PillBg() { line.setStyle(Paint.Style.STROKE); }
+    PillBg(float radius) { this.radius = radius; line.setStyle(Paint.Style.STROKE); }
 
     @Override public void draw(Canvas c) {
         Rect b = getBounds();
         if (b.isEmpty()) return;
-        float h = b.height(), w = Math.max(1f, h * 0.03f), r = h / 2f;
+        float h = b.height(), w = Math.max(1f, radius < 0 ? h * 0.03f : radius * 0.1f), r = radius < 0 ? h / 2f : radius;   // the table's edge as thin as the pill's, not 3 % of its height
         fill.setColor(FILL);
         fill.setAlpha(Math.round(((FILL >>> 24) & 255) * alpha / 255f));
         c.drawRoundRect(new RectF(b), r, r, fill);

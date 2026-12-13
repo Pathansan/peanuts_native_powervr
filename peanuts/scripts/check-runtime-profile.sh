@@ -8,6 +8,7 @@
 #   4. diffs the two outputs field by field; any difference is a real behavior divergence the generic host would have, not a formatting quirk
 #   5. (found in review) gen_runtime_profile.py seed <id> <tmp>/<id>.seed, cmp'd against dm/games/<id>/vk_prewarm.bin (or an empty file when the
 #      title has none) -- the seed is a verbatim byte copy, so this is the one new code path the field-by-field diff above never touches
+#   6. env_override (test/env_override.c), once: DM_<KEY>=0 / 1 replaces a loaded profile's default-on switch for one run (profile_rt_env_overrides)
 #
 # Exits non-zero on the first profile that fails gen_runtime_profile.py's own build guard (an unknown macro - see check-all) or whose dump or seed
 # differs. Prints one OK/FAIL line per title and a final count. Host compiler: cc (plain PC build, no NDK -- game_profile.h and profile_rt.c have no
@@ -22,10 +23,13 @@ trap 'rm -rf "$TMP"' EXIT
 
 echo "gen_runtime_profile.py check-all (build guard: every profile's macros are known, and the layout size) ..."
 python3 dm/peanuts/profile/gen_runtime_profile.py check-all
+echo "gen_runtime_profile.py c-regions --check (the four C files match the generator's tables) ..."
+python3 dm/peanuts/profile/gen_runtime_profile.py c-regions --check
 
 python3 dm/peanuts/profile/gen_runtime_profile.py schema-stamp "$TMP/schema_stamp.h"
 $CC -O1 -I dm/peanuts/profile -I "$TMP" -c dm/peanuts/profile/profile_rt.c -o "$TMP/profile_rt.o"
 $CC -O1 -I dm/peanuts/profile -I "$TMP" dm/peanuts/profile/test/dump_runtime.c "$TMP/profile_rt.o" -o "$TMP/dump_runtime"
+$CC -O1 -Wall -Werror -I dm/peanuts/profile -I "$TMP" dm/peanuts/profile/test/env_override.c "$TMP/profile_rt.o" -o "$TMP/env_override"
 
 titles=$(python3 dm/games/game.py list | cut -f1)
 checked=0
@@ -55,5 +59,8 @@ for id in $titles; do
   checked=$((checked + 1))
 done
 
+# The environment overrides of switches on by default (profile_rt_env_overrides), on the first title's profile
+first=$(echo "$titles" | head -n 1)
+if ! "$TMP/env_override" "$TMP/$first.profile.bin"; then status=1; fi
 echo "check-runtime-profile.sh: $checked profiles checked"
 exit $status

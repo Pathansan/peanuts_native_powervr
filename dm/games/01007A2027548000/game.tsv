@@ -29,3 +29,11 @@ shader_note	Trails in the Sky 2nd Chapter shaders
 # marked experimental (fps_limit_present), since no run has yet checked that the game's speed follows elapsed time above its own rate
 fps_limit_max	120
 fps_limit_present	1
+
+
+# PEANUTS: presenting without the present thread's CPU wait (README.md, "Present without the CPU wait")
+option	DM_VK_PRESENT_TL_NO_PREWAIT	Present without CPU wait	Hands each frame to the screen without waiting on the CPU for it first, when the host signals the GPU's timelines. Faster on the tested Adreno 650 Turnip build. Restart the game to apply.	restart
+# PEANUTS: recommended where it was measured (README.md, "Present without the CPU wait"): on the measured Retroid Pocket Flip 2 (Adreno 650, Turnip T30, driverVersion
+# 0x06802063) the game ran faster with host-signalled timelines and no wait before the queue lock (about 35 -> 48.4 displayed fps at the Rolent gate). Recommended
+# on that driver build and GPU only (gpu.device: the Adreno chip ID, 6.5.0.x = Adreno 650)
+recommend	driver.id=18,driver.version=0x06802063,gpu.vendor=0x5143,gpu.device&0xffffff00=0x06050000	option.DM_VK_PRESENT_TL_NO_PREWAIT=on

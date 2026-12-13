@@ -73,20 +73,52 @@ class Library(unittest.TestCase):
 
     def test_buttons_and_dock(self):
         tools = method(self.src, 'private void tools(List<Row> rows, boolean any) {')
-        self.assertIn('headerTools.row.setVisibility(any && !docked ? View.VISIBLE : View.GONE);', tools, 'no buttons without games, the dock on a phone upright')
         self.assertIn('canBuildAll = any && offersBuildAll(rows)', tools)
-        self.assertIn('headerTools.show(a, find, view, canBuildAll && !docked, several);', tools, "the header's Build all is not in the row: hidden with it on a phone upright")
-        self.assertIn('spaceHeader();', tools)
-        show = method(self.src, 'void show(Activity a, String findText, int homeView, boolean canBuildAll, boolean several) {')
-        self.assertIn('sort.setVisibility(several ? View.VISIBLE : View.GONE);', show, 'one game: no Sort')
-        self.assertIn('find.setVisibility(several || !findText.isEmpty() ? View.VISIBLE : View.GONE);', show, 'nor Find, unless it has words to clear')
-        space = method(self.src, 'private static void spaceHeader() {')
-        self.assertIn('for (View v : new View[] {t.row, t.buildAll, updateB, screensOffB}) {', space, 'the library, then the builds, then FAQ and Settings')
-        self.assertIn('prev == t.row ? 22 : 10', space, 'a wider gap between the groups')
-        self.assertIn('v.getVisibility() != View.VISIBLE', space, 'a hidden button leaves no gap')
+        self.assertIn('headerTools.show(a, find, view, HomeViews.tools(any && !docked, several, !find.isEmpty(), canBuildAll));', tools,
+                      "no library buttons in the bar without games, nor on a phone upright (the dock's then)")
+        self.assertIn('dockTools.show(a, find, view, HomeViews.tools(true, several, !find.isEmpty(), canBuildAll));', tools)
+        show = method(self.src, 'void show(Activity a, String findText, int homeView, boolean[] on) {')
+        self.assertIn('for (int i = 0; i < all.length; i++) all[i].setVisibility(on[i] ? View.VISIBLE : View.GONE);', show, 'HomeViews.tools says which show')
+        self.assertIn('if (!dock) findCaption.setVisibility(findText.isEmpty() ? View.GONE : View.VISIBLE);', show, "the bar: Find's words beside its icon while it filters")
+        self.assertIn('column.setMinimumWidth(PUi.dp(a, HEADER_CELL));', self.src, "the dock's buttons in a cell of one width, so the gaps look the same")
         self.assertIn('d.shown(docked && any);', tools)
         main = (REPO / 'android/app/src/main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
-        self.assertIn('trailing.addView(dev.peanuts.ui.Library.headerTools(this));', main, 'the hook in buildHome')
+        self.assertIn('LinearLayout trailing = dev.peanuts.ui.Library.headerTools(this);', main, 'the hook in buildHome')
+        self.assertIn('headerButtons(trailing);', main, 'FAQ, Settings and the user playing now in the same bar')
+
+    def test_one_bar(self):
+        """Home's buttons at the top right are one bar (HomeBar), not a row of squares in wide cells: a button with nothing to do leaves no gap, and each
+        button is a focus stop of its own"""
+        bar = (UI / 'HomeBar.java').read_text(encoding='utf-8')
+        self.assertIn('setShowDividers(SHOW_DIVIDER_MIDDLE);', bar, 'LinearLayout draws no divider at a gone child: no gap where a button went')
+        self.assertIn('setDividerDrawable(line);', bar, 'a thin line between every two buttons')
+        self.assertIn('ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.bn_tint), PUi.dp(c, 999), 0, 0)', bar, "the theme's pill, in the squares' tint")
+        self.assertIn('ThemeParts.pressable(c, ThemeParts.Part.BUTTON, Color.TRANSPARENT', bar, "each button presses in the theme's look")
+        item = bar[bar.index('Item(Context c, View content'):bar.index('/** Its icon or face')]
+        self.assertIn('setFocusable(true);', item, 'a focus stop for a controller')
+        self.assertIn('setContentDescription(description);', item, 'TalkBack reads what an icon does')
+        self.assertIn('if (has && !v.isInTouchMode()) say(v);', item, 'the button a controller reaches says its name')
+        self.assertIn('HomeDock.toast((FrameLayout) f, v, ((Item) v).name, false);', bar, 'its name, not read twice by TalkBack')
+        lib = method(self.src, 'public static LinearLayout headerTools(Activity a) {')
+        self.assertIn('HomeBar bar = new HomeBar(a);', lib)
+        self.assertLess(lib.index('headerTools.find, headerTools.sort, headerTools.view, headerTools.buildAll'), lib.index('bar.addView(UpdateHint.button(a));'))
+        main = (REPO / 'android/app/src/main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        buttons = main[main.index('private void headerButtons(LinearLayout bar) {'):main.index('// PEANUTS end', main.index('private void headerButtons(LinearLayout bar) {'))]
+        order = [buttons.index(w) for w in ('"FAQ"', '"Settings"', 'ProfileButton.make(this')]
+        self.assertEqual(order, sorted(order), 'Find, Sort, View, Build all, the update, then FAQ, Settings and the user playing now')
+        self.assertNotIn('HEADER_GAP', main + self.src, 'no margins to keep in step: the bar spaces its buttons')
+        update = (UI / 'UpdateHint.java').read_text(encoding='utf-8')
+        self.assertIn('HomeBar.Item b = HomeBar.item(a, R.drawable.ic_build, "Update"', update)
+        dock = (UI / 'HomeDock.java').read_text(encoding='utf-8')
+        self.assertIn('HomeBar.lines(bar, 14);', dock, "the phone's dock: the same capsule with a line between two buttons")
+        tool = method(self.src, 'private static View tool(Activity a, boolean dock, int icon, String label, String description, View.OnClickListener l) {')
+        self.assertIn('ThemeParts.pressable(a, ThemeParts.Part.BUTTON, Color.TRANSPARENT', tool, "the dock's buttons have no squares of their own")
+        pill = method(self.src, 'private View continuePill(Row r) {')
+        self.assertIn('ThemeParts.pressable(a, ThemeParts.Part.PILL, PUi.col(a, R.color.bn_tint)', pill, "Continue is the theme's pill, as the bar")
+        self.assertIn('Math.max(220, widthDp() * 2 / 5)', pill, "the game's whole name where the tabs leave room")
+        profile = (REPO / 'android/app/src/main/java/dev/peanuts/users/ProfileButton.java').read_text(encoding='utf-8')
+        self.assertIn('item.content(UserFace.box(', profile, 'the face in the bar\'s cell')
+        self.assertNotIn('screensOffButton', main + self.src, 'Screens off is on the Builds page only')
         dock = (UI / 'HomeDock.java').read_text(encoding='utf-8')
         self.assertIn('WindowInsets.Type.ime()', dock, 'the search field stays above the keyboard')
 
@@ -101,7 +133,9 @@ class Library(unittest.TestCase):
         self.assertIn('packFits.remove(t.packDir.getPath())', offer, 'a game that builds is checked again after its build')
         check = method(self.src, 'private void checkPacks(List<LibraryScanner.Title> ts) {')
         self.assertIn('new Thread(', check, 'packs are read off the main thread')
-        self.assertIn('BuildPipeline.upToDate(app, t.launch, t.titleId, t.packDir)', check, 'the check Build all makes')
+        self.assertIn('BuildPipeline.upToDateKept(app, t.launch, t.titleId, t.packDir)', check, 'the check Build all makes, kept across starts (PackFits)')
+        self.assertIn('android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);', check, 'not against Home')
+        self.assertIn('if (!forget.isEmpty()) BuildPipeline.forgetFits(a, forget);', offer, "a queued game's kept answer goes too")
         self.assertIn('if (!packsBuilt.contains(e.getKey())) packFits.put(e.getKey(), e.getValue());', check, 'a game queued while its pack was read: that answer is of the old pack')
         ask = method(self.src, 'private void buildAllAsk() {')
         self.assertIn('if (asksFirst(t)) asks.add(t.name);', ask, 'the same rule as the button')
@@ -128,7 +162,8 @@ class Library(unittest.TestCase):
     def test_marks_on_a_letter_cover(self):
         """A cover without its picture is PUi.tile's letter on banana yellow, the yellow marks' own colour: the pill, Build needed and a new update keep an edge there"""
         pui = (UI / 'PUi.java').read_text(encoding='utf-8')
-        self.assertIn('t.setBackground(round(col(c, R.color.bn_banana), dp(c, 16), 0, 0));', method(pui, 'public static TextView tile('),
+        self.assertIn('t.setBackground(ThemeParts.cover(c, round(col(c, R.color.bn_banana), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16)));',
+                      method(pui, 'public static TextView tile('),
                       'the letter tile is banana yellow: if that changes, so does the reason for the edge')
         cover = method(self.src, 'private Cover cover(Row r, int coverDp, int padDp, boolean marks) {')
         self.assertLess(cover.index('k.letter = bm == null;'), cover.index('mark(k, '), 'known before the mark is made')

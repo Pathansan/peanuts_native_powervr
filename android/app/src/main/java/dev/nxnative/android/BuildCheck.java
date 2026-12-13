@@ -98,6 +98,22 @@ final class BuildCheck {
             }
         }
 
+        /**
+         * Where its bytes come from, by path, size and time (RewriteKey's kept keys, KeyCache): a folder's file, or the .nup's source (Nup.identity: its path or
+         * picked document, size and time, read now) and the file in it. null when it cannot be told (unreadable, missing)
+         */
+        String source() {
+            if (error != null || !exists()) return null;
+            if (file != null) {
+                try { return "file|" + file.getCanonicalPath() + "|" + file.length() + "|" + file.lastModified(); } catch (IOException e) { return null; }
+            }
+            try (Nup.Source s = Nup.source(nup.file)) {
+                StringBuilder h = new StringBuilder();
+                if (node.sha256 != null) for (byte b : node.sha256) h.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+                return "nup|" + s.key + "|" + label + "|" + node.extentOffset + "|" + node.extentSize + "|" + node.size + "|" + node.codec + "|" + h;
+            } catch (IOException | RuntimeException e) { return null; }
+        }
+
         /** What changes when it changes (the code check's cache) */
         String stamp() {
             if (file != null) return file.length() + ":" + file.lastModified();
@@ -110,8 +126,20 @@ final class BuildCheck {
             File f = module(game, version, m);
             return new Mod(f, null, null, rel(game, f), null);
         }
-        if (version.startsWith("program/"))   // a program pack: a .nup holds program 0 only
-            return new Mod(null, null, null, version + "/exefs/" + m, "a .nup holds program 0 only; this pack's " + version + " is read from a dump folder");
+        if (version.startsWith("program/")) {   // PEANUTS: a program pack: program n's newest package of the .nup (NUP.md, Programs)
+            int prog;
+            try { prog = Integer.parseInt(version.substring(8)); } catch (NumberFormatException e) { prog = -1; }
+            try {
+                Nup n = Nup.open(game);
+                Nup.Pkg p = prog > 0 ? n.newestOf(prog) : null, o = p == null && prog > 0 ? n.newest() : null;
+                if (o != null && o.own == prog) p = o;   // a .nup of program n alone (nximport_cli nup --program n): its own packages are base and update
+                if (p == null) return new Mod(null, null, null, version + "/exefs/" + m, game.getName() + " has no " + version + " package: import the game again (every program goes into its .nup)");
+                String label = p.selector() + "/exefs/" + m;
+                return new Mod(null, n, n.lookup(p, "exefs/" + m), label, null);
+            } catch (IOException e) {
+                return new Mod(null, null, null, version + "/exefs/" + m, e.getMessage());
+            }
+        }
         long v;
         try { v = Long.parseLong(version); } catch (NumberFormatException e) { v = -1; }
         String sel = v < 0 ? "update/" + version : DumpLayout.selector(game, v, false), label = sel + "/exefs/" + m;

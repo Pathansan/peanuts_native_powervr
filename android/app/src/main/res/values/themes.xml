@@ -17,6 +17,14 @@
         <item name="android:alertDialogTheme">@style/Theme.Banana.Dialog</item>
     </style>
 
+    <!-- PEANUTS: Add mod (dev.peanuts.mods.ModShareActivity): only its dialogs show, over the app that shared the file -->
+    <style name="Theme.Banana.Share">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <!-- Dialogs: a rounded cream card; buttons in the deep gold accent -->
     <style name="Theme.Banana.Dialog" parent="android:Theme.Material.Light.Dialog.Alert">
         <item name="android:colorAccent">@color/bn_accent</item>

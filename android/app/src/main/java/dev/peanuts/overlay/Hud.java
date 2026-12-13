@@ -1,7 +1,11 @@
 package dev.peanuts.overlay;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.BatteryManager;
+import android.os.SystemClock;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -9,7 +13,10 @@ import android.text.style.RelativeSizeSpan;
 import android.text.style.TypefaceSpan;
 
 import dev.peanuts.Bridge;
+import dev.peanuts.ui.DeviceStats;
+import dev.peanuts.ui.GameStats;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -17,8 +24,10 @@ import java.util.Locale;
 
 /**
  * PEANUTS: the overlay's top-right block as a label / value table (Overlay.tick hands its readings here). Built from spans only, because the upstream path draws a
- * CharSequence into a bitmap and redraws when Overlay.key (text and colours) changes: one monospace face, labels padded to a fixed width, values padded to the widest,
- * a larger fps number, and the frame-time histogram as a ReplacementSpan over a placeholder whose chars encode the bars (so a new frame changes the key).
+ * CharSequence into a bitmap and redraws when Overlay.key (text and colours) changes: a row is a RowSpan (icon, label, right-aligned value, all rows one width) and
+ * the frame-time histogram a ReplacementSpan over a placeholder whose chars encode the bars (so a new frame changes the key). The table is in the pill's look
+ * (its background, colours and icons), its rows in groups set apart by room: the frames (fps, graph, 1% low, frame time, GPU, CPU clock), the phone (temperature,
+ * power, battery, memory) and the driver.
  * The style ("table", the default, "pill" or "classic") and the preset are in the launcher's preferences file, the one Prefs uses. The pill is one line: the dot,
  * the fps, a short histogram, 1%L and the temperature (an icon, IconSpan; Normal), with the preset's own items (HudSettings.pillItems) and any value that turns yellow or red.
  */
@@ -38,11 +47,12 @@ public final class Hud {
     static final int[] CORNER_IDS = {0, 1, 2, 3, 4, 6};
     private static int sentCorner = -1;
 
-    /** Value colours: white is normal, yellow a warning, red a bad value (the dot's green stays in LEVEL) */
-    private static final int WHITE = 0xFFFFFFFF, YELLOW = 0xFFFFC107, RED = 0xFFF44336;
-    private static final int[] LEVEL = {0xFF4CAF50, YELLOW, RED};
-    /** LABEL: the widest label ("GAME") and the column every label is padded to; MIN_VALUE: the narrowest value column */
-    private static final int BARS = 48, WINDOW = 512, LABEL = 4, MIN_VALUE = 10;
+    /** The bad value's red (the pill's and the table's alert, beside Look.BAD's orange) */
+    private static final int RED = 0xFFF44336;
+    /** BARS: the table graph's columns, a frame each; WINDOW: the frames the target (median) and 1% low use (the host's ring, PN_FT_CAP) */
+    private static final int BARS = 48, WINDOW = 512;
+    /** The graph row's height against a text row: its bars on pace are 5/8 high, so a full row left a gap under the fps */
+    private static final float GRAPH_LINE = 0.8f;
     private static final float GIB = 1024f * 1024f * 1024f;
 
     private static volatile String driver;
@@ -65,6 +75,9 @@ public final class Hud {
     /** The style: "table" until the player picked one */
     static String style(SharedPreferences p) { return p.getString(STYLE, "table"); }   // PEANUTS: Table stays the default; the pill is a choice (#538)
 
+    /** Whether the overlay style is "classic" */
+    public static boolean classic(Context c) { return "classic".equals(style(prefs(c))); }
+
     /** The place: the player's, else the top centre for the pill and the top right for the taller table and classic blocks */
     static String corner(SharedPreferences p) { return p.getString(CORNER, "pill".equals(style(p)) ? "tc" : "tr"); }
 
@@ -72,7 +85,7 @@ public final class Hud {
     static String preset(SharedPreferences p) { return p.getString(PRESET, "pill".equals(style(p)) ? "normal" : HudSettings.DEFAULT_PRESET); }
 
     /** Whether an item of the table that Overlay.tick has no switch of its own for is on (the early return) */
-    public static boolean extra(Context c) { return item(c, "graph") || item(c, "driver"); }
+    public static boolean extra(Context c) { return item(c, "graph") || item(c, "driver") || item(c, "power"); }
 
     /** The short driver name the DRV row shows, null before GameActivity set it (the second screen's stats page, dev.peanuts.ui.StatsView) */
     public static String driverName() { return driver; }
@@ -83,15 +96,26 @@ public final class Hud {
         driver = s.isEmpty() ? "System" : s;
     }
 
-    /** One row: label, value and colours; {@code hist} is the histogram's placeholder (no value) */
+    /** One row: its group (0 the frames, 1 the phone, 2 the driver), label, value, icon (IconSpan, -1 none) and value colour; {@code hist} is the histogram's placeholder */
     private static final class Row {
-        String label = "", value = "", hist;
-        int color = WHITE, dot = -2;   // dot: -2 none, -1 grey, 0..2 level
+        final int group;
+        final String label, value;
+        String hist;
+        int icon = -1, color = SECONDARY;
         boolean big;
-        Row(String label, String value) { this.label = label; this.value = value; }
+        Row(int group, String label, String value) { this.group = group; this.label = label; this.value = value; }
     }
 
-    /** The block: {@code classic} when the style is "classic", otherwise the table (null when no row) */
+    private static Row row(int group, String label, String value, int icon, int level) {
+        Row r = new Row(group, label, value);
+        r.icon = icon;
+        r.color = secondary(level);
+        return r;
+    }
+
+    private static String fmt(String f, Object... a) { return String.format(Locale.ROOT, f, a); }
+
+    /** The block: {@code classic} when the style is "classic", otherwise the pill or the table (null when no row) */
     public static CharSequence table(Context c, CharSequence classic, float[] rate, boolean fresh, int level, float cap, float batTemp, int batLevel, boolean charging,
                                      long rss, long memTotal, long memAvail, boolean memLow) {
         SharedPreferences p = prefs(c);
@@ -100,63 +124,139 @@ public final class Hud {
         String style = style(p);
         if ("classic".equals(style)) { graphOff(); return scaled(classic, scale); }
         if ("pill".equals(style)) return fit(c, pill(c, p, rate, fresh, level, batTemp, batLevel, charging, memTotal, memAvail, memLow), Math.round(scale * PILL_BASE));
-        List<Row> rows = new ArrayList<>();
-        boolean fps = item(c, "fps"), dot = item(c, "throttle");
-        // the frame-time window: the histogram, 1%L and FT's colour all take their target from its median
-        int n = item(c, "graph") || (fps && fresh) ? readFrames() : 0;
+        // the preset's rows (HudSettings.tableItems); Custom: the item switches, 1% low with the graph and the frame time with the fps as before
+        java.util.Set<String> on = HudSettings.tableItems(preset(p));
+        java.util.function.Predicate<String> has = k -> on != null ? on.contains(k) : item(c, "low".equals(k) ? "graph" : "frame".equals(k) ? "fps" : k);
+        boolean fps = has.test("fps"), graph = has.test("graph"), low1 = has.test("low"), ft = has.test("frame") && fresh;
+        // the frame-time window: the histogram, 1% low and the frame time's colour all take their target from its median
+        int n = graph || low1 || ft || (fps && fresh) ? readFrames() : 0;
         float target = n >= 10 ? FrameStats.median(frames, n) : Float.NaN;
-        if (fps || dot) {
-            Row r = new Row(fps ? "FPS" : "THR", "");
-            if (fps) {
-                r.value = !fresh ? "--" : rate[3] == 1 || rate[3] == 2 ? String.format(Locale.ROOT, "%.0f→%.0f", rate[0], rate[1]) : String.format(Locale.ROOT, "%.0f", rate[0]);
-                r.big = true;
-            }
-            if (dot) r.dot = level >= 0 && level <= 2 ? level : -1;
+        int pace = fresh && !Float.isNaN(target) && !Float.isNaN(rate[2]) ? FrameStats.level(rate[2], target) : 0;
+        List<Row> rows = new ArrayList<>();
+        if (fps) {
+            Row r = row(0, "FPS", !fresh ? "--" : rate[3] == 1 || rate[3] == 2 ? fmt("%.0f→%.0f", rate[0], rate[1]) : fmt("%.0f", rate[0]), -1, pace);
+            r.big = true;   // medium, the same size as the other rows: the graph under it and its place at the top make it the first thing read
             rows.add(r);
         }
-        if (item(c, "graph")) graph(rows, n, target);
-        if (fps && fresh) {
-            Row r = new Row("FT", String.format(Locale.ROOT, "%.1f ms", rate[2]));
-            if (!Float.isNaN(target) && !Float.isNaN(rate[2])) r.color = warn(FrameStats.level(rate[2], target));
-            rows.add(r);
+        if (graph && n >= 10) {
+            Row h = new Row(0, "", "");
+            int shown = Math.min(BARS, n);
+            h.hist = FrameStats.placeholder(frames, n - shown, shown, target);
+            rows.add(h);
         }
-        if (item(c, "gpu") && fresh && rate[5] >= 0) rows.add(new Row("GPU", String.format(Locale.ROOT, "%.1f ms", rate[5])));
-        if (item(c, "cpu") && !Float.isNaN(cap)) {
-            Row r = new Row("CPU", String.format(Locale.ROOT, "%.0f%%", cap * 100f));
-            r.color = cap < 0.65f ? LEVEL[2] : cap < 0.85f ? LEVEL[1] : WHITE;
-            rows.add(r);
+        float low = n >= 10 ? FrameStats.onePercentLowFps(frames, n) : Float.NaN;
+        if (low1 && !Float.isNaN(low)) rows.add(row(0, "1% low", fmt("%.0f", low), -1, FrameStats.lowLevel(low, target)));
+        if (ft) rows.add(row(0, "Frame", fmt("%.1f ms", rate[2]), -1, pace));
+        if (has.test("gpu")) {
+            String gpuVal = gpuText(rate[5], fresh);
+            if (!gpuVal.isEmpty()) rows.add(row(0, "GPU", gpuVal, -1, 0));
         }
-        if (item(c, "soc")) {
+        // the main cluster's clock cap (Overlay.mainCap), not its load: never coloured, as a cap is not a fault (the fps, frame and graph show when it slows the game)
+        if (has.test("cpu") && !Float.isNaN(cap)) rows.add(row(0, "CPU clock", fmt("%.0f%%", cap * 100f), -1, 0));
+        if (has.test("soc")) {
             int t = SocTemp.celsius();
-            if (t != SocZones.NONE) {
-                Row r = new Row("TEMP", t + "°");
-                r.color = t >= SocTemp.HOT ? LEVEL[2] : t >= 70 ? LEVEL[1] : WHITE;
-                rows.add(r);
-            }
+            if (t != SocZones.NONE) rows.add(row(1, "Temp", t + "°", IconSpan.TEMP, t >= SocTemp.HOT ? 2 : t >= 70 ? 1 : 0));
         }
-        if (item(c, "battery") && batLevel >= 0) {
-            // the temperature drives the colour of the whole value
-            Row r = new Row("BAT", (Float.isNaN(batTemp) ? "" : String.format(Locale.ROOT, "%.0f° ", batTemp)) + batLevel + "%" + (charging ? "⚡︎" : ""));
-            r.color = warn(FrameStats.batteryLevel(batTemp));
-            rows.add(r);
+        if (has.test("power")) {
+            float w = power(c, charging);
+            if (!Float.isNaN(w)) rows.add(row(1, "Power", (charging ? "+" : "") + fmt("%.1f W", w), IconSpan.POWER, 0));
         }
-        if (item(c, "memory")) {
-            // GAME: the app's own resident memory; RAM: the phone's used / total (red " low" when it runs short)
-            if (rss >= 0) rows.add(new Row("GAME", String.format(Locale.ROOT, "%.1fG", rss / GIB)));
-            if (memTotal > 0) {
-                Row r = new Row("RAM", String.format(Locale.ROOT, "%.1f/%.1fG", (memTotal - memAvail) / GIB, memTotal / GIB));
-                if (memLow) r.value += " low";
-                r.color = warn(FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow));
-                rows.add(r);
-            }
+        if (has.test("battery") && batLevel >= 0) {
+            int lv = FrameStats.batteryLevel(batTemp);   // the battery's own temperature shows only when it is the problem, as in the pill
+            rows.add(row(1, "Battery", (lv > 0 && !Float.isNaN(batTemp) ? fmt("%.0f° ", batTemp) : "") + batLevel + "%", IconSpan.BATTERY, lv));
+        }
+        if (has.test("memory")) {
+            // Game: the app's own resident memory; RAM: the phone's used / total (" low" when it runs short)
+            if (rss >= 0) rows.add(row(1, "Game", fmt("%.1f GB", rss / GIB), IconSpan.GAME, 0));
+            if (memTotal > 0) rows.add(row(1, "RAM", fmt("%.1f / %.1f GB", (memTotal - memAvail) / GIB, memTotal / GIB) + (memLow ? " low" : ""), IconSpan.RAM,
+                    FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow)));
         }
         String drv = driver;
-        if (item(c, "driver") && drv != null) rows.add(new Row("DRV", drv));
+        if (has.test("driver") && drv != null) { Row r = new Row(2, "", drv); r.color = GREY; rows.add(r); }   // a centred caption (RowSpan), not counted in the width
         boolean hasGraph = false;
         for (Row r : rows) hasGraph |= r.hist != null;
         if (!hasGraph) graphOff();   // no bars in this block: the host paints none
         if (rows.isEmpty()) return null;
-        return scaled(build(rows), scale);
+        return scaled(build(rows), Math.max(25, Math.round(scale * PILL_BASE * tableFit)));
+    }
+
+    private static final DeviceStats deviceStats = new DeviceStats(new File("/"));
+    private static int gpuBusy = -1, gpuMhz = -1;
+    private static long gpuAt;
+    private static boolean gpuRead;
+
+    /** GPU load % and clock (MHz) via DeviceStats (sampled at most once per second; -1 when kgsl is unreadable) plus frame time in ms */
+    public static String gpuText(float ms, boolean fresh) {
+        long now = SystemClock.elapsedRealtime();
+        if (!gpuRead || now - gpuAt >= 900L) {
+            gpuAt = now;
+            gpuRead = true;
+            gpuBusy = deviceStats.gpuBusy();
+            gpuMhz = deviceStats.gpuMhz();
+        }
+        return FrameStats.gpuText(ms, fresh, gpuBusy, gpuMhz);
+    }
+
+    private static float watts = Float.NaN;
+    private static long powerAt;
+    private static boolean powerRead, wasCharging;
+
+    /**
+     * The power in watts, read as the bottom screen stats page reads it (StatsView.battery: the battery's current and voltage, GameStats), every second and averaged
+     * with a time constant of about 3 s (0.3 of each new reading); while charging, what goes into the battery. NaN where the current does not read
+     */
+    public static float power(Context c, boolean charging) {
+        long now = SystemClock.elapsedRealtime();
+        if (powerRead && now - powerAt < 900L && charging == wasCharging) return watts;
+        powerAt = now;
+        powerRead = true;
+        if (charging != wasCharging) watts = Float.NaN;   // charging and draining are two different currents
+        wasCharging = charging;
+        BatteryManager bm = c.getSystemService(BatteryManager.class);
+        Intent b;
+        try { b = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); } catch (RuntimeException e) { b = null; }   // the sticky broadcast: no receiver is registered
+        float a = bm == null ? Float.NaN : GameStats.amps(bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
+        float w = GameStats.watts(a, b == null ? -1 : b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1));
+        watts = Float.isNaN(w) ? Float.NaN : Float.isNaN(watts) ? w : watts + (w - watts) * 0.3f;
+        return watts;
+    }
+
+    /** The room a group's first row has more above it, in ems */
+    private static final float GROUP_ROOM = 0.6f;
+    private static float tableEm;
+    private static String tableRows;
+
+    /**
+     * The table: one line a row, every row tableEm wide; the width only grows while the rows stay the same, so a changing value does not make the block jitter. The
+     * driver's caption (no label) is not counted, so the driver's name does not set the width
+     */
+    private static CharSequence build(List<Row> rows) {
+        StringBuilder k = new StringBuilder();
+        float em = 0f;
+        for (Row r : rows) {
+            k.append(r.label).append('/');
+            if (r.hist == null && !r.label.isEmpty()) em = Math.max(em, RowSpan.need(r.label, r.value, r.icon >= 0, r.big));
+        }
+        if (!k.toString().equals(tableRows)) { tableRows = k.toString(); tableEm = 0f; }
+        tableEm = Math.max(tableEm, (float) Math.ceil(em * 2f) / 2f);
+        SpannableStringBuilder s = new SpannableStringBuilder();
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            boolean first = i == 0, last = i == rows.size() - 1;
+            float lead = !first && r.group != rows.get(i - 1).group ? GROUP_ROOM : 0f;
+            if (s.length() > 0) s.append('\n');
+            int a = s.length();
+            if (r.hist != null) {   // a shorter row: its sizes in ems are against its smaller text, so its width stays the table's
+                s.append(r.hist);
+                s.setSpan(new HistogramSpan(tableEm / GRAPH_LINE, RowSpan.PAD / GRAPH_LINE, BARS, first, last), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                s.setSpan(new RelativeSizeSpan(GRAPH_LINE), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                continue;
+            }
+            s.append(r.label).append(' ').append(r.value);
+            s.setSpan(new RowSpan(r.label, r.value, r.icon, GREY, r.color, r.big, tableEm, lead, first, last), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            s.setSpan(new ForegroundColorSpan(r.color), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);   // Overlay.key sees a change of colour
+        }
+        return s;
     }
 
     /** The whole block at scale percent of its size (a span over all of it, so the histogram's paint is scaled too); null stays null */
@@ -179,21 +279,17 @@ public final class Hud {
         try { Bridge.graphRect(0, 0, 0, 0); } catch (UnsatisfiedLinkError e) { /* no host */ }
     }
 
-    /** Copies the frame-time window into frames and returns its count (0 without a host) */
     private static int readFrames() {
         try { return Math.min(Bridge.frameTimes(frames), WINDOW); } catch (UnsatisfiedLinkError e) { return 0; }
     }
 
-    /** A value's colour from its status: 0 white (normal), 1 yellow, 2 red */
-    private static int warn(int level) {
-        return level == 2 ? RED : level == 1 ? YELLOW : WHITE;
-    }
-
-    /** The pill's own size at Size 100 %: 1.5 times the overlay's 8 sp (GameActivity.OVERLAY_SP, small so the tall table stays off the games' corner buttons); one line can be larger */
+    /** The pill's and the table's own size at Size 100 %: 1.5 times the overlay's 8 sp (GameActivity.OVERLAY_SP, small so classic's tall block stays off the games' corner buttons) */
     private static final float PILL_BASE = 1.5f;
 
     /** The widest the pill may be, as a share of the display's width: room for the build tag (slot 0, top left) beside a centred pill, and no cut by the host */
     private static final float PILL_MAX_WIDTH = 0.75f;
+    /** The tallest the table may be, as a share of the game window's height: a Full table at a large Size on a short screen is made smaller, not cut */
+    private static final float TABLE_MAX_HEIGHT = 0.9f;
 
     /**
      * The pill's own factor on its scale, 1 or less: Hud.margins lowers it when the drawn pill is wider than PILL_MAX_WIDTH of the game's window (a Full pill at a
@@ -201,6 +297,8 @@ public final class Hud {
      * (half a second) draws it at that size. From the width the view really laid out, not a measure of our own
      */
     private static volatile float pillFit = 1f;
+    /** The table's, from its height (TABLE_MAX_HEIGHT) */
+    private static volatile float tableFit = 1f;
 
     private static CharSequence fit(Context c, CharSequence pill, int scale) {
         if (pill == null) return null;
@@ -211,14 +309,29 @@ public final class Hud {
     private static void fitTo(android.view.View view, int vw) {
         android.util.DisplayMetrics dm = view.getResources().getDisplayMetrics();
         int sw = screenWidth(view.getContext(), dm);
-        float max = sw * PILL_MAX_WIDTH, f = pillFit;
         if (vw <= 0 || sw <= 0) return;
-        if (vw > max) f = f * max / vw;
-        else if (f < 1f && vw < max * 0.9f) f = Math.min(1f, f * max * 0.95f / vw);
-        f = Math.max(0.25f, f);
+        float f = refit(pillFit, vw, sw * PILL_MAX_WIDTH);
         if (Math.abs(f - pillFit) < 0.01f) return;
         android.util.Log.i("peanuts", String.format(java.util.Locale.ROOT, "[overlay] pill fit %.2f -> %.2f: drawn %d px, window %d px (metrics %dx%d)", pillFit, f, vw, sw, dm.widthPixels, dm.heightPixels));
         pillFit = f;
+    }
+
+    /** Lowers or raises tableFit from the table the view laid out (vh px high) against the game window's height; a line in the log when it changes */
+    private static void tableFitTo(android.view.View view, int vh) {
+        int sh = view.getContext() instanceof android.app.Activity ? ((android.app.Activity) view.getContext()).getWindowManager().getCurrentWindowMetrics().getBounds().height() : 0;
+        if (sh <= 0) { android.util.DisplayMetrics dm = view.getResources().getDisplayMetrics(); sh = Math.min(dm.widthPixels, dm.heightPixels); }   // the game is landscape
+        if (vh <= 0 || sh <= 0) return;
+        float f = refit(tableFit, vh, sh * TABLE_MAX_HEIGHT);
+        if (Math.abs(f - tableFit) < 0.01f) return;
+        android.util.Log.i("peanuts", String.format(java.util.Locale.ROOT, "[overlay] table fit %.2f -> %.2f: drawn %d px, window %d px high", tableFit, f, vh, sh));
+        tableFit = f;
+    }
+
+    /** A fit factor from the size drawn at it against the most allowed: lower when over, back up (to 1) when well under */
+    private static float refit(float f, int drawn, float max) {
+        if (drawn > max) f = f * max / drawn;
+        else if (f < 1f && drawn < max * 0.9f) f = Math.min(1f, f * max * 0.95f / drawn);
+        return Math.max(0.25f, f);
     }
 
     /**
@@ -234,35 +347,40 @@ public final class Hud {
         return Math.max(dm.widthPixels, dm.heightPixels);
     }
 
-    /** The pill's gap to the display's edges (dp): it floats */
+    /** The pill's and the table's gap to the display's edges (dp): they float */
     private static final int FLOAT_DP = 6;
+    /** The table's corners (dp): firmer than the pill's round ends, as a taller block */
+    private static final int TABLE_CORNER_DP = 6;
 
     /**
      * The stats block's transparent margins (left, top, right; px) in its bitmap, from the window's (Overlay.Block.inset: the top-right corner's) and the place
      * (Overlay.Block.draw calls it for slot 1 before drawing). A left place takes the corner's side margin on its left, a centred one on both sides, so it is centred;
-     * the pill adds FLOAT_DP all round and gets its own background (PillBg); the others get GameActivity.overlayText's back (black at 50 %, 3 dp corners). The top
+     * the pill and the table add FLOAT_DP all round and get their own background (PillBg: round ends, the table's TABLE_CORNER_DP corners); classic gets
+     * GameActivity.overlayText's back (black at 50 %, 3 dp corners). The top
      * margin is the bottom one for a bottom place (peanuts_graph.c moves the leading transparent rows below).
      */
     public static int[] margins(android.view.View view, int h, int l, int t, int r) {
         SharedPreferences p = prefs(view.getContext());
-        boolean pill = "pill".equals(style(p));
-        float dp = view.getResources().getDisplayMetrics().density;
+        boolean pill = "pill".equals(style(p)), table = "table".equals(style(p));
+        float dp = view.getResources().getDisplayMetrics().density, radius = pill ? -1f : TABLE_CORNER_DP * dp;
         if (pill) fitTo(view, view.getMeasuredWidth());
-        if (pill && !(view.getBackground() instanceof PillBg)) view.setBackground(new PillBg());
-        else if (!pill && view.getBackground() instanceof PillBg) {
+        if (table) tableFitTo(view, view.getMeasuredHeight());
+        android.graphics.drawable.Drawable now = view.getBackground();
+        if ((pill || table) && !(now instanceof PillBg && ((PillBg) now).radius == radius)) view.setBackground(new PillBg(radius));
+        else if (!pill && !table && now instanceof PillBg) {
             android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
             bg.setColor(0x80000000);
             bg.setCornerRadius(3 * dp);
             view.setBackground(bg);
         }
-        int gap = pill ? Math.round(FLOAT_DP * dp) : 0, side = Math.max(l, r);
+        int gap = pill || table ? Math.round(FLOAT_DP * dp) : 0, side = Math.max(l, r);
         String place = corner(p);
         if (place.endsWith("c")) return new int[] {side + gap, t + gap, side + gap};
         if (place.endsWith("l")) return new int[] {side + gap, t + gap, 0};
         return new int[] {0, t + gap, side + gap};
     }
 
-    /** The pill's histogram: 6 chars wide, the newest 20 frames (HistogramSpan tells the host, Bridge.graphBars; the table: MIN_VALUE chars, 48) */
+    /** The pill's histogram: 6 chars wide, the newest 20 frames (HistogramSpan tells the host, Bridge.graphBars; the table: its width, BARS) */
     private static final int PILL_BARS = 6, PILL_FRAMES = 20;
     /**
      * The pill is plain, in the in-game menu's colours (dev.peanuts.ingame.Look): the frame rate first, in its own segment (ChipSpan: yellow while the game keeps
@@ -309,7 +427,7 @@ public final class Hud {
             if (low1 && !Float.isNaN(low)) {
                 s.append('\u2002');
                 put(s, "1% low", GREY, SECONDARY_SIZE, false);
-                put(s, String.format(Locale.ROOT, "%.0f", low), secondary(FrameStats.level(1000f / low, target)), SECONDARY_SIZE, false);
+                put(s, String.format(Locale.ROOT, "%.0f", low), secondary(FrameStats.lowLevel(low, target)), SECONDARY_SIZE, false);
             }
         }
         // the phone's group: the temperature, the battery, RAM (the throttle is the bottom screen stats page's: its level reads red on a capped clock, not heat)
@@ -323,7 +441,8 @@ public final class Hud {
             int lv = FrameStats.batteryLevel(batTemp);
             if (has.test("battery") || lv > 0) {
                 icon(d, IconSpan.BATTERY, lv);
-                put(d, (lv > 0 && !Float.isNaN(batTemp) ? String.format(Locale.ROOT, "%.0f° ", batTemp) : "") + batLevel + "%", secondary(lv), SECONDARY_SIZE, false);
+                float w = has.test("power") ? power(c, charging) : Float.NaN;
+                put(d, (lv > 0 && !Float.isNaN(batTemp) ? String.format(Locale.ROOT, "%.0f° ", batTemp) : "") + batLevel + "%" + FrameStats.powerText(w, charging), secondary(lv), SECONDARY_SIZE, false);
             }
         }
         if (memTotal > 0) {
@@ -368,66 +487,5 @@ public final class Hud {
         s.setSpan(new ForegroundColorSpan(color), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if (size != 1f) s.setSpan(new RelativeSizeSpan(size), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if (bold) s.setSpan(new TypefaceSpan("sans-serif-medium"), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);   // medium, as the in-game panel and the stats page
-    }
-
-    private static void graph(List<Row> rows, int n, float target) {
-        if (n < 10) return;
-        int shown = Math.min(BARS, n);
-        Row h = new Row("", "");
-        h.hist = FrameStats.placeholder(frames, n - shown, shown, target);
-        rows.add(h);
-        float low = FrameStats.onePercentLowFps(frames, n);
-        if (!Float.isNaN(low)) {
-            Row r = new Row("1%L", String.format(Locale.ROOT, "%.0f", low));
-            r.color = LEVEL[FrameStats.level(1000f / low, target)];
-            rows.add(r);
-        }
-    }
-
-    private static CharSequence build(List<Row> rows) {
-        int w = MIN_VALUE;
-        for (Row r : rows) w = Math.max(w, valueLength(r));
-        SpannableStringBuilder s = new SpannableStringBuilder();
-        for (Row r : rows) {
-            if (s.length() > 0) s.append('\n');
-            int ls = s.length();
-            s.append(pad(r.label, LABEL)).append(' ');
-            if (!r.label.isEmpty()) s.setSpan(new ForegroundColorSpan(FrameStats.labelColor(r.label)), ls, ls + r.label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (r.hist != null) {
-                int hs = s.length();
-                s.append(r.hist);
-                s.setSpan(new HistogramSpan(w), hs, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                continue;
-            }
-            int len = valueLength(r);
-            // the fps number is 1.5 times as wide: half a char less padding for each of its chars keeps the right edge near the others
-            int gap = Math.max(0, w - len - (r.big ? (int) Math.round(r.value.length() * 0.5) : 0));
-            for (int i = 0; i < gap; i++) s.append(' ');
-            if (r.dot > -2) {
-                int d = s.length();
-                s.append('●');
-                s.setSpan(new ForegroundColorSpan(r.dot >= 0 ? LEVEL[r.dot] : 0xFF888888), d, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                if (!r.value.isEmpty()) s.append(' ');
-            }
-            int vs = s.length();
-            s.append(r.value);
-            if (s.length() > vs) {
-                s.setSpan(new ForegroundColorSpan(r.color), vs, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                if (r.big) s.setSpan(new RelativeSizeSpan(1.5f), vs, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-        }
-        s.setSpan(new TypefaceSpan("monospace"), 0, s.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-        return s;
-    }
-
-    private static int valueLength(Row r) {
-        if (r.hist != null) return 0;
-        return (r.dot > -2 ? (r.value.isEmpty() ? 1 : 2) : 0) + r.value.length();
-    }
-
-    private static String pad(String t, int n) {
-        StringBuilder b = new StringBuilder(t);
-        while (b.length() < n) b.append(' ');
-        return b.toString();
     }
 }

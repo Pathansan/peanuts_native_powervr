@@ -136,14 +136,25 @@ REGRESSION = pick('regression', 'Did it work before?', [
 ])
 
 
+def example_game(root=ROOT):
+    """The example in the free text box: the catalog's first game (name order) with a display version, as (name, title ID, version, update
+    number), so the forms name a game the app plays without this script naming one"""
+    for g in catalog.build(root, warn=lambda m: None)['games']:
+        for b in g['builds']:
+            if b['display']:
+                return g['name'], g['title_id'], b['display'], b['number']
+    raise SystemExit('issue forms: no game in the catalog has a display version')
+
+
 def game_fields(which):
     """The game and its version as one pick (a form cannot make one list depend on another), and a line for one that is not listed"""
+    name, title, shown, number = example_game()
     return [
         pick('game', 'Game and version', game_versions() + [OTHER_VERSION, ANOTHER_GAME],
              f'Every game with every update this app version plays: pick {which}, as its card shows it. Not listed? Pick one of the last '
              'two lines and write it below.'),
         line('game_other', 'Game and version, if not in the list', 'The name, the title ID (16 characters, on the game\'s sheet) and the '
-             'update, in either form (1.2.2 or v393216).', 'Super Mario Bros. Wonder, 010015100B514000, 1.2.2'),
+             f'update, in either form ({shown} or v{number}).', f'{name}, {title}, {shown}'),
     ]
 
 
@@ -211,7 +222,7 @@ STORAGE = ['Internal storage', 'microSD card', 'USB drive or SSD', "I don't know
 LOG_BLOCK = '<details>\n<summary>Log (click to expand)</summary>\n\n```text\npaste the log here, or delete this block when you attach the file\n```\n\n</details>\n'
 
 BUILD_LOG_HOW = ("Tap **Share log** on the game's card on Home (it shows while a build has stopped or failed), on the Prepare card, or hold the "
-                 "game's cover › **Storage** › **Share log…**, and pick **Newest build** when it asks; then **Save to a folder**, and drag that .zip "
+                 "game's cover › **Help** › **Share log…**, and pick **Newest build** when it asks; then **Save to a folder**, and drag that .zip "
                  "into this box as it is.")
 
 
@@ -297,8 +308,8 @@ def game_problem():
                 'A controller\'s gyro',
             ], multiple=True, required=False),
             text('log', 'Log of the run', (
-                "Right after the problem, before you start the game again: hold the game's cover › **Storage** › **Share log…** and pick "
-                "**Newest game run** when it asks, or Settings › **Share log**. After \"The game stopped unexpectedly\", the dialog's **Share log** works too. Its "
+                "Right after the problem, before you start the game again: hold the game's cover › **Help** › **Share log…** and pick "
+                "**Newest game run** when it asks, or Settings › Help › **Share log**. After \"The game stopped unexpectedly\", the dialog's **Share log** works too. Its "
                 "file name starts with the game's title ID.\n"
                 "Best: save the file, zip it and drag the .zip into this box. Or paste the whole log into the block below (it is collapsed in "
                 "the issue), and keep the `<details>` lines.\n"), value=LOG_BLOCK, required=True),
@@ -433,7 +444,7 @@ def setup_problem():
             *DRIVER,
             READINESS,
             text('log', 'Log or screenshots', (
-                "Settings › **Share log**, or a screenshot of the screen with the message. For storage problems, the folder's path as the app "
+                "Settings › Help › **Share log**, or a screenshot of the screen with the message. For storage problems, the folder's path as the app "
                 "shows it. For the library, the folder tree as text (names only, never the files).\n"), 'Drag the log or screenshots here'),
             save_zip('Save zip, for a save problem', (
                 "When a save does not back up, restore, import or load: the save it is about, so the same steps can be tried with it. A save "
@@ -452,8 +463,9 @@ def builder_problem():
         'description': 'Building a game on a computer (BUILDER.md) or another tool of the repository fails',
         'labels': ['bug'],
         'body': [
-            md(f'Building on the device? Use **Build problem**. The desktop builder is described in [BUILDER.md]({REPO}/blob/main/peanuts/docs/'
-               'BUILDER.md).\n'
+            md(f'Building on the device? Use **Build problem**. The desktop builder is described in [BUILDER.md]({REPO}/blob/main/peanuts-docs/development/'
+               'BUILDER.md). A problem with Peanuts Native Builder, the official app for Windows and Linux, goes to '
+               '[its own issues](https://github.com/davdxpx/peanuts-native-builder/issues).\n'
                'Give paths only as far as they matter, and never attach game files, keys or anything the builder extracted from a game. '
                f'{LANGUAGE}\n'),
             what('What you ran and what happened.'),
@@ -509,6 +521,32 @@ def feature_request():
     }
 
 
+def host_gap():
+    return {
+        'name': 'Core fix request',
+        'description': 'A game works only with a profile key or option (for example core_preempt). Ask for the fix in the core so '
+                       'every game gets it',
+        'labels': ['host-gap'],
+        'body': [
+            md('A game profile makes a game better than on the console; it should never be what makes the game work. When a game needs a key '
+               'or a DM_ switch to draw or run correctly, the cause is in the shared core, and this form asks for that fix so every game gets it '
+               '(peanuts-docs/project/ARCHITECTURE.md). You can keep the key in your profile pull request meanwhile: link this issue in it. The '
+               'maintainer reads these in the triage pass. '
+               f'{LANGUAGE}\n'),
+            line('game', 'Game', 'Its name, title ID and version, as its card or sheet shows them.', 'Super Mario Odyssey, 0100000000010000, 1.4.1',
+                 required=True),
+            line('workaround', 'Key or switch that makes it work', 'The game.tsv key or DM_ switch, and its value.', 'core_preempt lock',
+                 required=True),
+            text('without', 'What happens without it', 'What you see or hear, and where in the game.', required=True),
+            line('device', 'Device and GPU driver', 'Device, chip, Android version, and the driver (Turnip and its version, or the system driver).',
+                 'AYN Thor Pro, Snapdragon 8 Gen 2, Android 13, Turnip 27.0.0-R2', required=True),
+            line('pr', 'Profile pull request', 'Its number, if there is one.', '#1234'),
+            text('log', 'Log, if you can', 'Drag in the log of a run without the key: hold the game\'s cover › **Help** › **Share log…** and pick **Newest game run** when it asks.'),
+            checks('rules', 'Rules', [("My post has no game files, keys, firmware or links to them, and doesn't ask for any.", True)]),
+        ],
+    }
+
+
 def question():
     return {
         'name': 'Question, device report or development topic',
@@ -550,6 +588,7 @@ FILES = {
     '2_build_problem.yml': with_notice(build_problem),
     '3_setup_problem.yml': with_notice(setup_problem),
     '4_builder_problem.yml': with_notice(builder_problem),
+    '5_core_fix_request.yml': host_gap,
     '6_feature_request.yml': with_notice(feature_request),
     '7_question.yml': with_notice(question),
 }

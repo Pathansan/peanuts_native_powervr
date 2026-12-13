@@ -203,7 +203,7 @@ public final class CheatsBridge {
         items.add(a.getString(R.string.cheats_export));
         items.add(a.getString(R.string.cheats_import_zip));
         int base = own ? 1 : 0;
-        new PadFocus.Builder(a).setTitle(a.getString(R.string.cheats_files_title)).setItems(items.toArray(new String[0]), (d, w) -> {
+        new dev.peanuts.ui.Sheet(a).setTitle(a.getString(R.string.cheats_files_title)).setItems(items.toArray(new String[0]), (d, w) -> {
             if (w < base) return;   // the game's own file: nothing to do
             if (w < base + sources.size()) { source(a, folder, sources.get(w - base), build, again); return; }
             pendingFor = g;
@@ -231,12 +231,12 @@ public final class CheatsBridge {
         int n = t == null ? 0 : CheatFile.parse(t, -1).switchable();
         String msg = (t == null ? "None of its cheats are for this game's build: they start to work when the game is that version." : n + " cheats for this game's build.")
                 + (s.enabled ? " They are listed in the in-game panel from the next start." : " It is off: its cheats are not in the in-game panel.");
-        new PadFocus.Builder(a).setTitle(s.name).setMessage(msg)
+        new dev.peanuts.ui.Sheet(a).setTitle(s.name).setMessage(msg)
                 .setPositiveButton(s.enabled ? "Turn off" : "Turn on", (x, y) -> {
                     try { CheatSources.enabled(folder, s.id, !s.enabled); } catch (IOException e) { a.error(a.getString(R.string.cheats_refused, "It could not be changed. Its files are as they were.")); }
                     again.run();
                 })
-                .setNeutralButton(a.getString(R.string.cheats_remove), (x, y) -> new PadFocus.Builder(a).setTitle(a.getString(R.string.cheats_remove) + " " + s.name + "?")
+                .setNeutralButton(a.getString(R.string.cheats_remove), (x, y) -> new dev.peanuts.ui.Sheet(a).setTitle(a.getString(R.string.cheats_remove) + " " + s.name + "?")
                         .setMessage("Its cheats leave the in-game panel from the next start, and its files are deleted from this device. The game and its saves are not changed.")
                         .setPositiveButton(a.getString(R.string.cheats_remove), (u, v) -> { CheatSources.remove(folder, s.id); again.run(); })
                         .setNegativeButton("Cancel", null).show())
@@ -245,7 +245,7 @@ public final class CheatsBridge {
 
     private static void pick(Activity a, Intent i, int request) {
         try { a.startActivityForResult(i, request); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { dev.peanuts.ui.Toasts.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
     }
 
     // ---- The pickers' results ----
@@ -274,7 +274,7 @@ public final class CheatsBridge {
                     if (os == null) throw new IOException("the place picked cannot be written");
                     CheatSources.exportZip(os, g.titleId, first(builds), folder, Prefs.cheats(a, g.titleId), Prefs.cheatsOn(a, g.titleId));
                 }
-                Toast.makeText(a, a.getString(R.string.cheats_exported), Toast.LENGTH_LONG).show();
+                dev.peanuts.ui.Toasts.makeText(a, a.getString(R.string.cheats_exported), Toast.LENGTH_LONG).show();
             } else {   // upstream's Import cheats…: its zip into imported/, then made sources
                 Cheats.ZipContent c;
                 try (InputStream in = a.getContentResolver().openInputStream(doc)) {
@@ -285,7 +285,7 @@ public final class CheatsBridge {
                 int n = CheatSources.dropDuplicates(folder, CheatSources.migrate(folder, System.currentTimeMillis()), first(builds));   // its files as sources; one the game has already is not added twice
                 if (c.master != null) Prefs.cheats(a, g.titleId, c.master);
                 if (c.on != null) Prefs.cheatsOn(a, g.titleId, c.on);
-                Toast.makeText(a, a.getString(R.string.cheats_zip_done, n), Toast.LENGTH_LONG).show();
+                dev.peanuts.ui.Toasts.makeText(a, a.getString(R.string.cheats_zip_done, n), Toast.LENGTH_LONG).show();
             }
         } catch (IOException | RuntimeException e) {
             a.error(a.getString(R.string.cheats_refused, e.getMessage()));
@@ -327,7 +327,7 @@ public final class CheatsBridge {
             a.error(a.getString(R.string.cheats_refused, "It could not be kept in the app's storage. Free some space and import it again."));
             return;
         }
-        if (added.isEmpty()) { Toast.makeText(a, "Imported already: " + String.join(", ", same) + ".", Toast.LENGTH_LONG).show(); return; }
-        Toast.makeText(a, a.getString(R.string.cheats_imported, String.join(", ", added)), Toast.LENGTH_LONG).show();
+        if (added.isEmpty()) { dev.peanuts.ui.Toasts.makeText(a, "Imported already: " + String.join(", ", same) + ".", Toast.LENGTH_LONG).show(); return; }
+        dev.peanuts.ui.Toasts.makeText(a, a.getString(R.string.cheats_imported, String.join(", ", added)), Toast.LENGTH_LONG).show();
     }
 }

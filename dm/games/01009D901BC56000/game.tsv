@@ -36,10 +36,6 @@ sys_resource	0x1000000
 # Unity sets nvnDeviceSetDepthMode to near=0 before the first frame.
 depth_mode	zero
 
-# ---- Movies ----
-# PEANUTS: GI.mp4 (H.264 Main, pic_order_cnt_type 2): the player sends no end of stream and waits for every picture; c2.qti.avc.decoder kept the last 2 back (movie_avc_android.c)
-avc_low_latency	on
-
 # ---- Shader split ----
 shader_groups	/Data/=data
 shader_note	Donkey Kong Country Returns HD shaders

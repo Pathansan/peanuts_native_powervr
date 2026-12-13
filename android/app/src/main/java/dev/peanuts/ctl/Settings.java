@@ -8,14 +8,16 @@ import java.util.Locale;
  * The settings the set command may change: a short list of the launcher's own rows that only choose how a game is drawn and paced. Each key's values are the
  * ones its row offers. gpu_driver only picks among the drivers already installed (by folder name, as the Settings and Game settings lists do); installing
  * one is not here. Not here on purpose: anything that names a file or folder to read, the game's extra environment, driver installs, mods (they put code or
- * host switches into the game). No Android class here: the JVM tests drive it.
+ * host switches into the game), Allow unsigned build kits and the yes to an unsigned kit (they put data into games from files: refused by name). No Android
+ * class here: the JVM tests drive it.
  */
 public final class Settings {
     private Settings() {}
 
     public static final List<String> KEYS = Arrays.asList("console_mode", "res_scale", "upscaler", "fps_cap", "overlay", "keep_screen_on",
-            "gpu_driver", "fast_cores", "hold60", "bottom_screen_games", "display");
+            "gpu_driver", "fast_cores", "hold60", "bottom_screen_games", "display", "menu_layout");
     static final List<String> GAMES_PAGES = Arrays.asList("android", "stats", "cover");   // Settings > Library > Games without a companion, in its order
+    static final List<String> MENU_LAYOUTS = Arrays.asList("two", "right", "bottom");   // PeanutsPrefs.LAYOUT_TWO, LAYOUT_RIGHT, LAYOUT_BOTTOM, in that order
     static final List<String> DISPLAYS = Arrays.asList("fit", "stretch", "fill");   // Game settings > Display, in its order (GameSettings.setDisplay)
     static final List<String> UPSCALERS = Arrays.asList("nearest", "bilinear", "fsr1", "native", "sgsr1");   // the order of the launcher's Upscaler list
     static final String[] SCALES = {"0.5", "0.75", "1", "1.25", "1.5", "2"};
@@ -108,12 +110,22 @@ public final class Settings {
                 if (GAMES_PAGES.contains(v)) return new Change(k, false, v, "next_start");
                 throw bad(k, String.join(", ", GAMES_PAGES), v);
             }
+            case "menu_layout": {   // every game's: the launcher's question How should the in-game menus look? (PeanutsPrefs.menuLayoutPick); once set it is not asked
+                if (perGame) throw new Request.Bad("bad_args", k + " is one setting for every game: give no title_id");
+                int i = MENU_LAYOUTS.indexOf(v);
+                if (i < 0) throw bad(k, String.join(", ", MENU_LAYOUTS), v);
+                return new Change(k, false, i, "next_start");
+            }
             case "display": {   // one game's only (GameSettings.setDisplay): 0 Fit, 1 Stretch, 2 Fill; default is Fit
                 if (!perGame) throw new Request.Bad("bad_args", k + " is one game's setting: give a title_id");
                 int i = dflt ? 0 : DISPLAYS.indexOf(v);
                 if (i < 0) throw bad(k, String.join(", ", DISPLAYS) + " or default", v);
                 return new Change(k, true, i, "next_start");
             }
+            case "unsigned_kits": case "allow_unsigned_kits": case "unsigned_build_kits": case "unsigned_kit": case "accept_unsigned_kit":
+                // Allow unsigned build kits and the yes to one kit file put data into games from files: only the player, on the phone (BUILD-KITS.md, "Unsigned kits")
+                throw new Request.Bad("refused", "unsigned build kits are turned on, and each kit file accepted, only by the player in Settings › App › Build kits, never "
+                        + "over this interface; status reports them (app.unsigned_kits)");
             default: throw new Request.Bad("unknown_key", key + " is not a setting this command changes (" + String.join(", ", KEYS) + ")");
         }
     }

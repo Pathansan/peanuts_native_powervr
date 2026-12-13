@@ -561,6 +561,18 @@ class ScheduledOffsets(unittest.TestCase):
                 struct.pack_into('<i', self.image, self.table, target - self.table)
                 self.assertIsNone(self.resolve())
 
+    # PEANUTS(upstream-candidate): table base copied to another register between ldrsw and add (Persona 5 Strikers 1.0.0 main+0x496f20).
+    def test_copied_table_base_between_load_and_add(self):
+        # Replace ADDR(18, 18, 7) with: mov x12, x7; mov w7, wzr; add x18, x18, x12 (keeping br at pc 92).
+        self.words[8:11] = [mov(12, 7), mov(7, 31, False), ADDR(18, 18, 12)]
+        self.assertEqual(self.resolve(), ([96, 100, 104], 0))
+        # Clobbering the copied base between mov and add must be refused.
+        self.words[9] = mov(12, 0)
+        self.assertIsNone(self.resolve())
+        # Clobbering the original base between load and mov must be refused.
+        self.words[8:12] = [mov(7, 0), mov(12, 7), ADDR(18, 18, 12), NOP]
+        self.assertIsNone(self.resolve())
+
 
 class ScheduledOffsetsRewrite(unittest.TestCase):
     """The scheduled resolver through the rewriter itself: analyse_fn's eighth result (its dispatches) merged from the workers, the summary line, and the
@@ -584,8 +596,9 @@ class ScheduledOffsetsRewrite(unittest.TestCase):
         struct.pack_into('<6I', raw, 0x20, 0, 0x1000, 0x1000, 0x2000, 0x3000, 0x1000); struct.pack_into('<I', raw, 0x38, 0)
         tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, tmp)
         src = Path(tmp) / 'input.nro'; src.write_bytes(raw)
+        # a time limit: a rewrite that hangs (a pool worker that never ends: test_rewrite_parallel.py) fails here, not at the job's limit
         run = subprocess.run([sys.executable, str(TOOLS / 'patch_nso.py'), str(src), tmp, 'nro0'],
-                             env=os.environ | {'DM_GAME': '010015100B514000', 'DM_REWRITE_J': str(jobs)}, capture_output=True, text=True)
+                             env=os.environ | {'DM_GAME': '010015100B514000', 'DM_REWRITE_J': str(jobs)}, capture_output=True, text=True, timeout=300)
         return run, Path(tmp)
 
     def test_the_rewriter_resolves_it_in_its_workers(self):

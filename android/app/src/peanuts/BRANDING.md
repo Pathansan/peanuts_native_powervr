@@ -8,7 +8,7 @@ overridden. "Overlay" = covered by `android/app/src/peanuts/res/...` (same resou
 
 | Source | Text | Override |
 |---|---|---|
-| `android/app/build.gradle:115` (`resValue 'string', 'app_name', ...`) | `"Banana Native"` / `"Banana Native test"` | **Already parameterized.** For the Peanuts build (`-PnxApp=peanuts`), `app_name` resolves to `nxLabel`, which the existing build command sets explicitly: `-PnxLabel="Peanuts Native"` (see PEANUTS.md's P1 status line). No hook needed. Only the *default* test app (`nxApp` unset) still says "Banana Native test" — out of scope, that path isn't the Peanuts app. |
+| `android/app/build.gradle:115` (`resValue 'string', 'app_name', ...`) | `"Banana Native"` / `"Banana Native test"` | **Already parameterized.** For the Peanuts build (`-PnxApp=peanuts`), `app_name` resolves to `nxLabel`, which a release build (`-PnxRelease=true`) sets to "Peanuts Native" by itself; other builds give `-PnxLabel="Peanuts Native"` (see PEANUTS.md's P1 status line). No hook needed. Only the *default* test app (`nxApp` unset) still says "Banana Native test" — out of scope, that path isn't the Peanuts app. |
 | `android/app/src/main/res/values/strings.xml` | *(empty — no `<string>` entries at all)* | Nothing to override. All user-facing text in this app is Java string literals, not string resources. |
 | `android/app/src/main/res/values-*/strings.xml` (locales) | *(none found containing "Banana")* | n/a |
 

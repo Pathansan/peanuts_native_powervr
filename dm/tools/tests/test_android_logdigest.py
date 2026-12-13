@@ -20,7 +20,7 @@ JAVA_DIR = REPO / 'android/app/src/main/java/dev/nxnative/android'
 SRC = [JAVA_DIR / 'LogDigest.java', JAVA_DIR / 'ExitNotice.java', JAVA_DIR / 'Errors.java', REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/LogDigestJvmTest.java']
 RULES, NOISE, ERRORS = REPO / 'dm/tools/log_rules.tsv', REPO / 'dm/tools/log_noise.tsv', REPO / 'dm/tools/errors.tsv'
 GRADLE = REPO / 'android/app/build.gradle'
-DOCS = 'https://git.eden-emu.dev/moceure/BananaNative/src/branch/android/'
+DOCS = 'https://github.com/igawa6/peanuts-native/blob/main/'
 
 NONE, SIGNALED, LOW_MEMORY, CRASH_NATIVE = -1, 2, 3, 5
 RUN = f'v=1\ntitle={TID}\nname=Test Game\npid=1234\nstart=1700000000000\nstate=running\nlog={TID}-20261109-101010.log\n'
@@ -86,7 +86,7 @@ class LauncherDigest(unittest.TestCase):
     def test_crash(self):
         py, v = self.same(start() + frames(2) + CRASH, RUN + 'state=native\nsig=11\n', CRASH_NATIVE, 11)
         self.assertEqual(v[:2], ['crashed', 'crash-segv'])
-        self.assertEqual(v[2], DOCS + 'docs/agents/05-debugging.md#reading-a-crash-report')
+        self.assertEqual(v[2], DOCS + 'peanuts-docs/agents/05-debugging.md#reading-a-crash-report')
         self.assertEqual(v[3], 'The game crashed reading or writing memory it should not (SIGSEGV).')   # the notice's line under its own sentence
         self.assertIn('  first game frame: main+0x8109d8', py['-- crash'])
 
@@ -100,7 +100,7 @@ class LauncherDigest(unittest.TestCase):
                                                 '[dm] [RED] vk: GPU hang: queue; fence 9 not reached in 6.0 s: nothing more is submitted',
                                                 '[dm] received GPU hang: graceful exit'], RUN, 1, 0)
         self.assertEqual(v[:2], ['driver_lost', 'gpu-hang'])
-        self.assertTrue(v[2].startswith(DOCS + 'docs/reference/rendering.md#'))
+        self.assertTrue(v[2].startswith(DOCS + 'peanuts-docs/reference/rendering.md#'))
 
     def test_memory_and_android_kills(self):
         _, v = self.same(start() + frames(1) + ['[dm] [RED] mmap: out of memory'], RUN, LOW_MEMORY, 0, bg=True)
@@ -311,7 +311,7 @@ class Packaging(unittest.TestCase):
     def test_docs_base_is_the_updaters_forgejo(self):
         u = (JAVA_DIR / 'UpdateCheck.java').read_text()
         self.assertIn('FORGEJO_HOST = "git.eden-emu.dev"', u)
-        self.assertIn('REPO = "moceure/BananaNative"', u)
+        self.assertIn('REPO = "igawa6/peanuts-native"', u)
         self.assertIn(f'DOCS_BASE = "{DOCS}"', (JAVA_DIR / 'LogDigest.java').read_text())
 
 

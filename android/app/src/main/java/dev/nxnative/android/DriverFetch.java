@@ -64,7 +64,7 @@ final class DriverFetch {
         URL u = new URL(url);
         if (!"https".equals(u.getProtocol())) throw new Failure("not an https link: " + url);
         HttpsURLConnection c = (HttpsURLConnection) u.openConnection();
-        c.setRequestProperty("User-Agent", "BananaNative-driver-fetch");
+        c.setRequestProperty("User-Agent", "PeanutsNative-driver-fetch");
         c.setRequestProperty("Accept", accept);
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
@@ -123,7 +123,7 @@ final class DriverFetch {
     private static boolean gone(Activity a) { return a.isFinishing() || a.isDestroyed(); }
 
     private static AlertDialog busy(Activity a, String msg) {
-        AlertDialog d = new PadFocus.Builder(a).setMessage(msg).setCancelable(false).create();
+        AlertDialog d = new dev.peanuts.ui.Sheet(a).setMessage(msg).setCancelable(false).create();
         d.show();
         return d;
     }
@@ -132,7 +132,7 @@ final class DriverFetch {
     static void dialog(Activity a, int request) {
         String[] labels = new String[REPOS.length];
         for (int k = 0; k < REPOS.length; k++) labels[k] = REPOS[k][1] + "\n  github.com/" + REPOS[k][0];
-        new PadFocus.Builder(a).setTitle("Download a driver (GitHub releases)")
+        new dev.peanuts.ui.Sheet(a).setTitle("Download a driver (GitHub releases)")
                 .setItems(labels, (d, w) -> releases(a, REPOS[w][0], request))
                 .setNegativeButton("Cancel", null).show();
     }
@@ -146,11 +146,11 @@ final class DriverFetch {
             UI.post(() -> {
                 if (gone(a)) return;
                 wait.dismiss();
-                if (fail != null) { Toast.makeText(a, repo + ": " + fail, Toast.LENGTH_LONG).show(); return; }
-                if (got.isEmpty()) { Toast.makeText(a, repo + ": no .zip assets in its releases", Toast.LENGTH_LONG).show(); return; }
+                if (fail != null) { dev.peanuts.ui.Toasts.makeText(a, repo + ": " + fail, Toast.LENGTH_LONG).show(); return; }
+                if (got.isEmpty()) { dev.peanuts.ui.Toasts.makeText(a, repo + ": no .zip assets in its releases", Toast.LENGTH_LONG).show(); return; }
                 String[] labels = new String[got.size()];
                 for (int k = 0; k < got.size(); k++) labels[k] = got.get(k).label();
-                new PadFocus.Builder(a).setTitle(repo)
+                new dev.peanuts.ui.Sheet(a).setTitle(repo)
                         .setItems(labels, (d, w) -> download(a, got.get(w), request))
                         .setNegativeButton("Back", (d, w) -> dialog(a, request)).show();
             });
@@ -167,8 +167,8 @@ final class DriverFetch {
             UI.post(() -> {
                 if (gone(a)) return;
                 wait.dismiss();
-                if (fail != null) { Toast.makeText(a, "Not installed: " + fail, Toast.LENGTH_LONG).show(); return; }
-                Toast.makeText(a, "Installed and picked " + got.label(), Toast.LENGTH_LONG).show();
+                if (fail != null) { dev.peanuts.ui.Toasts.makeText(a, "Not installed: " + fail, Toast.LENGTH_LONG).show(); return; }
+                dev.peanuts.ui.Toasts.makeText(a, "Installed and picked " + got.label(), Toast.LENGTH_LONG).show();
                 GpuDriver.dialog(a, request);
             });
         }, "driver-download").start();

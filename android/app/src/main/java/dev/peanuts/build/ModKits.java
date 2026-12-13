@@ -24,9 +24,9 @@ import dev.peanuts.mods.ModPort;
 import dev.peanuts.mods.PortInstall;
 
 /**
- * Mod kits (peanuts/docs/BUILD-KITS.md, "Mod kits"): the versioned conversion of a whole mod made for another version of a game, such as CTGP Deluxe's. A kit is
+ * Mod kits (peanuts-docs/development/BUILD-KITS.md, "Mod kits"): the versioned conversion of a whole mod made for another version of a game, such as CTGP Deluxe's. A kit is
  * one recipe ({@link ModPort}), data only: no code, and nothing of the game or the mod. The APK brings the list (modkits.tsv: every version with its notes, and how
- * a mod is known) and, a bundled one, each port's newest kit (assets/kits/mods/); the kits release has the kits and newer lists, so a fix of a conversion needs no app
+ * a mod is known) and, a bundled one, each port's newest kit (assets/kits/mods/); the kits release of the app's line (Kits.tag) has the kits and newer lists, so a fix of a conversion needs no app
  * release. A mod that is added gets its kit then (dev.peanuts.ui.ModKitGet). Fetching, the releases'
  * key, the player's yes and the cache's writes are the build kits' ({@link Kits}); unlike a build kit, a mod kit belongs to no app version but names the port
  * level it needs ({@link ModPort#LEVEL}): an older app keeps the newest one it can run and says that a newer one needs an app update.
@@ -80,10 +80,11 @@ public final class ModKits {
         final List<Kit> kits = new ArrayList<>();
         final List<Mod> mods = new ArrayList<>();
         final List<KitNotes.Note> notes = new ArrayList<>();
+        final List<String[]> entries = new ArrayList<>();   // the catalogue's rows (dev.peanuts.mods.ModCatalog), as they are
     }
 
     /** A list's rows, or null when text is not a format 1 list. A row that is not well formed makes the whole list null: a damaged file is never half used. A later
-     *  app's rows do not stop an earlier one, as one list serves all app versions: a row of a kind this app does not know is passed over, a note of a kind it does not know
+     *  app's rows do not stop an earlier one, as one list serves all app versions of a line: a row of a kind this app does not know is passed over, a note of a kind it does not know
      *  is kept (What's new shows it without a heading), and a note's further columns are left out */
     static Book parse(String text) {
         if (text == null || !text.startsWith(HEAD + "\n")) return null;
@@ -98,6 +99,7 @@ public final class ModKits {
                 m.match.add(c[3]);
                 continue;
             }
+            if (c[0].equals("entry")) { if (c.length >= 5) b.entries.add(c); continue; }   // the catalogue: an app of 0.1.10 or later passes this kind over
             if (!Arrays.asList("kit", "note", "mod", "match").contains(c[0])) continue;
             if (!KitNotes.VERSION.matcher(c[3]).matches()) return null;
             if (c[0].equals("kit") && c.length == 9) {
@@ -128,6 +130,8 @@ public final class ModKits {
         java.util.Set<String> of = new java.util.HashSet<>();
         for (KitNotes.Note n : fetched.notes) { out.notes.add(n); of.add(n.titleId + n.port + n.version); }
         for (KitNotes.Note n : baked.notes) if (!of.contains(n.titleId + n.port + n.version)) out.notes.add(n);
+        // the catalogue as published: an entry taken out of the tree (its makers asked) is gone with the next list, and the APK's copy does not bring it back
+        out.entries.addAll(fetched.entries);
         return out;
     }
 
@@ -170,6 +174,9 @@ public final class ModKits {
         for (Mod m : mods(c, titleId)) if (m.in(names)) return m;
         return null;
     }
+
+    /** The catalogue's rows: the fetched list's once one was fetched, else the APK's (dev.peanuts.mods.ModCatalog.parse reads them) */
+    public static List<String[]> entries(Context c) { return book(c).entries; }
 
     /** How many kits the lists name */
     public static int count(Context c) { return book(c).kits.size(); }

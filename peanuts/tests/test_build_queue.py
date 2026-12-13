@@ -147,7 +147,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('BuildPipeline.watch(queueChanged)', lib)
         self.assertIn('BuildPipeline.resume(a);', lib)
         self.assertIn('"Queued, " + p', lib)
-        self.assertIn('"Build all", "Build all that need it", null, v -> act(a, Library::buildAllAsk)', lib, 'Build all in the header (the dock on a phone)')
+        self.assertIn('"Build all", "Build all that need it", v -> act(a, Library::buildAllAsk)', lib, "Build all in Home's bar (the dock on a phone)")
         self.assertIn('"Dismiss"', lib)
         self.assertIn('"Up next"', read(APP / 'main/java/dev/peanuts/ui/BuildsPage.java'), "Up next is the Builds page's")
         sheet = read(APP / 'main/java/dev/peanuts/ui/GameSheet.java')
@@ -185,8 +185,24 @@ class Wiring(unittest.TestCase):
         lib = read(APP / 'main/java/dev/peanuts/ui/Library.java')
         ask = lib[lib.index('private void buildAllAsk() {'):lib.index('private void buildAllAnswer(')]
         self.assertTrue(ask.split('\n', 2)[1].strip().startswith('if (buildAllRun != null) return;'), 'a second tap starts nothing while one checks')
-        self.assertIn('UI.postDelayed(show, 400);', ask, 'the progress shows only when the check takes more than a moment')
+        # the sheet came 400 ms after the tap and said nothing of how far it was: the button seemed to hang while every game was read
+        self.assertIn('UI.postDelayed(show, BUILD_ALL_SHEET_MS);', ask)
+        self.assertIn('static final long BUILD_ALL_SHEET_MS = 100;', lib, 'at once (only a check over within 100 ms shows none)')
         self.assertIn('bar.setProgress(done)', ask)
+        self.assertIn('String line = checkingText(n, total, t.name);', ask, 'the sheet names how far it is and the game it reads')
+        self.assertIn('"Checking your built games: " + (done + 1) + " of " + total', lib)
+        # nothing that reads files before the sheet: asksFirst (settings, the update choice) and the packs run in the thread
+        head = ask[:ask.index('new Thread(')]
+        self.assertNotIn('asksFirst(', head, 'asksFirst runs off the main thread')
+        self.assertNotIn('BuildPipeline.', head)
+        body = ask[ask.index('new Thread('):]
+        self.assertIn('if (asksFirst(t)) asks.add(t.name);', body)
+        # a pack known from Home's check or an earlier start (PackFits) is not read again; only the unknown ones are, and counted
+        self.assertIn('Boolean f = packFits.get(t.packDir.getPath());', head)
+        self.assertIn('if (f == null) f = BuildPipeline.fitsKnown(app, t.launch, t.titleId, t.packDir);', body)
+        self.assertIn('int n = 0, total = unknown.size();', body)
+        self.assertIn('boolean fits = BuildPipeline.upToDateKept(app, t.launch, t.titleId, t.packDir);', body)
+        self.assertNotIn('BuildPipeline.upToDate(', body)
         self.assertIn('.setNegativeButton("Cancel", (d, w) -> stop.run())', ask)
         self.assertIn('wait.setOnCancelListener(d -> stop.run());', ask, 'Back cancels as Cancel does')
         self.assertIn('if (buildAllRun != run) return;   // cancelled: nothing is asked', ask, 'Cancel stops the reading')
@@ -229,7 +245,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('r.stopAsked()', ctl)
         status = read(APP / 'main/java/dev/peanuts/ctl/Status.java')
         self.assertIn('m.put("queue", BuildPipeline.queueSnapshot());', status)
-        doc = read(REPO / 'peanuts/docs/CONTROL.md')
+        doc = read(REPO / 'peanuts-docs/development/CONTROL.md')
         self.assertIn('`queue`', doc)
         self.assertIn('queued', doc)
 

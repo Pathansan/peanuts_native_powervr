@@ -1,5 +1,5 @@
 // Exercise production memory policy with native/old/wrong-build images, at
-// every FPS choice. No game assets or executable guest code are needed.
+// every FPS choice, with the profiles' rows. No game assets or executable guest code are needed.
 #include "../hle_fpslock.c"
 static module_t modules[1];
 module_t *g_mod = modules; int g_nmod = 1;
@@ -10,8 +10,16 @@ int gate_obs_present(int id) { (void)id; return 0; }
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; fprintf(stderr, "failed line %d: %s\n", __LINE__, #c); } } while (0)
 
+// The two NieR:Automata 1.0.3 profiles' rows (dm/games/010056B015FE8000 and 0100B8E016F76000 game.tsv fps_lock and drs_floor), as the launcher passes them
+#define LOCK_ROWS "3c10ec35c5ef4c3686b4053afb0e58e7,interval_mode_u32,@0x192c304,1,0,NieR frame-interval mode;" \
+                  "3c10ec35c5ef4c3686b4053afb0e58e7,interval_i32,0x192be00/0x9c160,1,0,NieR frame interval;" \
+                  "98397a10419894652f372d4dc1b6fc2c,interval_mode_u32,@0x192db04,1,0,NieR frame-interval mode;" \
+                  "98397a10419894652f372d4dc1b6fc2c,interval_i32,0x192d600/0x9c160,1,0,NieR frame interval"
+#define DRS_ROWS "3c10ec35c5ef4c3686b4053afb0e58e7,@0x128e068,0x3f333333,@0x9bf568=0x1e254c80/@0x9bf578=0x54000489/@0x9bf528=0x72a7f00c5280000c/@0x9bf534=0x72a7f00c5280000c,NieR dynamic resolution;" \
+                 "98397a10419894652f372d4dc1b6fc2c,@0x128f130,0x3f333333,@0x9c0928=0x1e254c80/@0x9c0938=0x54000489/@0x9c08e8=0x72a7f00c5280000c/@0x9c08f4=0x72a7f00c5280000c,NieR dynamic resolution"
 int main(int argc, char **argv) {
     if (argc != 4) return 2;
+    setenv("DM_FPS_LOCK_ROWS", LOCK_ROWS, 1); setenv("DM_DRS_FLOOR_ROWS", DRS_ROWS, 1);
     if (!strcmp(argv[1], "unset")) unsetenv("DM_DYNAMIC_RESOLUTION"); else setenv("DM_DYNAMIC_RESOLUTION", argv[1], 1);
     setenv("DM_FPS_TARGET", argv[2], 1);
     uint8_t *base = calloc(1, 0x1a00000), *device = calloc(1, 0xa0000);

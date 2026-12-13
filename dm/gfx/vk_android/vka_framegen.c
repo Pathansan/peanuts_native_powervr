@@ -153,10 +153,9 @@ static VkFormat raw_unorm_twin(VkFormat f) {   // as vka_present.c's
 // The window texture's own format when it shares an image of another format (vka_tex.c same_shape; vka_present.c present_fmt presents it through a view in that format),
 // else VK_FORMAT_UNDEFINED. Fire Emblem Fortune's Weave's RGBA8 window textures can lie over its A2B10G10R10 target's image when that image is still alive at their first
 // use: a blit reads the image's format, the chain got the RGBA8 bits as 10:10:10:2, and every generated frame was blue/violet noise while the game's own frames were clean.
-// DM_VK_FG_OWNFMT=0 (live) blits in the image's format as before (A/B)
 static VkFormat own_fmt(const vka_img *im, int format) {
     VkFormat own = raw_unorm_twin(im->f.vk); vka_fmt wf;
-    if (!format || !VKA_ENV("DM_VK_FG_OWNFMT", 1) || !vka_fmt_of(format, &wf)) return VK_FORMAT_UNDEFINED;
+    if (!format || !vka_fmt_of(format, &wf)) return VK_FORMAT_UNDEFINED;
     VkFormat w = raw_unorm_twin(wf.vk);
     if (w == own || !(vkfl_has(&im->fl, im->f.vk, w) || vkfl_has(&im->fl, im->f.vk, wf.vk))) return VK_FORMAT_UNDEFINED;
     return w;

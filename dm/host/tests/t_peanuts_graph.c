@@ -51,6 +51,17 @@ int main(void) {
     check(at(8, 19)[0] == (uint8_t)((0x4C * 217 + 127) / 255) && at(8, 19)[1] == (uint8_t)((0xAF * 217 + 127) / 255) && at(8, 19)[2] == (uint8_t)((0x50 * 217 + 127) / 255), "the table's on-pace bar is green");
     pn_graph_plain(1);
 
+    // the table's bars (pn_graph_solid): the menu's yellow on pace, orange when slow, solid
+    pn_graph_solid(1);
+    fill_bg();
+    pn_graph_draw(px, W * 4, 8, 4, 48, 16, ms, 48);
+    check(is(at(8, 19), 0xFF, 0xD5, 0x4F, 255), "solid: the on-pace bar is the menu's yellow, alpha 255");
+    check(is(at(8 + 10, 19), 0xFF, 0x96, 0x70, 255), "solid: the slow bar is orange");
+    pn_graph_solid(0);
+    fill_bg();
+    pn_graph_draw(px, W * 4, 8, 4, 48, 16, ms, 48);
+    check(at(8, 19)[3] == 217, "solid off: alpha 217 again");
+
     // a wide box: 96 px would not fit the 64 wide block; use 4 px a column in a 192 px buffer instead
     static uint8_t big[192 * 8 * 4];
     for (int i = 0; i < 192 * 8; i++) memcpy(big + i * 4, BG, 4);

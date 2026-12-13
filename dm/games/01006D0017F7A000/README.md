@@ -5,10 +5,10 @@
 
 Source profile for update 1.0.1 (`v65536`). What ran on Android, with Background pipelines on:
 
-- **Turnip, first launch from a fresh cache, no seed:** the 3D beach is white while the HUD draws normally; the white scene is a draw skipped while its pipeline was built. **Second launch with the keys the first one wrote** (or with a starter seed): the beach draws in full colour at once. On an AYN Odin 2 with Turnip 27.0.0-R2 the second launch played 12.5 minutes past the beach save (the beach and cliffs, `?` blocks, the first battle against two Seedles, 11 minutes of walking and jumping) with no errors, 285 graphics and 68 compute pipelines, peak `VmHWM` 3,578,036 kB, SurfaceFlinger 56.5 fps on average (interval p50 / p95 / p99 16.67 / 16.67 / 33.33 ms, slowest 416.7 ms) and a median game speed of 0.99. The app's cap setting was 60 in that run; the profile has no frame rate rows, so the game keeps its own 30 and no cap is offered. On an AYN Thor with PurpleVK T30 (26.3.0-devel) the beach save, a fight and a walk ran 2 min 45 s at 29.6 fps (4,856 frames) with no errors.
+- **Turnip, first launch from a fresh cache, no seed:** the 3D beach is white while the HUD draws normally; the white scene is a draw skipped while its pipeline was built. **Second launch with the keys the first one wrote** (or with a starter seed): the beach draws in full colour at once. On an AYN Odin 2 with Turnip 27.0.0-R2 the second launch played 12.5 minutes past the beach save (the beach and cliffs, `?` blocks, the first battle against two Seedles, 11 minutes of walking and jumping) with no errors, 285 graphics and 68 compute pipelines, peak `VmHWM` 3,578,036 kB, SurfaceFlinger 56.5 fps on average (interval p50 / p95 / p99 16.67 / 16.67 / 33.33 ms, slowest 416.7 ms) and a median game speed of 0.99. The app's cap setting was 60 in that run; the profile had no frame rate rows then, so the game kept its own 30. On an AYN Thor with PurpleVK T30 (26.3.0-devel) the beach save, a fight and a walk ran 2 min 45 s at 29.6 fps (4,856 frames) with no errors.
 - **Qualcomm's system driver: not playable.** The beach is white on the first and the second launch (startup prewarm is off on this driver by default). On the Thor (driver build `69e13475cb`) the game crashed 61 s after start in `libnxhost.so` `malloc_usable_size`, in a game thread. On the Odin 2 (build `1a285a84ae`) the beach drew in full colour only with Background pipelines off, and the first battle's transition crashed in `libllvm-qgl.so` (`CreateQGLCShader`, from `vkCreateGraphicsPipelines`). An earlier Thor run with startup prewarm forced on crashed in `vulkan.adreno.so` while loading the save.
 - A first launch on Turnip needs a prewarm seed, or a second launch, to draw the beach.
-- Frame rate: no override rows, so the game's own 30 fps. The 60 and 120 fps numbers below are Mac measurements of version 1.0.0 and are not offered on Android.
+- Frame rate: 1.0.1 has reviewed FPSLocker Warehouse rows. Android offers Game owned, 20, 30, 40, 45 and 60 fps and starts at 60; see [Frame rate](#frame-rate). No phone run has checked them yet. The 120 fps numbers below are Mac measurements of version 1.0.0 and are not offered on Android.
 
 ## Tested on
 
@@ -37,8 +37,11 @@ No rewriter cuts of its own and no `patches.py`.
 | 3.75 GB guest block: `mem_reserve 0xF0000000`, `mem_alias 0xC8000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | the layout of the other Unreal 4.27 games, in place of the provisional 64 GB alias region |
 | `sys_resource 0x5000000` | `game.tsv` | the NPDM declares 80 MB of system resource |
 | `shader_groups GlobalShaderCache=global #Engine/=engine #Vermillion/=game` | `game.tsv` | the global shader cache, the engine's materials and the game's |
+| `fps_target 60`, `present_interval display`, `fps_limit 60`, `fps_modes 20,30,40,45,60`, two `fpslocker` rows | `game.tsv` | the 1.0.1 frame rate caps; see [Frame rate](#frame-rate) |
 
 ## Frame rate
+
+On Android, update 1.0.1 uses the rows of the FPSLocker-Warehouse file for that build, [`01006D0017F7A000/BF0607AC795B593A.yaml`](https://github.com/masagrator/FPSLocker-Warehouse/blob/v4/SaltySD/plugins/FPSLocker/patches/01006D0017F7A000/BF0607AC795B593A.yaml). The `zero_i32` row writes 0 to both copies of `r.VSync` through the pointer at `main+0x651f708`. The `target_f32` row writes the chosen cap to both copies of `t.MaxFPS` through the pointer at `main+0x6d1a498`. The host paces presents on the display (`present_interval display`, `fps_limit 60`). Game speed follows the cap because Unreal steps the game by the time that passed between frames; the Mac runs below show this on 1.0.0. The file's `block: timing` entry is not a memory write and has no row.
 
 The measurements below are from the Mac on 1.0.0; they are not Android caps. The game's Switch device profile inherits `rhi.syncinterval=2` (30 fps). The Mac tests used the host's Unreal frame-limit overrides.
 
@@ -100,7 +103,7 @@ The work folder's `run/` has `host.sh` (copies a host to `build/mlhost`), `boot.
 
 General change first needed here:
 
-- **More than one audio renderer** (`hle_audren.c`): [A game with more than one renderer](../../../docs/reference/audio.md#a-game-with-more-than-one-renderer).
+- **More than one audio renderer** (`hle_audren.c`): [A game with more than one renderer](../../../peanuts-docs/reference/audio.md#a-game-with-more-than-one-renderer).
 
 On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 

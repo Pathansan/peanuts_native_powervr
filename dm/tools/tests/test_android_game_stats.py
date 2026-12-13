@@ -18,7 +18,9 @@ class Wiring(unittest.TestCase):
     def test_game_screen(self):
         g = (UI / 'GameScreen.java').read_text()
         self.assertIn('new StatsView(getContext())', g)
-        self.assertIn('PeanutsPrefs.bottomScreenGamesPage(getContext()).equals(PeanutsPrefs.GAMES_STATS)', g)
+        self.assertIn('String page = PeanutsPrefs.gamePage(getContext(), iconOf);', g)   # the game's own page (the quick menu's Peanuts tab), else the setting's
+        self.assertIn('page.equals(PeanutsPrefs.GAMES_STATS)', g)
+        self.assertIn(': bottomScreenGamesPage(c);', (UI.parent / 'PeanutsPrefs.java').read_text())
         self.assertIn('stats.setRunning(false)', g)   # nothing is read while the game is away
 
     def test_setting(self):
@@ -54,10 +56,11 @@ class Wiring(unittest.TestCase):
 
     def test_controls(self):
         a = (REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java').read_text()
-        for k in ('dev.peanuts.ui.GameControls.host(controlsHost = peanutsControls())', 'dev.peanuts.ui.GameControls.clear(controlsHost)', 'Native.graphicsModeSet(-1, 1 - m)', 'Native.fpsCapSet(v)'):
+        for k in ('dev.peanuts.ui.GameControls.host(controlsHost = peanutsControls())', 'dev.peanuts.ui.GameControls.clear(controlsHost)', 'Native.graphicsModeSet(-1, 1 - m)', 'Native.fpsCapSet(v)',
+                  'Lsfg.rows(act, box, frameGenNow(), titleId(), () -> Lsfg.push(act, titleId()))', 'if (p) pause(); else unpause();'):
             self.assertIn(k, a)
         s = (UI / 'StatsView.java').read_text()
-        for k in ('openControl(v, true)', 'openControl(v, false)', 'GameControls.host()', 'popup != null', 'h.capRunning()', 'fpsBlock'):
+        for k in ('openControl(v, MODE)', 'openControl(v, CAP)', 'openControl(v, FG)', 'fgRefresh = h.frameGenRows(box)', 'h.frameGenShown()', 'h.paused(h.paused() == 0)', 'pauseIcon();', 'GameControls.host()', 'popup != null', 'h.capRunning()', 'fpsBlock'):
             self.assertIn(k, s)
 
 

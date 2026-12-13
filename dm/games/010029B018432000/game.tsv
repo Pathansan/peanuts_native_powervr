@@ -32,12 +32,6 @@ app_pool	0xCD500000
 # the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
 sys_resource	0x0
 
-# ---- Graphics ----
-# RE Engine writes its UI textures (ASTC) into CPU-visible pools in place, as Monster Hunter Rise does: without both keys the language screen's background and buttons were magenta
-# (all-zero ASTC blocks); with tex_flush_upload alone they still were
-tex_flush_upload	on
-tex_dirty_upload	on
-
 # ---- Shader split ----
 shader_groups	/natives/=natives
 shader_note	Ghost Trick: Phantom Detective shaders

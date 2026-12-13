@@ -30,7 +30,7 @@ The base game (`v0`) is not listed: the update is the package build.
 
 The RomFS is one Unreal pak, `JACKET/Content/Paks/JACKET-Switch.pak` (6.7 GB; its index reads without a key), and 53 loose `.mp4` movies. The pak holds two shader code archives, `ShaderArchive-Global-GLSL_SWITCH.ushaderbytecode` (1,578 shaders) and `ShaderArchive-JACKET-GLSL_SWITCH.ushaderbytecode` (49,529), every shader an LZ4 block, as DRAGON QUEST III HD-2D Remake: no Oodle and no host run. The split decodes them itself (`DM_UE_DECODE`, `ue_ondevice.py`) in about 2 s; without it it stops with `[RED] the RomFS has Unreal shader archives, but there are no decoded shader code archives`. 49,869 unique stage shaders: 6,696 vertex, 42,497 pixel, 673 compute, 3 geometry; groups `game` 48,295 and `global` 1,574. 6,696 variation pairs. The Vulkan library is 843.6 MB (2,830.6 MB of SPIR-V before compression).
 
-Not in `peanuts_build.py` `PC_DECODE`: the PC builder refuses this game (`/ue_shaders/` rows) unless `DM_UE_SHADERS` names the decoded folder; the phone's Build decodes the archives itself.
+No `pc_build.tsv` yet: the PC builder refuses this game (`/ue_shaders/` rows) unless `DM_UE_SHADERS` names the decoded folder; the phone's Build decodes the archives itself.
 
 ## Rewrite census
 
@@ -52,5 +52,5 @@ Two DLC, `01007C600EB43006` and `01007C600EB43008` (T-shirts), each a 4-byte dum
 - The 3D game after the Deathman prologue: not reached (the boss was not beaten; no save before it).
 - Game owned runs uncapped with display pacing (`present_interval display`) rather than at the game's own rate: here 118.6 fps instead of 30.
 - Not tested: saves, Qualcomm's system driver.
-- SDK 10.4.1: NVN object sizes per docs/reference/nvn-objects.md.
+- SDK 10.4.1: NVN object sizes per peanuts-docs/reference/nvn-objects.md.
 - Companion: none.

@@ -103,8 +103,18 @@ class Logic(unittest.TestCase):
             'Game.nsz: the base game is damaged: the bytes at 0x4000 of its ExeFS do not match their checksum':
                 'Game.nsz is damaged or incomplete, so Kart was not imported. Nothing was changed. Copy or compress the file again, or build from the uncompressed file.',
         })
+        nodump = (' is not a game dump the app can read, so Kart was not imported. Nothing was changed. It does not begin as an NSP, XCI or NCA file does: it may be'
+                  " another kind of file with a game's name, or a download that has not finished. Copy the file from your own dump again, then build the game again.")
+        cases.update({   # a file that begins as no dump does (nx_nca.c, issue #1524): named by its file name, not the path the importer gives
+            '/storage/emulated/0/Download/Pokemon shield/Pokemon Shield [01008DB008C2C000][v0] (1).nsp: not an NSP, XCI or NCA':
+                'Pokemon Shield [01008DB008C2C000][v0] (1).nsp' + nodump,
+            'Game.xci: not an NSP, XCI or NCA': 'Game.xci' + nodump,
+            'C:\\Games\\Game.nsp: not an NSP, XCI or NCA': 'Game.nsp' + nodump,
+            '/g/game.bin: not an NSP, XCI or NCA': 'A game file' + nodump,
+        })
         for msg, words in cases.items():
             self.assertEqual(self.java('fail', msg, 'Kart', 1), words, msg)
+        self.assertEqual(self.java('fail', 'Game.nsp: not an NSP or XCI (and no header key to try an NCA)', 'Kart', 1), 'null', 'no header key: a keys problem, not the file')
         self.assertEqual(self.java('fail', 'Game.nsz: abc.ncz does not match its checksum', 'Kart', 0),
                          'Game.nsz is damaged or incomplete, so Kart was not imported. Copy or compress the file again, or build from the uncompressed file.', 'the old .nup was deleted first: not "nothing was changed"')
         self.assertEqual(self.java('fail', 'abc.nca is not in /g/Game.nsp', 'Kart', 1), 'null', 'not about a compressed file: the message as it was')
@@ -122,6 +132,30 @@ class Logic(unittest.TestCase):
                          'A game file needs a key your prod.keys does not have (titlekek_10), so Kart was not imported.' + tail, 'no file name: still the key')
         self.assertEqual(self.java('fail', msg, 'Kart', 1), 'null', 'not a damaged file')
         self.assertEqual(self.java('keys', 'Game.nsp: abc.nca lies outside its file (1 + 2 > 2): the file is cut off', 'Kart', 1), 'null')
+
+    def test_meta_not_nca_in_a_players_words(self):   # a meta NCA that does not read as an NCA (nx_nca.c meta_not_nca; issues #1697, #1745, #1750)
+        damaged = ('EoW [01008CF01BAAC000][v0].nsp is damaged, so Kart was not imported. Nothing was changed. One part of it does not read as game data, while its'
+                   ' other parts read with your keys, so your keys are fine. It likely changed when it was copied or downloaded. Copy the file again, or dump it again'
+                   ' from your console, then build the game again.')
+        msg = ('EoW [01008CF01BAAC000][v0].nsp: 2f0192658a2c19c89163099bffa425de.cnmt.nca does not read as an NCA, while the file\'s other NCAs read with the same'
+               ' keys: the file is damaged')
+        self.assertEqual(self.java('fail', msg, 'Kart', 1), damaged)
+        self.assertEqual(self.java('keys', msg, 'Kart', 1), 'null', 'the keys are fine')
+        msg = 'Game.xci: abc.cnmt.nca does not read as an NCA: its header is not encrypted, as a tool that decrypts NCAs leaves it'
+        self.assertEqual(self.java('fail', msg, 'Kart', 0), 'Game.xci was changed by a tool after it was dumped, so Kart was not imported. Its parts are stored'
+                         ' decrypted, and the app reads game files only as the console dumps them. Dump the game again from your console, then build the game again.')
+        keys = (' does not open with your keys, so Kart was not imported. Nothing was changed. None of its parts read with your keys.'
+                ' If those keys build your other games, the file is not a dump the app can read, so dump the game again from your console. If no game builds, dump'
+                ' the keys again from your console, pick them in Settings › Console › Keys, then tap Retry.')
+        for msg, f in (('Game.nsp: abc.cnmt.nca does not read as an NCA, nor do any of the file\'s other NCAs (wrong header key, or not a dump?)', 'Game.nsp'),
+                       ('Game.nsz: abc.cnmt.nca does not read as an NCA, nor does the file\'s other NCA (wrong header key, or not a dump?)', 'Game.nsz'),
+                       ('Game.xci: abc.cnmt.nca does not read as an NCA, nor is there another NCA in the file to try (wrong header key, or not a dump?)', 'Game.xci')):
+            self.assertEqual(self.java('fail', msg, 'Kart', 1), 'null', 'not the file alone: ' + msg)
+            self.assertEqual(self.java('keys', msg, 'Kart', 1), f + keys, msg)
+        self.assertEqual(self.java('fail', 'abc.cnmt.nca: not an NCA (wrong header key?)', 'Kart', 1), 'null', 'another NCA than a meta NCA: the message as it was')
+        self.assertEqual(self.java('keys', 'abc.cnmt.nca: not an NCA (wrong header key?)', 'Kart', 1), 'null')
+        for words in (damaged, keys):   # UI-RULES: no separator glyphs, no dashes, no exclamation marks
+            self.assertFalse(re.search(r'[·•—–!]| - ', words), words)
 
     def test_unpack_sentence(self):
         self.assertEqual(self.java('unpack', 0), '[]')
@@ -146,7 +180,7 @@ class Wiring(unittest.TestCase):
         svc = self.read('build/BuildService.java')
         self.assertRegex(svc, r'cancelled = true;\s*Importer\.cancel\(true\);', 'Stop reaches the importer')
         self.assertIn('Importer.cancel(false);', svc)
-        self.assertIn('Importer.sizes(inputs, r.titleId, r.take)', svc)
+        self.assertIn('Importer.sizes(inputs, importId(r), r.take)', svc)
         self.assertIn('Compressed.percent(step, done, total, unpackBytes + checkBytes, nupBytes, 1001)', svc)
         self.assertIn('BuildListener.FILE_DAMAGED', svc)
         self.assertIn('String missingKey = Compressed.keys(why, name, !deleted);', svc)

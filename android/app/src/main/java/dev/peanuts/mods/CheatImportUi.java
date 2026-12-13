@@ -21,6 +21,7 @@ import dev.nxnative.android.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.Icons;
 import dev.peanuts.ui.PUi;
+import dev.peanuts.ui.Sheet;
 
 /**
  * Mods &amp; Cheats › Add (SPEC-mod-menu.md, Package B 2): a file (.zip or .txt) or a folder from this device, read off the UI thread
@@ -38,16 +39,15 @@ public final class CheatImportUi {
 
     /** Add: a file or a folder */
     public static void add(Activity a, String titleId) {
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
+        Sheet.Body box = new Sheet.Body(a);
         AlertDialog[] d = new AlertDialog[1];
-        PUi.add(box, PUi.body(a, "Cheats or a mod for this game, from this device. Peanuts never downloads any."), 0);
+        box.text("Cheats or a mod for this game, from this device. Peanuts never downloads any.");
         PUi.Setting file = new PUi.Setting(a, "", "A file", Feel.row(v -> { d[0].dismiss(); pick(a, false); })).value("A .zip or a .txt").chevron(a);
         Icons.tile((TextView) file.view.getChildAt(0), "list");
-        PUi.add(box, file.view, 12);
+        box.row(file.view);
         PUi.Setting folder = new PUi.Setting(a, "", "A folder", Feel.row(v -> { d[0].dismiss(); pick(a, true); })).value("With Atmosphère, Eden or Ryujinx folders, or a mod's").chevron(a);
         Icons.tile((TextView) folder.view.getChildAt(0), "folder");
-        PUi.add(box, folder.view, 4);
+        box.row(folder.view);
         d[0] = PUi.sheet(a, "Add cheats or mods", box).setNegativeButton("Cancel", null).create();
         Feel.dialog(d[0]);
         d[0].show();
@@ -58,7 +58,7 @@ public final class CheatImportUi {
                 .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "text/plain", "application/octet-stream"});
         i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
         try { waiting = true; a.startActivityForResult(i, folder ? REQ_FOLDER : REQ_FILE); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { dev.peanuts.ui.Toasts.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
     }
 
     /** A source's sheet › Save as a ZIP: the system's file picker makes the file, named as the source so an import names it the same ({@link #save}) */
@@ -67,7 +67,7 @@ public final class CheatImportUi {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
                 .putExtra(Intent.EXTRA_TITLE, s.name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "-") + ".zip");
         try { a.startActivityForResult(i, REQ_SAVE); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { dev.peanuts.ui.Toasts.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
     }
 
     /** The zip is made whole before the picked file is opened, so a source that cannot be read leaves no half zip */
@@ -75,7 +75,7 @@ public final class CheatImportUi {
         CheatsPage.Game g = CheatsPage.shown();
         CheatSources.Source s = g == null || saving == null ? null : CheatSources.find(CheatsBridge.folder(a, g.titleId), saving);
         saving = null;
-        if (s == null) { Toast.makeText(a, "Not saved. Open the game's Mods & Cheats again and save once more.", Toast.LENGTH_LONG).show(); return; }
+        if (s == null) { dev.peanuts.ui.Toasts.makeText(a, "Not saved. Open the game's Mods & Cheats again and save once more.", Toast.LENGTH_LONG).show(); return; }
         android.content.Context app = a.getApplicationContext();
         new Thread(() -> {
             String msg;
@@ -92,7 +92,7 @@ public final class CheatImportUi {
                 msg = "Not saved: the file could not be written. " + s.name + " is as it was.";
             }
             String fm = msg;
-            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> Toast.makeText(app, fm, Toast.LENGTH_LONG).show());
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> dev.peanuts.ui.Toasts.makeText(app, fm, Toast.LENGTH_LONG).show());
         }, "peanuts-cheats-save").start();
     }
 
@@ -106,7 +106,7 @@ public final class CheatImportUi {
         waiting = false;
         if (result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
         CheatsPage.Game g = CheatsPage.shown();
-        if (g == null) { Toast.makeText(a, "Open the game's Mods & Cheats again to add them.", Toast.LENGTH_LONG).show(); return true; }
+        if (g == null) { dev.peanuts.ui.Toasts.makeText(a, "Open the game's Mods & Cheats again to add them.", Toast.LENGTH_LONG).show(); return true; }
         Uri u = data.getData();
         boolean folder = request == REQ_FOLDER;
         CheatPick.read(a, u, folder, g.titleId, CheatsBridge.builds(g.titleId, g.packDir), "Add cheats or mods", r -> {
@@ -123,7 +123,7 @@ public final class CheatImportUi {
         String yours = version != null ? version : "your version";
         String kind = folder ? "folder" : CheatSources.FROM_ZIP.equals(from) ? "zip" : "file";
         if (f.mod) {   // romfs or exefs: the mod import, which takes a mod's cheats along
-            if (!CheatsPage.showMods() || !dev.peanuts.settings.ModsSection.installPicked(a, u, display, folder)) Toast.makeText(a, "Open the game's Mods & Cheats again to install the mod.", Toast.LENGTH_LONG).show();
+            if (!CheatsPage.showMods() || !dev.peanuts.settings.ModsSection.installPicked(a, u, display, folder)) dev.peanuts.ui.Toasts.makeText(a, "Open the game's Mods & Cheats again to install the mod.", Toast.LENGTH_LONG).show();
             return;
         }
         if (build == null) { message(a, "Build the game first", "Cheats are made for one build of the game, and this game's build is not known yet. Prepare the game, then add them."); return; }
@@ -189,25 +189,22 @@ public final class CheatImportUi {
             return;
         }
         Feel.accepted(a);
-        Toast.makeText(a, n > 0 ? "Added " + CheatsPage.count(n, "cheat") + ". Turn on the ones you want." : "Kept for another version.", Toast.LENGTH_LONG).show();
+        dev.peanuts.ui.Toasts.makeText(a, n > 0 ? "Added " + CheatsPage.count(n, "cheat") + ". Turn on the ones you want." : "Kept for another version.", Toast.LENGTH_LONG).show();
         CheatsPage.rebuild();
     }
 
     // ---- The dialogs, in the app's AlertDialog look ----
 
     private static void message(Activity a, String title, String text) {
-        AlertDialog d = new AlertDialog.Builder(a).setTitle(title).setMessage(text).setPositiveButton("OK", null).create();
+        AlertDialog d = new dev.peanuts.ui.Sheet(a).setTitle(title).setMessage(text).setPositiveButton("OK", null).create();
         Feel.dialog(d);
         d.show();
     }
 
     /** A dialog with a lead and lines of an icon, a heading and a line under it (icon: check, info, warning) */
     private static void dialog(Activity a, String title, String lead, List<String[]> lines, String negative, Runnable onNegative, String positive, Runnable onPositive) {
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        TextView l = PUi.body(a, lead);
-        l.setLineSpacing(0, 1.15f);
-        box.addView(l);
+        Sheet.Body box = new Sheet.Body(a);
+        box.text(lead).setLineSpacing(0, 1.15f);
         for (String[] line : lines) {
             LinearLayout r = PUi.row(a);
             r.setGravity(android.view.Gravity.TOP);
@@ -223,7 +220,7 @@ public final class CheatImportUi {
             sub.setLineSpacing(0, 1.1f);
             col.addView(sub);
             r.addView(col, PUi.weight());
-            PUi.add(box, r, 14);
+            box.group(r);   // a line, not a pressable row: no inner room of its own to stand on
         }
         AlertDialog.Builder b = PUi.sheet(a, title, box);
         if (positive != null) b.setPositiveButton(positive, onPositive == null ? null : Feel.confirm((x, w) -> onPositive.run()));

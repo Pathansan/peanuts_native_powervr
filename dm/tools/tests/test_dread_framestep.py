@@ -1,7 +1,6 @@
-# PEANUTS: new file (Metroid Dread 60 fps cutscenes: dm/games/010093801237C000/patches.py)
+# PEANUTS: new file (Metroid Dread 60 fps cutscenes: dm/games/010093801237C000/patches.tsv)
 """Metroid Dread's frame step stub (the cutscene predicate main+0x119a320 behind the state page's target): recorded through a context like docs_patches.py's, decoded with capstone and
 walked instruction by instruction for a target of 60, 30 and 0 (no game files: the site's original bytes are given to the context). Also the profile: fps_target 60 and the build ID."""
-import importlib.util
 from pathlib import Path
 import struct
 import sys
@@ -20,11 +19,9 @@ STATE = 0x72a20000   # a stand-in for FS_STATE_OFF (the real one is the page aft
 SITE_ORIG = bytes.fromhex('ff0305d1')   # sub sp, sp, #0x140: the predicate's first instruction
 
 
-def load_patches():
-    spec = importlib.util.spec_from_file_location('dread_patches', REPO / 'dm/games' / GAME / 'patches.py')
-    assert spec is not None and spec.loader is not None   # PEANUTS(upstream-candidate): required fixture loader.
-    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    return m
+def load_patches():   # the profile's patches.tsv rows (its frame step as step rows), as patch_nso.py takes them
+    import nso_match
+    return type('dread_patches', (), nso_match.read_patch_table(str(REPO / 'dm/games' / GAME / 'patches.tsv')))
 
 
 def record(fn, area=0x219a324):

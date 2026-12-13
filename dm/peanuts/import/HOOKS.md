@@ -14,7 +14,7 @@ APK like the other shared libraries in the module. The source list lives in this
 
 ## android/host/CMakeLists.txt (the reader inside the host library, 2026-11-15)
 
-The host reads a game's RomFS straight from its dumps at run time (`DM_ROMFS=nsp:...`, `dm/peanuts/peanuts_nsp.c`, `peanuts/docs/NSP-DIRECT.md`). For that
+The host reads a game's RomFS straight from its dumps at run time (`DM_ROMFS=nsp:...`, `dm/peanuts/peanuts_nsp.c`, `peanuts-docs/development/NSP-DIRECT.md`). For that
 `nx_nca.c`, `nx_crypto.c` and `nx_lz4.c` are also compiled into `libnxhost.so` (the `NSP_C` list between `# PEANUTS begin`/`end`, with `DM_NSP_DIRECT` in the
 host's definitions). Nothing of `nximport.c` (the `.nup` writer), `nx_zip.c` or the JNI goes there, and `libnximport.so` is unchanged. The host's copy is hidden
 by its version script, so the two libraries do not meet. What the run-time reader uses of the internals: `nximport_keys`, `nx_container_open_rt` (by descriptor,
@@ -79,7 +79,8 @@ whole RomFS is checked against its own levels as any patch is, and one with a re
 and call the update damaged (`the update v<n> reads parts of the base game's RomFS, and the base <id> has no RomFS`). <!-- PEANUTS -->
 
 Messages: `<file>: the base game|the update v<n>|the DLC <id> is damaged: <why>` (`title_what`). A container cut short is `nx_nca.c`'s own
-`<file>: <nca> lies outside its file (…): the file is cut off` (#697). `dev.peanuts.build.Compressed.failure` makes the card's words of both, one
+`<file>: <nca> lies outside its file (…): the file is cut off` (#697), unless the NCA is whole though its entry runs past the file's end: its header's own size fits
+in the file and those bytes hash to its name, and it is taken at that size (#1408). `dev.peanuts.build.Compressed.failure` makes the card's words of both, one
 sentence shape (`BuildListener.FILE_DAMAGED`: the game's sheet, no Retry).
 `NX_DEBUG=1` prints each check as it is set up and, after a `.nup` is written, how many blocks of each checked section were read.
 

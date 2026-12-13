@@ -1,7 +1,8 @@
 """The profile key push_desc_qcom_old (dm/games/README.md): on Qualcomm's own driver before 512.800 (V.qcom_old), `off` makes the Android replay create draw and
 compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (dm/gfx/vk_android/vka_pso.c layout_slow). Untitled Goose Game, Sea of
-Stars, Hollow Knight: Silksong and TRIANGLE STRATEGY set it (#888, #907, c3b1393e, #1153); every other profile keeps push descriptors on every driver, as
-before the switch existed: off cost Breath of the Wild about 45 % more replay CPU on 512.676. The player's own DM_VK_PUSH_DESC line (env.txt, Extra environment) still wins both ways.
+Stars, Hollow Knight: Silksong and TRIANGLE STRATEGY set it (#888, #907, c3b1393e, #1153) until the replay's rule for those drivers replaced it (descriptor
+writes one thread at a time, DM_VK_DESC_LOCK in vka_dev.c): no profile sets it now, and the key stays readable as a fallback that forces descriptor sets
+there (off cost Breath of the Wild about 45 % more replay CPU on 512.676). The player's own DM_VK_PUSH_DESC line (env.txt, Extra environment) still wins both ways.
 
 Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), the layout_slow
 expression cut from vka_pso.c and compiled against the expression before the switch (V.push_desc && ndesc <= V.max_push) over every driver state, and the
@@ -20,7 +21,9 @@ GAME = ROOT / 'dm/games/game.py'
 GEN = ROOT / 'dm/peanuts/profile/gen_runtime_profile.py'
 PSO = ROOT / 'dm/gfx/vk_android/vka_pso.c'
 AUTO = ROOT / 'dm/gfx/vk_android/vka_auto.h'
-SET = ('010082400BCC6000', '01008C0016544000', '010013C00E930000', '0100CC80140F8000')   # Untitled Goose Game, Sea of Stars, Hollow Knight: Silksong, TRIANGLE STRATEGY
+SET = ('010006E0230AC000', '01007820196A6000')   # the driver rule (DM_VK_DESC_LOCK) replaced it for Untitled Goose Game, Sea of Stars, Hollow Knight: Silksong and
+# TRIANGLE STRATEGY; Tales of Eternia Remastered (a sprite drawn from the font and UI atlases) and Red Dead Redemption (a vkResetCommandBuffer crash in the opening)
+# still go wrong on Qualcomm's driver before 512.800 with the rule on, so their profiles keep the key (each game's README.md, the author's reruns)
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
        'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')
@@ -54,7 +57,7 @@ class GameKey(unittest.TestCase):
             self.assertNotEqual(rc, 0, v)
             self.assertIn('push_desc_qcom_old must be on or off', out, v)
 
-    def test_real_profiles(self):   # off for the games it fixes (SET), on (0) for every other game
+    def test_real_profiles(self):   # on (0) for every game: the driver rule (DM_VK_DESC_LOCK) serves them
         titles = sorted(p.name for p in (ROOT / 'dm/games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
         self.assertGreater(len(titles), 100)
         for t in titles:
@@ -80,9 +83,11 @@ class RuntimeProfile(unittest.TestCase):   # the generic host's profile.bin carr
         with tempfile.TemporaryDirectory() as d:
             c = Path(d, 'read.c'); c.write_text(READ)
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(GEN.parent), '-o', str(Path(d, 'read')), str(c)], check=True)
-            for title, want in [(t, 1) for t in SET] + [('01007EF00011E000', 0)]:   # (Breath of the Wild: no row)
+            Path(d, 'games', ID).mkdir(parents=True); (Path(d, 'games', ID) / 'game.tsv').write_text(TSV + 'push_desc_qcom_old\toff\n')
+            env = dict(os.environ, DM_GAMES_DIR=str(Path(d, 'games')))
+            for title, want in ((ID, 1), ('01007EF00011E000', 0), ('010013C00E930000', 0)):   # (a synthetic profile that sets the key; Breath of the Wild, Silksong: no row)
                 out = Path(d, title + '.bin')
-                subprocess.run([sys.executable, str(GEN), 'profile', title, str(out)], check=True, capture_output=True)
+                subprocess.run([sys.executable, str(GEN), 'profile', title, str(out)], check=True, capture_output=True, env=env)
                 got = subprocess.run([str(Path(d, 'read')), str(out)], check=True, capture_output=True, text=True).stdout
                 self.assertEqual(int(got), want, title)
 
@@ -153,6 +158,25 @@ class LayoutPush(unittest.TestCase):   # vka_pso.c layout_slow's L->push line as
         for prof in (0, 1):
             for drv, qo, pd, mp, nd, now, before, rule in self.rows(prof, '0'): self.assertEqual(now, 0)   # off on any driver
             for drv, qo, pd, mp, nd, now, before, rule in self.rows(prof, ''): self.assertEqual(now, 0 if prof and qo else before)   # empty = unset
+
+
+DEV = ROOT / 'dm/gfx/vk_android/vka_dev.c'
+
+
+class DescLock(unittest.TestCase):   # the driver rule that replaces the key: descriptor writes one thread at a time on the same drivers (DM_VK_DESC_LOCK)
+    def test_default_is_the_old_driver(self):
+        src = DEV.read_text()
+        self.assertIn('VKA_ENV("DM_VK_DESC_LOCK", V.qcom_old)', src)
+        self.assertIn('V.qcom_old = vka_qcom_old(V.driver_id, V.props.driverVersion);', src)
+        self.assertIn('VKA_AUTO_ADD(in->qcom_old, "DM_VK_DESC_LOCK", 1,', AUTO.read_text())
+
+    def test_installed_before_the_encoder(self):   # the encoder copies the vk table's push entry (vka_enc_install): it must copy the locked one
+        src = DEV.read_text()
+        self.assertLess(src.index('desc_lock_install(pdr.driverName);'), src.index('vka_enc_install();'))
+        body = src[src.index('static void desc_lock_install('):]
+        body = body[:body.index('\n}\n')]
+        self.assertIn('vk.vkUpdateDescriptorSets = desc_upd;', body)
+        self.assertIn('vk.vkCmdPushDescriptorSetKHR = desc_push;', body)
 
 
 if __name__ == '__main__':

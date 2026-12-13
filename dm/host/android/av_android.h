@@ -115,7 +115,8 @@ static inline void nxw_u(nx_wbits *w, unsigned v, unsigned n) {
     while (n--) { if (w->bit >= w->cap * 8) { w->bad = 1; return; } uint8_t m = (uint8_t)(0x80 >> (w->bit % 8)); if ((v >> n) & 1) w->p[w->bit / 8] |= m; else w->p[w->bit / 8] &= (uint8_t)~m; w->bit++; }
 }
 static inline void nxw_ue(nx_wbits *w, unsigned v) { unsigned x = v + 1, z = 0; while ((x >> z) > 1) z++; nxw_u(w, 0, z); nxw_u(w, x, z + 1); }
-static inline size_t avc_sps_with_reorder(const uint8_t *nal, size_t n, unsigned reorder, uint8_t *out, size_t cap) {
+// avc_sps_with_bound: the same with max_dec_frame_buffering = decbuf (the host's measured bound, avc_rm_decbuf), when decbuf is at least max(reorder, max_num_ref_frames)
+static inline size_t avc_sps_with_bound(const uint8_t *nal, size_t n, unsigned reorder, unsigned decbuf, uint8_t *out, size_t cap) {
     if (n < 4 || (nal[0] & 31) != 7 || n > 1024) return 0;
     uint8_t rbsp[1024]; size_t m = 0;
     for (size_t i = 1; i < n; i++) { if (i >= 3 && nal[i] == 3 && !nal[i - 1] && !nal[i - 2]) continue; rbsp[m++] = nal[i]; }
@@ -160,7 +161,8 @@ static inline size_t avc_sps_with_reorder(const uint8_t *nal, size_t n, unsigned
     if (!vui) { nxw_u(&w, 1, 1); nxw_u(&w, 0, 8); }   // vui_parameters_present_flag, then aspect ... pic_struct all absent
     nxw_u(&w, 1, 1);                                  // bitstream_restriction_flag
     nxw_u(&w, 1, 1); nxw_ue(&w, 2); nxw_ue(&w, 1); nxw_ue(&w, 16); nxw_ue(&w, 16);   // motion_vectors_over_pic_boundaries, the denominators, mv lengths: their inferred values
-    nxw_ue(&w, reorder); nxw_ue(&w, reorder > refs ? reorder : refs);
+    unsigned least = reorder > refs ? reorder : refs;
+    nxw_ue(&w, reorder); nxw_ue(&w, decbuf > least && decbuf <= 16 ? decbuf : least);
     nxw_u(&w, 1, 1); while (w.bit % 8) nxw_u(&w, 0, 1);   // rbsp_trailing_bits
     if (w.bad) return 0;
     size_t o = 0, nb = w.bit / 8; int zeros = 0;
@@ -204,6 +206,173 @@ static inline int avc_sps_in_order(const uint8_t *nal, size_t n) {
     if (nxb_ue(&b) > 12) return 0;   // log2_max_frame_num_minus4
     unsigned poc = nxb_ue(&b);
     return !b.bad && poc == 2;
+}
+
+// ---------- H.264: the reorder bound a stream needs, measured by the host ----------
+// An SPS without VUI bitstream_restriction leaves max_num_reorder_frames at the level's whole DPB, and MediaCodec then keeps that many pictures before its first output
+// (avc_sps_with_bound). The host measures what the stream really needs: max_num_reorder_frames is, by its definition (H.264 E.2.1), the most pictures that precede one
+// picture in decode order and follow it in output order. Output order is PicOrderCnt (8.2.1), read from each picture's first slice header; the packets' times in decode order
+// give a second count, and the larger of the two is used (a larger bound only delays pictures, it never reorders them). Only streams this can be read for are measured:
+// pic_order_cnt_type 0, frame pictures only, an SPS without HRD parameters or a bound of its own, and the PPS that SPS goes with. Everything else keeps what it has today
+// (avc_rm_start's reasons). The bound is used only when it is below the level's DPB (avc_level_dpb), which is what the decoder would keep without it.
+// Not followed: memory_management_control_operation 5 (a POC reset inside a stream, rare); the packet times still count across it.
+enum { AVC_RM_MEASURE, AVC_RM_DECODE_ORDER, AVC_RM_UNREADABLE, AVC_RM_HRD, AVC_RM_OWN_BOUND, AVC_RM_POC1, AVC_RM_FIELDS };
+typedef struct {
+    unsigned profile, level, constraint3, sps_id, sep_plane, log2_fn, poc_type, log2_lsb, refs, wmb, hmu, frame_mbs_only;
+    int vui, hrd, restriction; unsigned own_reorder, own_decbuf;
+} avc_sps_facts;
+// The SPS fields the measurement needs (7.3.2.1.1, E.1.1). Returns 1, or 0 for an SPS it cannot read (an unknown profile among them)
+static inline int avc_sps_facts_read(const uint8_t *nal, size_t n, avc_sps_facts *f) {
+    memset(f, 0, sizeof *f);
+    if (n < 4 || (nal[0] & 31) != 7 || n > 1024) return 0;
+    uint8_t rbsp[1024]; size_t m = 0;
+    for (size_t i = 1; i < n; i++) { if (i >= 3 && nal[i] == 3 && !nal[i - 1] && !nal[i - 2]) continue; rbsp[m++] = nal[i]; }
+    nx_bits b = {rbsp, m, 0, 0};
+    f->profile = nxb_u(&b, 8); unsigned cs = nxb_u(&b, 8); f->constraint3 = (cs >> 4) & 1; f->level = nxb_u(&b, 8); f->sps_id = nxb_ue(&b);
+    switch (f->profile) {
+    case 44: case 83: case 86: case 100: case 110: case 118: case 122: case 128: case 134: case 135: case 138: case 139: case 144: case 244: {
+        unsigned chroma = nxb_ue(&b); if (chroma > 3) return 0;
+        if (chroma == 3) f->sep_plane = nxb_u(&b, 1);
+        nxb_ue(&b); nxb_ue(&b); nxb_u(&b, 1);
+        if (nxb_u(&b, 1)) for (unsigned i = 0; i < (chroma == 3 ? 12u : 8u) && !b.bad; i++) {
+            if (!nxb_u(&b, 1)) continue;
+            int last = 8, next = 8;
+            for (unsigned j = 0; j < (i < 6 ? 16u : 64u) && !b.bad; j++) { if (next) next = (last + nxb_se(&b)) & 255; if (next) last = next; }
+        }
+        break;
+    }
+    case 66: case 77: case 88: break;
+    default: return 0;
+    }
+    unsigned fn = nxb_ue(&b); if (fn > 12) return 0; f->log2_fn = fn + 4;
+    f->poc_type = nxb_ue(&b);
+    if (f->poc_type == 0) { unsigned l = nxb_ue(&b); if (l > 12) return 0; f->log2_lsb = l + 4; }
+    else if (f->poc_type == 1) { nxb_u(&b, 1); nxb_se(&b); nxb_se(&b); unsigned k = nxb_ue(&b); if (k > 255) return 0; for (unsigned i = 0; i < k; i++) nxb_se(&b); }
+    else if (f->poc_type != 2) return 0;
+    f->refs = nxb_ue(&b); nxb_u(&b, 1);
+    f->wmb = nxb_ue(&b) + 1; f->hmu = nxb_ue(&b) + 1; f->frame_mbs_only = nxb_u(&b, 1);
+    if (!f->frame_mbs_only) nxb_u(&b, 1);
+    nxb_u(&b, 1);
+    if (nxb_u(&b, 1)) { nxb_ue(&b); nxb_ue(&b); nxb_ue(&b); nxb_ue(&b); }
+    f->vui = (int)nxb_u(&b, 1);
+    if (f->vui) {
+        if (nxb_u(&b, 1) && nxb_u(&b, 8) == 255) nxb_u(&b, 32);
+        if (nxb_u(&b, 1)) nxb_u(&b, 1);
+        if (nxb_u(&b, 1)) { nxb_u(&b, 4); if (nxb_u(&b, 1)) nxb_u(&b, 24); }
+        if (nxb_u(&b, 1)) { nxb_ue(&b); nxb_ue(&b); }
+        if (nxb_u(&b, 1)) { nxb_u(&b, 32); nxb_u(&b, 32); nxb_u(&b, 1); }
+        if (nxb_u(&b, 1)) f->hrd = 1;
+        if (!f->hrd && nxb_u(&b, 1)) f->hrd = 1;
+        if (f->hrd) return !b.bad;   // the rest is not needed: such an SPS is left as it is
+        nxb_u(&b, 1);
+        if (nxb_u(&b, 1)) {
+            f->restriction = 1; nxb_u(&b, 1); nxb_ue(&b); nxb_ue(&b); nxb_ue(&b); nxb_ue(&b);
+            f->own_reorder = nxb_ue(&b); f->own_decbuf = nxb_ue(&b);
+        }
+    }
+    return !b.bad && f->refs <= 16 && f->wmb <= 1024 && f->hmu <= 1024;
+}
+// The frames the level's DPB holds (A.3.1 item h, Table A-1 MaxDpbMbs), at most 16: what a decoder keeps before its first picture for an SPS without a bound. 0 for an unknown level
+static inline unsigned avc_level_dpb(const avc_sps_facts *f) {
+    unsigned mbs;
+    switch (f->level) {
+    case 9: mbs = 396; break;
+    case 10: mbs = 396; break;
+    case 11: mbs = f->constraint3 && (f->profile == 66 || f->profile == 77 || f->profile == 88) ? 396 : 900; break;   // level 1b
+    case 12: case 13: case 20: mbs = 2376; break;
+    case 21: mbs = 4752; break;
+    case 22: case 30: mbs = 8100; break;
+    case 31: mbs = 18000; break;
+    case 32: mbs = 20480; break;
+    case 40: case 41: mbs = 32768; break;
+    case 42: mbs = 34816; break;
+    case 50: mbs = 110400; break;
+    case 51: case 52: mbs = 184320; break;
+    case 60: case 61: case 62: mbs = 696320; break;
+    default: return 0;
+    }
+    unsigned frame = f->wmb * f->hmu * (2 - f->frame_mbs_only), d = frame ? mbs / frame : 0;
+    return d > 16 ? 16 : d;
+}
+// PPS fields: its id, its SPS's id, bottom_field_pic_order_in_frame_present_flag (7.3.2.2). Returns 1, or 0 for a PPS it cannot read
+static inline int avc_pps_facts_read(const uint8_t *nal, size_t n, unsigned *pps_id, unsigned *sps_id, int *bottom) {
+    if (n < 2 || (nal[0] & 31) != 8) return 0;
+    uint8_t rbsp[64]; size_t m = 0;
+    for (size_t i = 1; i < n && m < sizeof rbsp; i++) { if (i >= 3 && nal[i] == 3 && !nal[i - 1] && !nal[i - 2]) continue; rbsp[m++] = nal[i]; }
+    nx_bits b = {rbsp, m, 0, 0};
+    *pps_id = nxb_ue(&b); *sps_id = nxb_ue(&b); nxb_u(&b, 1); *bottom = (int)nxb_u(&b, 1);
+    return !b.bad && *pps_id <= 255 && *sps_id <= 31;
+}
+#define AVC_RM_HIST 64
+typedef struct {
+    avc_sps_facts s; unsigned pps_id, dpb; int bottom;
+    int32_t prev_msb, prev_lsb;
+    int32_t poc[AVC_RM_HIST]; int64_t pts[AVC_RM_HIST]; int nh;   // the pictures since the last IDR, in decode order (the newest AVC_RM_HIST)
+    int depth_poc, depth_pts, pictures, bad;
+} avc_rmeter;
+// Whether a stream with these parameter sets is measured: AVC_RM_MEASURE, or the reason it keeps what it has today
+static inline int avc_rm_start(avc_rmeter *m, const uint8_t *sps, size_t nsps, const uint8_t *pps, size_t npps) {
+    memset(m, 0, sizeof *m);
+    if (avc_sps_in_order(sps, nsps)) return AVC_RM_DECODE_ORDER;   // the low latency path (avc_low_latency), exactly as before
+    if (!avc_sps_facts_read(sps, nsps, &m->s)) return AVC_RM_UNREADABLE;
+    if (m->s.hrd) return AVC_RM_HRD;
+    if (m->s.restriction) return AVC_RM_OWN_BOUND;
+    if (m->s.poc_type == 1) return AVC_RM_POC1;
+    if (m->s.poc_type != 0) return AVC_RM_UNREADABLE;
+    if (!m->s.frame_mbs_only) return AVC_RM_FIELDS;
+    unsigned sid;
+    if (!avc_pps_facts_read(pps, npps, &m->pps_id, &sid, &m->bottom) || sid != m->s.sps_id) return AVC_RM_UNREADABLE;
+    m->dpb = avc_level_dpb(&m->s);
+    if (m->dpb < 2) return AVC_RM_UNREADABLE;   // an unknown level, or a DPB of one picture: nothing to gain
+    return AVC_RM_MEASURE;
+}
+// The pictures held back before the decoder is configured: the level's DPB, which is what MediaCodec keeps before its first output for such a stream anyway
+static inline int avc_rm_window(const avc_rmeter *m) { return (int)m->dpb; }
+// A seek or flush: the next pictures are not ordered against the earlier ones (the depths found so far stay)
+static inline void avc_rm_restart(avc_rmeter *m) { m->nh = 0; m->prev_msb = m->prev_lsb = 0; }
+// One picture: its first slice NAL unit (types 1-5, without start code) and its packet's time (negative: none). Returns its reorder depth (the earlier pictures since the last
+// IDR that follow it in output order, the larger of the POC and time counts), or -1 for a slice header it cannot read (m->bad stays set)
+static inline int avc_rm_picture(avc_rmeter *m, const uint8_t *nal, size_t n, int64_t pts) {
+    int t = n ? nal[0] & 31 : 0;
+    if (n < 2 || t < 1 || t > 5) { m->bad = 1; return -1; }
+    int idr = t == 5, ref = (nal[0] >> 5) & 3;
+    uint8_t rbsp[48]; size_t k = 0;
+    for (size_t i = 1; i < n && k < sizeof rbsp; i++) { if (i >= 3 && nal[i] == 3 && !nal[i - 1] && !nal[i - 2]) continue; rbsp[k++] = nal[i]; }
+    nx_bits b = {rbsp, k, 0, 0};
+    nxb_ue(&b); nxb_ue(&b); unsigned pps = nxb_ue(&b);   // first_mb_in_slice, slice_type
+    if (m->s.sep_plane) nxb_u(&b, 2);
+    nxb_u(&b, m->s.log2_fn);
+    if (!m->s.frame_mbs_only && nxb_u(&b, 1)) { m->bad = 1; return -1; }   // a field picture
+    if (idr) nxb_ue(&b);
+    int32_t lsb = (int32_t)nxb_u(&b, m->s.log2_lsb), delta = m->bottom ? nxb_se(&b) : 0;
+    if (b.bad || pps != m->pps_id) { m->bad = 1; return -1; }
+    if (idr) { m->prev_msb = m->prev_lsb = 0; m->nh = 0; }   // every picture before an IDR is output before it
+    int32_t max = (int32_t)1 << m->s.log2_lsb, msb;
+    if (lsb < m->prev_lsb && m->prev_lsb - lsb >= max / 2) msb = m->prev_msb + max;
+    else if (lsb > m->prev_lsb && lsb - m->prev_lsb > max / 2) msb = m->prev_msb - max;
+    else msb = m->prev_msb;
+    int32_t top = msb + lsb, poc = delta < 0 ? top + delta : top;
+    if (ref) { m->prev_msb = msb; m->prev_lsb = lsb; }
+    int dp = 0, dt = 0;
+    for (int i = 0; i < m->nh; i++) { dp += m->poc[i] > poc; dt += pts >= 0 && m->pts[i] >= 0 && m->pts[i] > pts; }
+    if (m->nh == AVC_RM_HIST) { memmove(m->poc, m->poc + 1, (AVC_RM_HIST - 1) * sizeof *m->poc); memmove(m->pts, m->pts + 1, (AVC_RM_HIST - 1) * sizeof *m->pts); m->nh--; }
+    m->poc[m->nh] = poc; m->pts[m->nh] = pts; m->nh++;
+    if (dp > m->depth_poc) m->depth_poc = dp;
+    if (dt > m->depth_pts) m->depth_pts = dt;
+    m->pictures++;
+    return dp > dt ? dp : dt;
+}
+static inline int avc_rm_depth(const avc_rmeter *m) { return m->depth_poc > m->depth_pts ? m->depth_poc : m->depth_pts; }
+// The bound to give the decoder after the pictures measured so far, or -1: a slice header not readable, or a depth not below the level's DPB (nothing to gain)
+static inline int avc_rm_bound(const avc_rmeter *m) {
+    int d = avc_rm_depth(m);
+    return m->bad || !m->pictures || d >= (int)m->dpb ? -1 : d;
+}
+// max_dec_frame_buffering for that bound: the reference frames plus the pictures waiting for output (at most the bound), within the level's DPB. A decbuf of 0 gives
+// max(bound, max_num_ref_frames) can be short of that when a picture waits for output that is no reference
+static inline unsigned avc_rm_decbuf(const avc_rmeter *m, int bound) {
+    unsigned d = m->s.refs + (unsigned)bound;
+    return d > m->dpb ? m->dpb : d;
 }
 
 // ---------- MediaCodec output layouts ----------

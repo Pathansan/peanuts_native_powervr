@@ -9,7 +9,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -24,12 +23,13 @@ import dev.nxnative.android.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.users.Bottom;
+import dev.peanuts.users.TileGrid;
 import dev.peanuts.users.UserPictures;
 
 /**
  * Settings › Users › Miis: the player's own Miis, which games list as the console's (MiiStore writes files/mii/database.bin, the host reads it as DM_MII_DB), shared
- * by every user. The top screen shows them as cards with their faces, drawn from the firmware's parts (New Mii and Import Miis first); the bottom screen acts on
- * the focused one: Edit (the Mii editor, MiiEditor), Duplicate and Delete. Import Miis takes the Miis of another Switch emulator (Eden, yuzu, Ryujinx: their
+ * by every user. The page shows them as cards with their faces, drawn from the firmware's parts (New Mii and Import Miis first); a tap or A opens the Mii editor
+ * (MiiEditor), whose menu saves a copy or deletes. A second screen shows the focused one big, with Edit, Duplicate and Delete for touch. Import Miis takes the Miis of another Switch emulator (Eden, yuzu, Ryujinx: their
  * MiiDatabase.dat, a zip of their exported user data, or a .charinfo file; MiiImport, GitHub issue #320). A game started after a change sees it.
  */
 public final class MiiActivity extends Activity {
@@ -56,6 +56,7 @@ public final class MiiActivity extends Activity {
         setContentView(root);
         bottom = new Bottom(this, inline);
         if (saved != null) focused = saved.getString("focused");
+        dev.nxnative.android.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
     }
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putString("focused", focused); }
@@ -76,27 +77,18 @@ public final class MiiActivity extends Activity {
         PUi.add(content, PUi.small(this, "Games that ask for a Mii show yours first, then the six default Miis. A game started after a change sees it."), 0);
         if (!MiiGl.available(this))
             PUi.add(content, PUi.card(this), 12).addView(PUi.body(this, "Your firmware's Mii parts are missing, so the Miis show as letters. Add your firmware under Console in Settings to see their faces."));
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(Bottom.columns(this, wide ? 136 : 100, 5, 380, 5));   // as many as fit beside the bottom half, when it is on this screen
-        if (miis.size() < MiiStore.MAX_MIIS) { grid.addView(newMii(), cell()); grid.addView(importCard(), cell()); }
+        TileGrid grid = new TileGrid(this, wide ? 136 : 100, 10, 8);   // its columns from its own width: no tile cut at the edge
+        if (miis.size() < MiiStore.MAX_MIIS) { grid.addView(newMii()); grid.addView(importCard()); }
         View focus = null;
         for (MiiStore.Mii m : miis) {
             View c = card(m);
-            grid.addView(c, cell());
+            grid.addView(c);
             if (MiiStore.hex(m.createId).equals(focused)) focus = c;
         }
         PUi.add(content, grid, 12);
-        if (focus != null) { View f = focus; f.post(f::requestFocus); }
-        bottom.set(this::actions);
+        if (focus != null) { View f = focus; f.setFocusedByDefault(true); f.post(f::requestFocus); }   // the first D-pad press lands on it, not on Back
+        bottom.set(Bottom.onSecondScreen(this) ? this::actions : null);   // one screen: a tap edits, the editor's menu copies and deletes; no second card
         Feel.page(content, 1);
-    }
-
-    private GridLayout.LayoutParams cell() {
-        GridLayout.LayoutParams lp = new GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED));
-        lp.width = PUi.dp(this, wide ? 136 : 100);
-        int h = PUi.dp(this, 5);
-        lp.setMargins(h, h, h, h);
-        return lp;
     }
 
     private static GradientDrawable cardBg(Context c, boolean on) {
@@ -123,7 +115,7 @@ public final class MiiActivity extends Activity {
         c.addView(t);
         cards.put(id, c);
         c.setOnFocusChangeListener((v, has) -> { if (has) pick(id); });
-        c.setOnClickListener(Feel.row(v -> { pick(id); v.requestFocus(); }));
+        c.setOnClickListener(Feel.row(v -> { pick(id); MiiEditor.edit(this, EDIT, id); }));   // a tap or A edits
         return c;
     }
 
@@ -197,7 +189,7 @@ public final class MiiActivity extends Activity {
         c.setOnClickListener(Feel.button(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
             try { startActivityForResult(pick, IMPORT); }
-            catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "No file picker on this device.", Toast.LENGTH_LONG).show(); }
+            catch (android.content.ActivityNotFoundException e) { dev.peanuts.ui.Toasts.makeText(this, "No file picker on this device.", Toast.LENGTH_LONG).show(); }
         }));
         return c;
     }
@@ -226,7 +218,7 @@ public final class MiiActivity extends Activity {
         miis = MiiStore.load(getFilesDir());
         int found = f == null ? 0 : f.miis.size();
         List<MiiStore.Mii> add = found == 0 ? new java.util.ArrayList<>() : MiiImport.newOnes(miis, f.miis);
-        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        android.app.AlertDialog.Builder b = new dev.peanuts.ui.Sheet(this);
         if (found == 0) {
             b.setTitle("No Miis found").setMessage(file + " holds no Miis. Pick the Mii database of Eden, yuzu or Ryujinx: MiiDatabase.dat, in "
                     + "nand/system/save/8000000000000030 (Eden shows its files in the picker under its own name). A zip of the emulator's exported user data "
@@ -270,6 +262,7 @@ public final class MiiActivity extends Activity {
     private View actions(Context c) {
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_VERTICAL);   // the second screen's middle, as Picture's pick: no empty half under it
         int p = PUi.dp(c, 16);
         col.setPadding(p, p, p, p);
         MiiStore.Mii m = focused != null ? find(focused) : null;
@@ -304,7 +297,7 @@ public final class MiiActivity extends Activity {
     }
 
     private void duplicate(MiiStore.Mii m) {
-        if (miis.size() >= MiiStore.MAX_MIIS) { Toast.makeText(this, "There are already " + MiiStore.MAX_MIIS + " Miis. Delete one first.", Toast.LENGTH_LONG).show(); return; }
+        if (miis.size() >= MiiStore.MAX_MIIS) { dev.peanuts.ui.Toasts.makeText(this, "There are already " + MiiStore.MAX_MIIS + " Miis. Delete one first.", Toast.LENGTH_LONG).show(); return; }
         MiiStore.Mii copy = m.copy(MiiStore.copyName(m.name));
         miis.add(copy);
         if (!save()) return;
@@ -316,16 +309,21 @@ public final class MiiActivity extends Activity {
         PUi.confirmDanger(this, "Delete " + m.name + "?", "Games no longer list this Mii. A game that saved it keeps its own copy. A user whose picture it was keeps their background.", "Delete", () -> {
             miis.remove(m);
             if (!save()) return;
-            dev.peanuts.users.UserImages.miiGone(this, MiiStore.hex(m.createId));   // games no longer get it as a user's picture
-            try { UserPictures.forgetMii(getFilesDir(), MiiStore.hex(m.createId)); } catch (IOException ignored) { }
+            forget(this, MiiStore.hex(m.createId));
             focused = null;
             build();
         });
     }
 
+    /** A deleted Mii (here or in the editor's menu): games no longer get it as a user's picture */
+    static void forget(Context c, String id) {
+        dev.peanuts.users.UserImages.miiGone(c, id);
+        try { UserPictures.forgetMii(c.getFilesDir(), id); } catch (IOException ignored) { }
+    }
+
     private boolean save() {
         try { MiiStore.save(getFilesDir(), miis); return true; }
-        catch (IOException e) { Toast.makeText(this, "The Miis were not saved: the app could not write their files. Try again.", Toast.LENGTH_LONG).show(); return false; }
+        catch (IOException e) { dev.peanuts.ui.Toasts.makeText(this, "The Miis were not saved: the app could not write their files. Try again.", Toast.LENGTH_LONG).show(); return false; }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

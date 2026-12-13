@@ -33,7 +33,12 @@ static module_t g_main; module_t *g_mod = &g_main; int g_nmod = 1;
 int dm_main_imports(const char *prefix) { (void)prefix; return 0; }
 int dm_game_imports(const char *prefix) { (void)prefix; return 0; }   // (hle_fs.c asks this one since Banana Native v0.3.22)
 int dm_mii_standin(const char *dir) { (void)dir; return 0; }
+// the mod library hooks (dm/host/hle_mod.c): no library is open, so each passes through, as in a game without one
+const char *dm_mod_rom_redirect(const char *rest) { (void)rest; return NULL; }
+void dm_mod_save_commit_extra(const char *name, const char *work_dir) { (void)name; (void)work_dir; }
+int dm_mod_save_hidden(const char *file) { (void)file; return 0; }
 void dm_thread_service_request(void) {}
+void dm_thread_save_request(void) {}   // PEANUTS
 uint64_t plat_clock_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 int plat_mem_region(uint64_t addr, uint64_t *start, uint64_t *size, int *prot) { (void)addr; (void)start; (void)size; (void)prot; return -1; }
 int plat_clone_tree(const char *from, const char *to) { (void)from; (void)to; errno = ENOTSUP; return -1; }
@@ -170,8 +175,11 @@ static void test_importer(const FxGame *g, const char *what) {
     { NxNca t; char nm[48]; snprintf(nm, sizeof nm, "%s.nca", s.bt[0].program); const NxEntry *whole = nx_container_find(&s.bc, nm); NxEntry e = *whole;   // an NCA cut short, and one past its file's end
       e.size = whole->size / 2; int cut = nx_nca_open(&t, &s.bc, &e); if (!cut) nx_nca_close(&t);
       CHECK(cut && strstr(nximport_last_error(), "lies outside the NCA"), "an NCA whose section ends past the NCA's own end does not open (%s)", nximport_last_error());
-      e = *whole; e.size += 1ull << 40; int past = nx_nca_open(&t, &s.bc, &e); if (!past) nx_nca_close(&t);
-      CHECK(past && strstr(nximport_last_error(), "lies outside its file"), "nor one that ends past its file's end (%s)", nximport_last_error()); }
+      // PEANUTS (#1408): one whose entry ends past its file's end opens at its own header's size when those bytes hash to its name, else is cut off
+      e = *whole; e.size += 1ull << 40; int past = nx_nca_open(&t, &s.bc, &e); uint64_t got = past ? 0 : t.size; if (!past) nx_nca_close(&t);
+      CHECK(!past && got == whole->size, "one whose entry ends past its file's end opens at its own size, its bytes hashing to its name (%s)", past ? nximport_last_error() : "ok");
+      snprintf(e.name, sizeof e.name, "00000000000000000000000000000000.nca"); past = nx_nca_open(&t, &s.bc, &e); if (!past) nx_nca_close(&t);
+      CHECK(past && strstr(nximport_last_error(), "lies outside its file"), "but not one whose bytes do not: that file is cut off (%s)", nximport_last_error()); }
     { uint8_t buf[64]; NxSection *S = &s.upd.sec[s.sec]; NxBktr *b = S->bktr; int bsec = nx_nca_find_section(&s.base, NX_FS_ROMFS);   // offsets no section has
       CHECK(nx_sec_read_tc(&s.upd, s.sec, UINT64_MAX - 7, buf, 16, NULL) && nx_sec_read_raw(&s.base, bsec, UINT64_MAX - 7, buf, 16) &&
             nx_sec_read_raw(&s.base, bsec, s.base.sec[bsec].size - 8, buf, 16), "a read that ends past its section, or whose end wraps around 2^64, fails");

@@ -1,4 +1,4 @@
-// Long play under the dirty-page tracker (nvn_dirty.c), counting the memory maps its write protections leave in placed pool memory (docs/reference/memory.md "Write
+// Long play under the dirty-page tracker (nvn_dirty.c), counting the memory maps its write protections leave in placed pool memory (peanuts-docs/reference/memory.md "Write
 // tracking of small textures fills the process's memory maps"). On the phone a placed pool is the GPU kernel driver's mapping (kgsl), whose pieces never merge again
 // once mprotect has split them; the Mac merges, so the test models the driver: every boundary an mprotect call of the tracker cuts inside the range stays cut, and the
 // range's maps are the cuts plus one. A pool's compaction (vka_mem.c compact: the CPU map made again at the same address) clears the cuts.
@@ -94,6 +94,20 @@ int main(void) {
     CHECK(c.peak < MODEL_MAX && c.end < MODEL_MAX * VKMB_BUDGET_PCT / 100, "started late: under the limit, and under the budget at the end");
     CHECK(c.compactions >= 1 && c.compactions <= 2, "started late: compaction runs, once or twice (coarse blocks keep the regrowth small)");
     CHECK(!a.missed && !b.missed && !c.missed, "no write after an upload is missed, in any run");
+    // nvn_dirty_unprotect_unused releases interior pages of a destroyed texture without disturbing live neighbors
+    {
+        size_t pg = (size_t)getpagesize();
+        uint8_t *p = mmap(NULL, 8 * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) { perror("mmap"); exit(2); }
+        nvn_dirty_add_range(p, 8 * pg);
+        uint64_t t0 = nvn_dirty_now();
+        nvn_dirty_protect(p + pg, 4 * pg);   // pages 1..4 protected
+        nvn_dirty_unprotect_unused(p + 2 * pg, 2 * pg);   // interior pages 2..3 released
+        p[2 * pg] = 0x42;   // direct write succeeds without faulting
+        CHECK(nvn_dirty_since(p + 2 * pg, pg, t0) && !nvn_dirty_since(p + pg, pg, t0),
+              "nvn_dirty_unprotect_unused releases interior pages while keeping neighbor tracked");
+        munmap(p, 8 * pg);
+    }
     printf("t_dirty_maps: %s\n", g_fail ? "FAILED" : "all passed");
     return g_fail != 0;
 }

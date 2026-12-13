@@ -40,8 +40,9 @@ def offered(g):
     presets = [v[0] for v in g.values('res_preset') if len(v) >= 3 and (v[2] == 'default' or (re.fullmatch(r'(floor|fixed):\d+', v[2]) and pal and v[1] in outs))]
     opts = [clean(v[0]) for v in g.values('option') if v and v[0].strip()]
     ft = g.values('fps_target')
-    patches = g.dir / 'patches.py'
-    steps = bool(g.values('fps_steps')) or (bool(ft) and ft[0] and ft[0][0] != '0' and patches.is_file() and 'FRAME_STEP' in patches.read_text(encoding='utf-8'))
+    patches, table = g.dir / 'patches.py', g.dir / 'patches.tsv'   # a frame step: FRAME_STEP in the code, or the step_put / step_reloc_site rows of the table
+    stub = (patches.is_file() and 'FRAME_STEP' in patches.read_text(encoding='utf-8')) or (table.is_file() and re.search(r'(?m)^step_(put|reloc_site)\t', table.read_text(encoding='utf-8')) is not None)
+    steps = bool(g.values('fps_steps')) or (bool(ft) and ft[0] and ft[0][0] != '0' and stub)
     limit = g.values('fps_limit')
     limited = bool(g.values('fps_decouple')) or bool(limit and limit[0] and limit[0][0] != '0')
     return {'presets': presets, 'options': opts, 'steps': steps, 'limited': limited, 'dlss': bool(g.values('dlss_standin')), 'drs': bool(g.values('drs_ctl')),

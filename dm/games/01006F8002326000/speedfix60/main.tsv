@@ -1,5 +1,5 @@
 # PEANUTS: "ACNH 60 FPS + SpeedFix" v1.4.5 by tmouh (https://github.com/tmouh/acnh-60fps), CC BY-NC 4.0: see NOTICE.md. Its main IPS for 3.0.3 (FF1D1C05670DB6021C85B624A710B963.ips), converted unchanged
-# to cut rows <image offset> <original bytes> <new bytes> (dm/tools/ips_rows.py, with the comments of its speedfix_main.pchtxt); read by ../patches.py VARIANT_CUTS['60']
+# to cut rows <image offset> <original bytes> <new bytes> (dm/tools/ips_rows.py, with the comments of its speedfix_main.pchtxt); read by ../patches.tsv variant_rows (VARIANT_CUTS['60'])
 #
 # Model animation default step (models without their own rate): frames per update 1.0 -> 0.5
 0x374f700	08102e1e	08102c1e

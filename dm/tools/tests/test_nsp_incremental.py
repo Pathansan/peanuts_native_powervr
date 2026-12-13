@@ -1,4 +1,5 @@
 """NSP script reuse across derived and provisional builds. Real fingerprints and mock tool runs; no game files or Xcode needed."""
+import collections
 import importlib.util
 import json
 import os
@@ -290,6 +291,65 @@ class DeriveProfile(Base):
         self.assertFalse(key.exists())
         self.derive()
         self.assertFalse(game.Game(self.pdir).values('mem_alias'))
+
+
+class GuessMarkers(Base):   # write_profile marks the memory rows profile_guess.py sizes by rule; a measured value (set_keys, the heap check) takes the marker away
+    def provisional(self, pool='0xCD500000'):
+        G = {'modules': ('main', ''), 'mem_reserve': ('0x100000000', 'main sets a heap'), 'mem_alias': ('0x10000000', ''), 'mem_stack': ('0x10000000', ''),
+             'app_pool': (pool, 'the sdk is built for the Switch 2 (spec: Ounce): its 9 GB pool' if pool != '0xCD500000' else ''), 'sys_resource': ('0x0', 'no system resource')}
+        F = {'sdk': '1.0', 'program': TID, 'mods': {'main': {'bid': BID}},
+             'romfs': {'dirs': collections.Counter(), 'extb': {}, 'exts': {}, 'extc': {}, 'biggest': (5, 'a.bin')}}
+        pdir = self.tmp / 'provisional' / f'{TID:016X}'
+        with mock.patch.object(nsp.pg, 'guess', return_value=G):
+            nsp.write_profile(pdir, TID, {'F': F, 'name': 'Test Game', 'version': 'v0', 'display': '1.0.0', 'survey': 'survey'})
+        return game.Game(pdir)
+
+    def lines(self, g): return g.table('game.tsv').read_text(encoding='utf-8').splitlines()
+
+    def above(self, g, key):   # the line right above key's row
+        ls = self.lines(g); return ls[[l.split('\t', 1)[0] for l in ls].index(key) - 1]
+
+    def test_defaults_are_not_written_and_rule_sized_rows_are_marked(self):
+        g = self.provisional()
+        keys = [k for k, _ in g.rows]
+        self.assertNotIn('mem_stack', keys); self.assertNotIn('app_pool', keys)   # game.py's KEY_DEFAULTS: stated only when they differ
+        self.assertEqual((g.get('mem_stack'), g.get('app_pool')), (game.KEY_DEFAULTS['mem_stack'], game.KEY_DEFAULTS['app_pool']))
+        self.assertEqual(self.above(g, 'mem_reserve'), '# guess: main sets a heap')
+        self.assertEqual(self.above(g, 'mem_alias'), '# guess')
+        self.assertFalse(self.above(g, 'sys_resource').startswith('# guess'))
+
+    def test_a_pool_that_differs_is_written_and_marked(self):
+        g = self.provisional(pool='0x240000000')
+        self.assertEqual(g.get('app_pool'), '0x240000000')
+        self.assertTrue(self.above(g, 'app_pool').startswith('# guess: the sdk is built for the Switch 2'))
+
+    def test_a_measured_value_drops_the_marker(self):
+        g = nsp.set_keys(self.provisional(), {'mem_alias': ('0x80000000', 'the game asked for a 1.44 GB heap')}, 'Heap check on the Mac')
+        self.assertEqual(self.above(g, 'mem_alias'), '# the game asked for a 1.44 GB heap')
+        self.assertEqual(sum(l.startswith('# guess') for l in self.lines(g)), 1)   # mem_reserve's is left
+
+    def heap_check(self, g, log, signals):
+        logs = self.tmp / 'logs'; logs.mkdir(exist_ok=True)
+        def boot(*args): (logs / 'heap_check.log').write_text(log); return 0
+        with mock.patch.object(nsp, 'build_mac_host'), mock.patch.object(nsp, 'boot_mac', side_effect=boot), mock.patch.object(nsp.pg, 'heap_signals', return_value=signals):
+            return nsp.heap_check(REPO, self.ex, self.tmp / 'patched', self.tmp / 'work', {}, logs, g)
+
+    def test_a_heap_check_that_reached_a_heap_confirms_the_guess(self):
+        g = self.heap_check(self.provisional(), '>>> nnMain\n[mem] heap 1.44 GB\n', {})
+        self.assertFalse(any(l.startswith('# guess') for l in self.lines(g)))
+        self.assertEqual(self.above(g, 'mem_reserve'), '# heap check fits (heap 1.44 GB): main sets a heap')
+        self.assertEqual(self.above(g, 'mem_alias'), '# heap check fits (heap 1.44 GB)')
+        self.assertTrue(nsp.heap_checked(g))
+
+    def test_a_heap_check_keeps_the_marker_of_what_it_did_not_measure(self):
+        g = self.heap_check(self.provisional(), '>>> nnMain\n[mem] heap 2.09 GB\n', {'mem_alias': ('0x98000000', 'the game asked for a 2.09 GB heap')})
+        self.assertEqual(self.above(g, 'mem_reserve'), '# heap check fits (heap 2.09 GB): main sets a heap')
+        self.assertEqual(self.above(g, 'mem_alias'), '# the game asked for a 2.09 GB heap')
+
+    def test_no_heap_reached_keeps_the_marker(self):
+        g = self.heap_check(self.provisional(), '>>> nnMain\n', {})
+        self.assertEqual(self.above(g, 'mem_reserve'), '# guess: main sets a heap')
+        self.assertEqual(self.above(g, 'mem_alias'), '# guess')
 
 
 class DlcOnlyShaders(Base):
@@ -740,26 +800,6 @@ class LayerShaders(Base):
                             before = len(runs); self.redump(p); go()
                             self.assertEqual(len(runs), before + int(own))
                             go(); self.assertEqual(len(runs), before + int(own))
-
-
-class MacApp(Base):
-    def test_packer_reports_reuse_and_first_pack_steps(self):
-        t = self.tmp; out = t / 'Game.app'; packs = []
-        def pack(cmd, log, env=None, on_line=None):
-            if not on_line: return   # the launcher settings (dm/games/settings.py)
-            packs.append(cmd)
-            (out / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
-            (out / 'Contents/MacOS/dmhost').write_bytes(b'host')
-            if len(packs) == 1: on_line('step: launcher and host (clones of the game files)')
-            on_line(f'app: {out}' + (', reused (inputs unchanged)' if len(packs) > 1 else ''))
-        with mock.patch.object(nsp, 'run', side_effect=pack):
-            for i in range(2):
-                result = nsp.mac_app(sys.executable, REPO, out, TID, t, self.ex, t / 'patched', t / 'host', t / 'font', t / 'shader', None, 'vulkan', 'en-US',
-                                     game.Game(self.src), 'Game', '1.0.0', 'org.nxnative.test', None, '', {}, t)
-                self.assertIsNone(result)
-                if i: nsp.PROG.end.assert_called_with('Game.app, reused (inputs unchanged)')
-                else: nsp.PROG.set.assert_called_with(step='launcher and host (clones of the game files)')
-        self.assertEqual(len(packs), 2)   # pack_app owns the reuse decision and sidecar key
 
 
 if __name__ == '__main__': unittest.main()

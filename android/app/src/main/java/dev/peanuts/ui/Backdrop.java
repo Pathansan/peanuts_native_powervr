@@ -15,14 +15,13 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.SystemClock;
 import android.view.View;
-import android.view.animation.AnimationUtils;
 
 import dev.peanuts.PeanutsPrefs;
 
 import java.util.Random;
 
 /**
- * The themes' backgrounds, drawn by Banana's BananaBackgroundView (three PEANUTS lines: {@link #draw}, {@link #moves}, {@link #taps}), so every place
+ * The themes' backgrounds, drawn by Banana's BananaBackgroundView (four PEANUTS lines: {@link #draw}, {@link #moves}, {@link #frameNs}, {@link #taps}), so every place
  * that shows the peanut field shows the theme's instead without being touched. Classic answers draw false and the peanuts draw as before.
  * One field over both screens: the view finds its place in BackgroundFlow's field (on one screen the view is the field). Everything is in dp of
  * that field. Still themes draw once per layout; Aurora and Horizon's stars move with the view's own frames, and stand still under reduced motion.
@@ -48,8 +47,45 @@ public final class Backdrop {
         float[] f = BackgroundFlow.place(v);
         float ox = 0, oy = 0, fw = w / d, fh = h / d, hz = fh * 0.56f;
         if (f != null) { ox = f[0]; oy = f[1]; fw = f[2]; fh = f[3]; hz = f[4] * HORIZON_ON_TOP; }
-        paint(c, v.getContext(), k, ox, oy, fw, fh, hz, w / d, h / d, d, AnimationUtils.currentAnimationTimeMillis() / 1000.0);
+        double t = BackgroundFlow.ms(v) / 1000.0;   // Home's backgrounds stand still while idle (Ambient)
+        double[] at = DRAWN.get(v);
+        if (at == null) { at = new double[2]; DRAWN.put(v, at); }
+        at[0] = t;
+        at[1] = SystemClock.uptimeMillis();
+        paint(c, v.getContext(), k, ox, oy, fw, fh, hz, w / d, h / d, d, t);
         return true;
+    }
+
+    /** The background views that drew a theme's field, with the moment they drew it (its seconds) and when (uptime, ms): what glass reads (Glass.Slab) */
+    private static final java.util.Map<View, double[]> DRAWN = new java.util.WeakHashMap<>();
+    private static final int[] WIN = new int[2], HOST = new int[2];
+
+    /**
+     * For a view over a background (a slab of glass): its top-left corner in the background's field, the field's size, its horizon (all dp) and the moment
+     * the background last drew (seconds), so the piece of field it paints again lies exactly on what the background shows. Null when no background in its
+     * window drew a theme's field (a dialog's own window, Classic's peanuts)
+     */
+    static double[] field(View host) {
+        View root = host.getRootView(), bg = null;
+        for (View v : DRAWN.keySet()) if (v != null && v.isAttachedToWindow() && v.getRootView() == root) { bg = v; break; }
+        if (bg == null || bg.getWidth() == 0) return null;
+        double t = DRAWN.get(bg)[0];
+        float[] f = BackgroundFlow.place(host);
+        if (f != null) return new double[] {f[0], f[1], f[2], f[3], f[4] * HORIZON_ON_TOP, t};
+        float d = host.getResources().getDisplayMetrics().density, fh = bg.getHeight() / d;
+        bg.getLocationInWindow(WIN);
+        host.getLocationInWindow(HOST);
+        return new double[] {(HOST[0] - WIN[0]) / d, (HOST[1] - WIN[1]) / d, bg.getWidth() / d, fh, fh * 0.56f, t};
+    }
+
+    /** Whether the background in root's window is moving: it drew in the last frames and its theme moves (glass over it then draws with it) */
+    static boolean live(View root) {
+        long now = SystemClock.uptimeMillis();
+        for (java.util.Map.Entry<View, double[]> e : DRAWN.entrySet()) {
+            View v = e.getKey();
+            if (v != null && v.getRootView() == root && now - e.getValue()[1] < 100 && v.isAttachedToWindow() && moves(v)) return true;
+        }
+        return false;
     }
 
     /** A view that draws a theme's field itself (the Theme page's previews): drawn again with the others ({@link #redraw}) */
@@ -77,6 +113,7 @@ public final class Backdrop {
             case Themes.MONO: mono(c, ox, oy, fw, fh, vw, vh, d, t); break;
             case Themes.FROST: frost(c, ox, oy, fw, fh, vw, vh, d, t); break;
             case Themes.IRIDESCENT: iridescent(c, ox, oy, fw, fh, vw, vh, d, t); break;
+            case Themes.GLASS: lens(c, ox, oy, fw, fh, vw, vh, t); break;
             case Themes.GAMEART: GameArt.paint(c, ctx, ox, oy, vw, vh); break;
             case Themes.CUSTOM: CustomTheme.paint(c, ctx, ox, oy, fw, fh, vw, vh); break;
             case Themes.WINTER: Winter.paint(c, ox, oy, fw, fh, hz, vw, vh, t); break;
@@ -98,12 +135,15 @@ public final class Backdrop {
         return (T) o;
     }
 
+    /** BananaBackgroundView's least time between two of its frames (ns): Lens drifts a few dp a second, so 30 frames a second show it as smoothly as 60 */
+    public static long frameNs(View v, long built) { return Themes.GLASS.equals(Themes.current(v.getContext())) ? 32_000_000L : built; }
+
     /** BananaBackgroundView.running(): whether the background animates. Classic's drift and the moving themes stop under reduced motion */
     public static boolean moves(View v) {
         Context c = v.getContext();
         String k = Themes.current(c);
         if (Themes.GAMEART.equals(k)) return GameArt.fading();
-        if (!(Themes.CLASSIC.equals(k) || Themes.AURORA.equals(k) || Themes.HORIZON.equals(k) || Themes.MONO.equals(k) || Themes.FROST.equals(k) || Themes.IRIDESCENT.equals(k) || Themes.WINTER.equals(k))) return false;
+        if (!(Themes.CLASSIC.equals(k) || Themes.AURORA.equals(k) || Themes.HORIZON.equals(k) || Themes.MONO.equals(k) || Themes.FROST.equals(k) || Themes.IRIDESCENT.equals(k) || Themes.GLASS.equals(k) || Themes.WINTER.equals(k))) return false;
         return !reduced(c);
     }
 
@@ -183,6 +223,122 @@ public final class Backdrop {
         p.setAlpha(Math.round(alpha * 255));
         p.setStrokeWidth(width);
         c.drawPath(path, p);
+    }
+
+    // ---- Lens: pools of coloured light flowing slowly over a deep ground, behind clear glass ----
+
+    /** Each pool: where it rests (a share of the field), its radius (a share of the field's long side), how far it wanders (shares), and its path's speed (a
+     *  turn in about 70 to 110 s) and phase */
+    private static final float[][] POOLS = {
+            {0.16f, 0.20f, 0.42f, 0.10f, 0.08f, 0.071f, 0.0f},
+            {0.82f, 0.30f, 0.38f, 0.09f, 0.10f, 0.063f, 1.7f},
+            {0.50f, 0.62f, 0.46f, 0.14f, 0.07f, 0.057f, 3.1f},
+            {0.24f, 0.86f, 0.34f, 0.08f, 0.06f, 0.083f, 4.4f},
+            {0.78f, 0.84f, 0.36f, 0.11f, 0.08f, 0.066f, 5.6f},
+    };
+    /** Electric blue, violet, sea teal, magenta, sky: deep, saturated light that the glass bends and splits */
+    private static final int[] POOL_COLOURS = {0x9E2F6BFF, 0x948A3FFF, 0x8000B8C8, 0x80FF4FA3, 0x6640C8FF};
+
+    private static void lens(Canvas c, float ox, float oy, float fw, float fh, float vw, float vh, double t) {
+        Bed bed = lensBed(fw, fh, t);
+        c.save();
+        c.clipRect(ox, oy, ox + vw, oy + vh);
+        c.drawBitmap(bed.b, null, bed.field, BITMAP);   // the whole field's place: every screen and every glass card map it the same way
+        c.restore();
+        // what the glass has to bend: thin lines of light flowing slowly sideways (one shape two widths long, moved, so nothing is made per frame) and
+        // a scatter of small soft points drifting up
+        Path[] lines = made("lens-lines", fw, fh, 0, () -> lensLines(fw, fh));
+        float shift = (float) ((t / 90.0) % 1.0) * fw;
+        for (int i = 0; i < lines.length; i++) {
+            LINE.setColor(LENS_LINES[i]);
+            LINE.setStrokeWidth(2.4f - i * 0.5f);
+            c.save();
+            c.translate(-((shift * (1 + i * 0.35f)) % fw), 0);
+            c.drawPath(lines[i], LINE);
+            c.restore();
+        }
+        FILL.setColor(0xFFFFFFFF);
+        for (float[] s : LENS_POINTS) {
+            float px = s[0] * fw, py = (float) ((((s[1] - t * s[3] / fh) % 1.0) + 1.0) % 1.0) * fh;
+            if (px < ox - 8 || px > ox + vw + 8 || py < oy - 8 || py > oy + vh + 8) continue;
+            FILL.setAlpha(Math.round(s[4] * 255));
+            c.drawCircle(px, py, s[2], FILL);
+        }
+        FILL.setAlpha(255);
+    }
+
+    /** Lens's ground and pools for one moment, painted small (a quarter of a pixel per dp; they are soft enough that the small picture drawn large looks
+     *  the same as painting them full size) and painted again only when the moment changed: a screen fills one layer for them instead of six, and the
+     *  screens and the glass cards over them share one picture per frame */
+    private static final float BED = 0.25f;
+
+    private static final class Bed {
+        final Bitmap b;
+        final Canvas c;
+        final RectF field;
+        double t = Double.NaN;
+
+        Bed(float fw, float fh) {
+            b = Bitmap.createBitmap(Math.max(1, Math.round(fw * BED)), Math.max(1, Math.round(fh * BED)), Bitmap.Config.ARGB_8888);
+            c = new Canvas(b);
+            c.scale(b.getWidth() / fw, b.getHeight() / fh);
+            field = new RectF(0, 0, fw, fh);
+        }
+    }
+
+    private static Bed lensBed(float fw, float fh, double t) {
+        Bed bed = made("lens-bed", fw, fh, 0, () -> new Bed(fw, fh));
+        if (bed.t == t) return bed;
+        bed.t = t;
+        bed.b.eraseColor(0);   // also marks the pixels changed, so the renderer takes the new picture
+        Canvas c = bed.c;
+        FILL.setShader(made("lens-ground", fw, fh, 0, () -> new LinearGradient(0, 0, fw * 0.35f, fh, new int[] {0xFF0D1330, 0xFF080B1A, 0xFF05060E}, new float[] {0, 0.55f, 1}, Shader.TileMode.CLAMP)));
+        c.drawRect(0, 0, fw, fh, FILL);
+        float big = Math.max(fw, fh);
+        for (int i = 0; i < POOLS.length; i++) {
+            float[] p = POOLS[i];
+            double a = t * p[5] + p[6];
+            float x = fw * (p[0] + p[3] * (float) Math.sin(a)), y = fh * (p[1] + p[4] * (float) Math.cos(a * 1.31 + i)), r = big * p[2];
+            int col = POOL_COLOURS[i];
+            RadialGradient g = made("lens-pool" + i, r, 0, 0, () -> new RadialGradient(0, 0, r, new int[] {col, (col & 0x00FFFFFF) | ((Color.alpha(col) * 2 / 5) << 24), col & 0x00FFFFFF},
+                    new float[] {0, 0.45f, 1}, Shader.TileMode.CLAMP));
+            FILL.setShader(g);
+            c.save();
+            c.translate(x, y);
+            c.drawCircle(0, 0, r, FILL);
+            c.restore();
+        }
+        FILL.setShader(null);
+        return bed;
+    }
+
+    /** The lines' colours: ice blue, lilac, sea green; see-through */
+    private static final int[] LENS_LINES = {0x669BC4FF, 0x59C4A8FF, 0x4D7FE8D8};
+    /** The points: x, y (shares), radius (dp), rise (dp a second), alpha */
+    private static final float[][] LENS_POINTS = lensPoints(46, 41);
+
+    private static float[][] lensPoints(int n, long seed) {
+        Random r = new Random(seed);
+        float[][] out = new float[n][];
+        for (int i = 0; i < n; i++) out[i] = new float[] {r.nextFloat(), r.nextFloat(), 1.2f + r.nextFloat() * 2.4f, 2f + r.nextFloat() * 5f, 0.18f + r.nextFloat() * 0.32f};
+        return out;
+    }
+
+    /** Three waves across two widths of the field, so a shift by one width wraps without a seam */
+    private static Path[] lensLines(float fw, float fh) {
+        Path[] out = new Path[3];
+        float[] y = {0.32f, 0.55f, 0.76f}, amp = {0.07f, 0.09f, 0.06f};
+        for (int i = 0; i < 3; i++) {
+            Path p = new Path();
+            for (int k = 0; k <= 128; k++) {
+                float x = fw * 2 * k / 128f;
+                double a = 2 * Math.PI * 2 * k / 128.0;   // one period a width
+                float yy = fh * (y[i] + amp[i] * (float) Math.sin(a + i * 1.9) + amp[i] * 0.35f * (float) Math.sin(2 * a + i));
+                if (k == 0) p.moveTo(x, yy); else p.lineTo(x, yy);
+            }
+            out[i] = p;
+        }
+        return out;
     }
 
     // ---- Contours: the rings of one hill, its peak in the field's middle (on the hinge on a Thor) ----

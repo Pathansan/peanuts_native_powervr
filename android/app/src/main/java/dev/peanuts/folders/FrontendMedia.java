@@ -24,16 +24,17 @@ public final class FrontendMedia {
     private FrontendMedia() {}
 
     /** The picture types a cover comes from, best first: Cocoon's square icon, then ES-DE's box front (cut square from its middle) */
-    public static final List<String> COVER = Arrays.asList("icon", "covers");
+    public static final List<String> COVER = Arrays.asList("icon", "covers", "box2d");
     /** The picture types a banner comes from, best first: wide art made for it, then the title screen, then a screenshot */
-    public static final List<String> BANNER = Arrays.asList("hero", "fanart", "screenshot_title", "titlescreens", "screenshot_gameplay", "screenshots");
-    private static final List<String> ESDE = Arrays.asList("covers", "fanart", "titlescreens", "screenshots", "marquees", "miximages");
+    public static final List<String> BANNER = Arrays.asList("hero", "fanart", "fanarts", "screenshot_title", "titlescreens", "screenshot_gameplay", "screenshots");
+    private static final List<String> ESDE = Arrays.asList("covers", "fanart", "titlescreens", "marquees", "miximages");
     private static final List<String> COCOON = Arrays.asList("icon", "hero", "screenshot_title", "screenshot_gameplay", "logo");
+    private static final List<String> NEOSTATION = Arrays.asList("box2d", "fanarts", "wheels");
     private static final Pattern ID = Pattern.compile("(?i)(?<![0-9a-f])(01[0-9a-f]{14})(?![0-9a-f])");
 
     /** The folder with the Switch's picture types: picked/downloaded_media/switch, picked/switch or picked itself; null when none of them has one */
     public static File systemDir(File picked) {
-        for (File d : new File[] {new File(new File(picked, "downloaded_media"), "switch"), new File(picked, "switch"), picked})
+        for (File d : new File[] {new File(picked, "downloaded_media/switch"), new File(picked, "media/switch"), new File(picked, "switch"), picked})
             if (layout(d) != null) return d;
         return null;
     }
@@ -42,8 +43,11 @@ public final class FrontendMedia {
     public static String layout(File sys) {
         if (sys == null) return null;
         for (String t : COCOON) if (new File(sys, t).isDirectory()) return "Cocoon";
+        for (String t : NEOSTATION) if (new File(sys, t).isDirectory()) return "NeoStation";
         for (String t : ESDE) if (new File(sys, t).isDirectory()) return "ES-DE";
-        return null;
+        if (!new File(sys, "screenshots").isDirectory()) return null;
+        File parent = sys.getAbsoluteFile().getParentFile();
+        return "switch".equals(sys.getName()) && parent != null && "media".equals(parent.getName()) ? "NeoStation" : "ES-DE";
     }
 
     /** Every picture of each type, read once (sync reads all games against it) */

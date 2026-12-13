@@ -13,6 +13,8 @@ program_id	01006B601380E000
 name	Kirby's Return to Dream Land Deluxe
 ipa	KirbysReturnToDreamLandDeluxe.ipa
 app_category	public.app-category.games
+# Crashed at boot with Android's fallback font: the launcher asks for the firmware first (dev.peanuts.ui.FontGate)
+needs_firmware_fonts	1
 
 # ---- Versions ----
 build	v0	1.0.0	main=fa24ea3c3a512c072a2062556c9c9692	subsdk0=d0f13015e5badf2243d60a2bc9b978dd	sdk=3644a6760469451cabc99f00c540acc2
@@ -40,8 +42,7 @@ shader_note	Kirby's Return to Dream Land Deluxe shaders
 # PEANUTS begin: picture shapes, untested candidates (aspect_plan, dm/host/aspect_plan.h): Game settings > Display > Fill
 # NOT SEEN ON A DEVICE. Every place the 1.0.0 pack's main has the packed 1920x1080 sizes in code and the 16/9 float words (a scan of the code on 2026-11-21, no community patch behind them):
 # the 3D view may follow the screen, the 2D layer may not, or the game may draw wrongly or not start with Fill. Fit is unchanged. Take out the
-# rows that prove wrong, and aspect_plan_untested once a device has shown the rest right (the note says what was seen).
-aspect_plan_untested	1
+# rows that prove wrong, and list the game in peanuts/aspect-tested.tsv once a device has shown the rest right (the note says what was seen).
 aspect_plan	fa24ea3c3a512c072a2062556c9c9692	width_movz	m0x53610c	08f080d2
 aspect_plan	fa24ea3c3a512c072a2062556c9c9692	width_movz	m0x5368bc	08f080d2
 # PEANUTS end

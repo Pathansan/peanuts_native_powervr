@@ -290,6 +290,8 @@ public final class BuildLogShare {
         s.kv("shader chains", dev.nxnative.android.BuildConfig.NX_DMSH_CHAIN + " / " + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + ", translator " + dev.nxnative.android.BuildConfig.NX_XLATE_SOURCE);
         try { s.kv("installed", BuildLogBundle.time(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime)); } catch (Exception e) { s.kv("installed", "?"); }
 
+        s.kv("build kits", Kits.shareLine(c, t, pack(c, t)));   // an issue from an unsigned build kit is told apart here (Kits.mark)
+
         s.head("Phone");
         s.kv("model", Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")");
         s.kv("chip", Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL);
@@ -402,6 +404,12 @@ public final class BuildLogShare {
         if (t == null) return String.valueOf(titleId);
         try { for (String[] g : Upstream.listedGames(c, t)) if (!g[0].isEmpty()) return g[0]; } catch (ReflectiveOperationException | RuntimeException e) { /* the log's */ }
         return nameOf(new ArrayList<>(), BuildLog.file(dir(c), t), t);
+    }
+
+    /** The game's pack folder as the launcher's list has it (its kit record says which build kit it was built with), null when it is not listed */
+    private static File pack(Context c, String t) {
+        try { for (String[] g : Upstream.listedGames(c, t)) if (!g[2].isEmpty()) return new File(g[2]); } catch (ReflectiveOperationException | RuntimeException e) { /* not listed */ }
+        return null;
     }
 
     /** Whether a build log of this game exists (the entry points show their row for any game; this only picks words) */

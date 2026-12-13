@@ -30,7 +30,7 @@ The base game (`v0`) is not listed: the update is the package build.
 
 The RomFS is one Unreal pak, `EuropaSwitch/Content/Paks/EuropaSwitch-Switch.pak` (2.2 GB), with Oodle-compressed entries and no shader code archives: the shaders are inline in the cooked packages and in `Engine/GlobalShaderCache-SF_GLSL_SWITCH.bin` (1,644 of them), as DRAGON BALL Z: KAKAROT's. 11,537 stage shaders: 2,928 vertex, 7,814 pixel, 792 compute, 3 geometry; all in the `other` group, as Kakarot's (`shader_groups` names shader code archives, which this pak has none of). The split needs the Oodle streams decoded: without a decoder it reads none (`[RED] … Oodle- or LZ5-compressed game files`, `shaders: 0`); with the ooz worker (`DM_OODLE_OOZ`, `dm/third_party/ooz`) it reads them all. The vertex shaders are paired with a cover pixel shader (2,928 variation pairs). The Vulkan library is 208.4 MB (703.0 MB of SPIR-V before compression).
 
-Not in `peanuts_build.py` `PC_DECODE`: a PC build of this game needs `DM_OODLE_OOZ` set by hand until it is added (the phone's Build uses the game's own decoder or the APK's ooz library).
+No `pc_build.tsv` yet: a PC build of this game needs `DM_OODLE_OOZ` set by hand until one says `decode oodle` (the phone's Build uses the game's own decoder or the APK's ooz library).
 
 ## Rewrite census
 

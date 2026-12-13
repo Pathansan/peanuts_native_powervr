@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import nso_code
+import nso_match
 
 RET, NOP = 0xd65f03c0, 0xd503201f
 FN, FN2, TEXT = 0x1000, 0x2000, 0x4000
@@ -97,9 +98,11 @@ class SeadRate(unittest.TestCase):
 class OptIn(unittest.TestCase):
     def test_rows_only_for_profiles_that_opt_in(self):   # an OBS row of the gate in a profile without fps_decouple sead would gate a game nobody checked
         games = Path(__file__).resolve().parents[2] / 'games'
-        for p in sorted(games.glob('*/patches.py')):
-            src = p.read_text(encoding='utf-8')
-            ns = {'__file__': str(p)}; exec(compile(src, str(p), 'exec'), ns)   # (a profile's patches.py may read its own files: Animal Crossing's speedfix60/; PEANUTS, 0.1.8)
+        for p in sorted(games.glob('*/patches.py')) + sorted(games.glob('*/patches.tsv')):   # a profile's code and its tables as data rows
+            if p.suffix == '.tsv': ns = nso_match.read_patch_table(str(p))
+            else:
+                src = p.read_text(encoding='utf-8')
+                ns = {'__file__': str(p)}; exec(compile(src, str(p), 'exec'), ns)   # (a profile's patches.py may read its own files; PEANUTS, 0.1.8)
             rows = [oid for gates in ns.get('OBS', {}).values() for _, oid, _, _ in gates if oid & 0xff == nso_code.OBS_SEAD_RATE]
             tsv = (p.parent / 'game.tsv').read_text(encoding='utf-8').splitlines()
             if rows: self.assertIn('fps_decouple\tsead', [l.strip() for l in tsv], p)

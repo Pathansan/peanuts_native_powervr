@@ -15,10 +15,10 @@
 #   peanuts_build.py "Dump folder" --dry-run --push                                                                    print the commands, write nothing
 # Keys: --keys, else NX_KEYS, else ~/.switch/prod.keys: the importer needs your own prod.keys (the import only; packs need none).
 # Importer: --importer, else NX_IMPORTER, else built into peanuts/.build/nximport (needs cmake and a C compiler).
-# Oodle and Unreal games (PC_DECODE below), on Linux and macOS (x86-64 or arm64): the Oodle decoding worker unoodle (dm/third_party/ooz, a GPL-3.0-or-later program
+# Oodle and Unreal games (dm/games/<title ID>/pc_build.tsv), on Linux and macOS (x86-64 or arm64): the Oodle decoding worker unoodle (dm/third_party/ooz, a GPL-3.0-or-later program
 # of its own, built into peanuts/.build/ooz with a C++ compiler and patch) and, for the Unreal ones on Linux, the _nxaes module (peanuts/.build/pymod, a C compiler
 # and Python's headers; macOS has CommonCrypto); the pack step then gets DM_OODLE_OOZ and DM_UE_DECODE. Every other game with such a step, and Windows, is refused
-# as before (peanuts/docs/BUILDER.md).
+# as before (peanuts-docs/development/BUILDER.md).
 # --any-version packs an update the game's profile (dm/games/<titleID>/game.tsv) has no build row for. --force-nup rebuilds a .nup that is already there.
 # The icon: for .nsp/.xci/.nsz/.xcz inputs the title's icon is written beside the .nup as "<the .nup's name without .nup>.png" (the app and push-pack.py use it; a failure only warns).
 # Output: the .nup (beside the first input unless --nup) and the pack (<titleID>-work/android-pack beside the .nup, as pack_android.py writes it).
@@ -249,31 +249,21 @@ STEP_MARKERS = (
 )
 
 
-# The games whose Oodle or Unreal shader step this computer does itself (Linux and macOS, x86-64 and arm64), each one checked on a PC against its profile's shader keys
-# (dm/third_party/ooz/README.md "Checked"). True: it has Oodle streams, which the unoodle worker decodes; False: an Unreal game whose archives need no Oodle decoder.
-PC_DECODE = {
-    '010051C0134F8000': True,    # PEANUTS: Kakarot (inline Unreal cooked packages, Oodle)
-    '0100A3D008C5C000': True,    # PEANUTS: Pokémon Scarlet (Trinity packs, Oodle)
-    '01008F6008C5E000': True,    # PEANUTS: Pokémon Violet (Trinity packs, Oodle)
-    '01001F5010DFA000': True,    # Pokémon Legends: Arceus (GFPAK entries, Oodle Kraken)
-    '0100F43008C44000': True,    # Pokémon Legends: Z-A (Trinity packs, Oodle Mermaid)
-    '01009720213B0000': True,    # Captain Tsubasa 2: World Fighters (Unreal IoStore, Oodle)
-    '0100AD80208A8000': True,    # PEANUTS: Demon Slayer 2 (inline Unreal IoStore shaders, Oodle)
-    '0100606026F12000': True,    # FINAL FANTASY RESONANCE (Unreal IoStore, Oodle Mermaid)
-    '0100F7E00C70E000': True,    # PEANUTS: Hogwarts Legacy 1.0.5 (Unreal pak, Oodle Kraken): a PC build's split had all 65,047 of the profile's keys, its tables the profile's byte for byte (2026-11-22)
-    '010069C01AB82000': True,    # PEANUTS: SHIN MEGAMI TENSEI V: Vengeance 1.0.3 (inline Unreal cooked packages in paks, Oodle): a PC build's targeted split had all 19,746 of the profile's keys and no other, its tables the profile's byte for byte (2026-11-30)
-    '01005270232F2000': True,    # OCTOPATH TRAVELER 0 (Unreal pak, Oodle Mermaid): its streams and keys were checked, a build from its game files was not run
-    '01003E601E324000': False,   # DRAGON QUEST III HD-2D Remake (Unreal pak, LZ4)
-    '0100A7C01B792000': True,    # PEANUTS: Minecraft Dungeons II 1.1.3.0 (Unreal IoStore, Oodle Leviathan): an arm64 Mac build's split had all 15,826 of the profile's keys (2026-11-27)
-    '0100739018020000': False,   # PEANUTS: LEGO 2K Drive 1.17 (Unreal pak, LZ4 shader archives): an arm64 Mac build's split had all 15,885 of the profile's keys (2026-11-27)
-}
-
-# The games whose shaders sit in Oodle-compressed archives this computer has no checked decoder for: refused before the import (check_device_steps) unless a decoder
-# is given (DM_OODLE_OOZ, or the game's own with DM_OODLE_HOST and DM_OODLE_MODULES). New Pokémon Snap's DRPF archives: drp.py takes the ooz worker, but no PC build
-# from its game files has been checked against the profile's keys, so it is not in PC_DECODE
-PC_REFUSE = {
-    '0100F4300BF2C000': 'its shaders are in DRPF archives with Oodle-compressed entries',   # New Pokémon Snap
-}
+# What this computer does for a game's Oodle or Unreal shaders is the game's own fact: dm/games/<title ID>/pc_build.tsv, row "decode" (no game is listed by
+# title ID here, peanuts-docs/project/ARCHITECTURE.md). oodle: it has Oodle streams, which the unoodle worker decodes, each game checked on a PC against its profile's
+# shader keys (dm/third_party/ooz/README.md "Checked"); unreal: an Unreal game whose archives need no Oodle decoder; refuse: no checked decoder (the reason
+# follows), refused before the import (check_device_steps) unless a decoder is given (DM_OODLE_OOZ, or the game's own with DM_OODLE_HOST and DM_OODLE_MODULES).
+def pc_build(app):
+    """-> (decode, note) from dm/games/<app>/pc_build.tsv, or (None, '')"""
+    tsv = REPO / 'dm' / 'games' / app / 'pc_build.tsv'
+    if tsv.is_file():
+        for line in tsv.read_text(encoding='utf-8', errors='replace').splitlines():
+            row = line.split('\t')
+            if row[0] != 'decode': continue
+            if len(row) < 2 or row[1] not in ('oodle', 'unreal', 'refuse') or (row[1] == 'refuse' and (len(row) < 3 or not row[2].strip())):
+                die(f'{tsv}: the decode row must be "decode<TAB>oodle|unreal|refuse<TAB>note" (refuse needs its reason): {line!r}')
+            return row[1], (row[2] if len(row) > 2 else '')
+    return None, ''
 
 
 def profile_has(app, marker):
@@ -296,7 +286,7 @@ def build_unoodle():
         return None, ('the Oodle worker (dm/third_party/ooz) is built on Linux and macOS, x86-64 and arm64 (its decoder uses x86 SSE2 intrinsics; ooz_neon.h has them '
                       f'for arm64), and this is {platform.machine() or "an unknown processor"} on {sys.platform}')
     exe = OOZ_BUILD / 'unoodle'
-    if not stale(exe, [OOZ_SRC / f for f in ('kraken.cpp', 'stdafx.h', 'unoodle.cpp', 'ooz-port.patch', 'ooz-guards.patch', 'ooz-arm64.patch', 'ooz_neon.h', 'build.sh')]): return exe, ''
+    if not stale(exe, [OOZ_SRC / f for f in ('kraken.cpp', 'stdafx.h', 'unoodle.cpp', 'ooz-port.patch', 'ooz-guards.patch', 'ooz-multiarrays.patch', 'ooz-arm64.patch', 'ooz_neon.h', 'build.sh')]): return exe, ''
     cxx = os.environ.get('CXX') or next((c for c in ('g++', 'clang++', 'c++') if shutil.which(c)), None)
     if not cxx: return None, 'the Oodle worker (dm/third_party/ooz) needs a C++ compiler (g++ or clang++) on PATH'
     if not shutil.which('patch'): return None, 'the Oodle worker (dm/third_party/ooz) needs the patch program on PATH'
@@ -342,21 +332,22 @@ def build_pymod(name, src):
 def pc_decode(app, name=None):
     """What this computer does itself for a game whose shaders are Oodle-compressed or in Unreal archives -> the settings its pack step gets ({} = nothing: every
     other game, and whatever check_device_steps then refuses).
-      DM_OODLE_OOZ   the unoodle worker, for a PC_DECODE game with Oodle streams on Linux or macOS when the worker builds; one already set (your own worker) is used
+      DM_OODLE_OOZ   the unoodle worker, for a game whose pc_build.tsv says decode oodle on Linux or macOS when the worker builds; one already set (your own worker) is used
                      for any game. pack_android.py takes that decoder's output only when the split's shader keys are exactly the profile's.
       DM_UE_DECODE   for a game with /ue_shaders/ rows: the split decodes the Unreal archives itself, as the phone's does ('' here; main() names the folder);
                      with PYTHONPATH naming the folder of _nxaes.
-    A PC_DECODE game without /ue_shaders/ rows (Arceus and Z-A) whose worker cannot be had stops here, before the import, unless the game's own decoder is set (DM_OODLE_HOST)."""
+    A decode oodle game without /ue_shaders/ rows (Arceus and Z-A) whose worker cannot be had stops here, before the import, unless the game's own decoder is set (DM_OODLE_HOST)."""
     label = f'{name or app} ({app})'
     given = os.environ.get('DM_OODLE_OOZ')
     if given and not Path(given).expanduser().is_file(): die(f'DM_OODLE_OOZ names {given}, which is not a file')
-    if not given and not ((LINUX or MAC) and app in PC_DECODE): return {}
+    decode = pc_build(app)[0]
+    if not given and not ((LINUX or MAC) and decode in ('oodle', 'unreal')): return {}
     ue = profile_has(app, '/ue_shaders/')
     env = {}
     if given:
         if str(Path(given).expanduser()) != given: env['DM_OODLE_OOZ'] = given = str(Path(given).expanduser())   # the tools start it as it is written: no ~ for them
         say(f'{label}: Oodle streams go to the worker DM_OODLE_OOZ names ({given}); the pack is made only if every shader key is the profile\'s')
-    elif PC_DECODE[app]:
+    elif decode == 'oodle':
         if not ue and os.environ.get('DM_OODLE_HOST') and os.environ.get('DM_OODLE_MODULES'): return {}   # the game's own decoder is set: nothing to add
         exe, why = build_unoodle()
         if not exe and ue:
@@ -384,9 +375,10 @@ def check_device_steps(app, name=None, have=()):
     """Refuse, before any import, a game whose shaders need a step that runs the game or the phone's decoder (GLSLC capture, Unreal Oodle archives), which
     a computer cannot do here: the profile's shader_map.tsv has /glslc_capture/ or /ue_shaders/ rows. Not refused when the folder of those files is
     given (DM_GLSLC_CAPTURE / DM_UE_SHADERS), nor for the Unreal step when this computer does it itself (have: pc_decode's settings with DM_UE_DECODE).
-    A PC_REFUSE game stops here unless a decoder is given"""
-    if app in PC_REFUSE and not os.environ.get('DM_OODLE_OOZ') and not (os.environ.get('DM_OODLE_HOST') and os.environ.get('DM_OODLE_MODULES')):
-        die(f'{name or app} ({app}): build it on the phone; the PC builder can\'t decode its archives yet ({PC_REFUSE[app]}). '
+    A game whose pc_build.tsv says decode refuse stops here unless a decoder is given"""
+    decode, why = pc_build(app)
+    if decode == 'refuse' and not os.environ.get('DM_OODLE_OOZ') and not (os.environ.get('DM_OODLE_HOST') and os.environ.get('DM_OODLE_MODULES')):
+        die(f'{name or app} ({app}): build it on the phone; the PC builder can\'t decode its archives yet ({why}). '
             'Use Build in the Peanuts app on the device: it decodes them with the game\'s own code.')
     for marker, step, var, folder, pat, why in STEP_MARKERS:
         if not profile_has(app, marker): continue
@@ -394,6 +386,16 @@ def check_device_steps(app, name=None, have=()):
         if var == 'DM_UE_SHADERS' and 'DM_UE_DECODE' in have: continue
         die(f'{name or app} ({app}) needs a step this computer cannot run: {step} ({why}). Use Build in the Peanuts app on the device: '
             f'it runs that step there. (To make the pack here anyway, set {var} to a folder that holds the {pat} files.)')
+
+
+def members(app):
+    """The programs N > 0 of an application whose program 0 has no profile and that have one (a collection: Kingdom Hearts HD 1.5+2.5 ReMIX is one
+    application, its menu program 0 and the games programs 1 and 3) -> [(N, title ID)], [] for every other game. Each is packed from the application's one
+    .nup with pack_android.py --program N, as a phone's Prepare packs a program (NUP.md, Programs)"""
+    if not app or (REPO / 'dm' / 'games' / app / 'game.tsv').is_file(): return []
+    a = int(app, 16)
+    if a & 0xF: return []   # a program's own title ID, not an application's
+    return [(n, f'{a + n:016X}') for n in range(1, 0x10) if (REPO / 'dm' / 'games' / f'{a + n:016X}' / 'game.tsv').is_file()]   # the low nibble, as Nup.Pkg.program
 
 
 def check_profile(app, version, any_version):
@@ -627,9 +629,11 @@ def main():
         say('probing the inputs')
         titles = probe(importer, keys, files)
         plan = choose(titles, args)
-        pc = pc_decode(plan.app, plan.name)
-        check_device_steps(plan.app, plan.name, pc)
-        check_profile(plan.app, plan.version, args.any_version)
+        progs = members(plan.app)
+        for _, pid in progs or [(0, plan.app)]:
+            pc = pc_decode(pid, plan.name)
+            check_device_steps(pid, plan.name, pc)
+            check_profile(pid, plan.version, args.any_version)
         app = plan.app
         nup = nup_path(args, plan, files[0])
         import_nup(importer, keys, nup, plan, args.dry_run, args.force_nup)
@@ -642,11 +646,15 @@ def main():
         target = nup
         m = TITLE_IN_NAME.search(nup.name)
         app = m.group(1).upper() if m else None
-        pc = pc_decode(app) if app else {}
-        if app: check_device_steps(app, None, pc)
+        progs = members(app)
+        pc = {}
+        for _, pid in progs or ([(0, app)] if app else []):
+            pc = pc_decode(pid)
+            check_device_steps(pid, None, pc)
         pack_extra = list(extra)
         if args.update is not None: say('[RED] --update is ignored for a .nup: it holds the updates it was made with')
     else:
+        progs = []
         dump = single.resolve()
         target = dump
         m = TITLE_IN_NAME.search(dump.name)
@@ -667,36 +675,44 @@ def main():
     for k, v in pc.items():
         ENV[k] = v
         say(f'  {k}={v}')
-    cache = shader_cache(target, app, pack_extra)
-    if warn := cluster_warning(cache): say(warn)
+    if progs: say(f'{app} is a collection: its program 0 has no profile, so each game in it with one is packed from the one .nup ('
+                  + ', '.join(f'program {n}: {pid}' for n, pid in progs) + ')')
+    packs = []   # (title ID, pack folder): the game's, or each program's of a collection
     t = time.monotonic()
-    done = pack(target, pack_extra, args.dry_run)
+    for n, pid in progs or [(0, app)]:
+        extra_n = pack_extra + (['--program', str(n)] if n else [])
+        cache = shader_cache(target, pid, extra_n)
+        if warn := cluster_warning(cache): say(warn)
+        done = pack(target, extra_n, args.dry_run)
+        if args.dry_run:
+            pack_dir = fallback_pack(target, pid, extra_n) or Path('<pack folder>')
+        else:
+            pack_dir = Path(done) if done else fallback_pack(target, pid, extra_n)
+            if pack_dir is None or not pack_dir.is_dir(): die(f'the pack folder was not found (pack_android.py printed no done: line; expected {pack_dir})')
+            pid = pid or pack_title(pack_dir)   # a .nup or dump whose name has no [title ID]: the pack says which game it is
+            if pid: keep_pairs(pack_dir, pid)
+            else: say(f'[RED] {pack_dir}: no title ID in the name nor in pack.tsv, so no kit/pairs.bin (an app that downloads its build kits needs it)')
+        packs.append((pid, pack_dir))
     timings['pack'] = time.monotonic() - t
-    if args.dry_run:
-        pack_dir = fallback_pack(target, app, pack_extra) or Path('<pack folder>')
-    else:
-        pack_dir = Path(done) if done else fallback_pack(target, app, pack_extra)
-        if pack_dir is None or not pack_dir.is_dir(): die(f'the pack folder was not found (pack_android.py printed no done: line; expected {pack_dir})')
-        app = app or pack_title(pack_dir)   # a .nup or dump whose name has no [title ID]: the pack says which game it is
-        if app: keep_pairs(pack_dir, app)
-        else: say(f'[RED] {pack_dir}: no title ID in the name nor in pack.tsv, so no kit/pairs.bin (an app that downloads its build kits needs it)')
+    app = app or packs[0][0]
 
     device = None
     if args.push:
         # the game's own folder on the phone, named without the .nup name's [title ID][version] tags
         dest = args.dest or (DEVICE_ROOT if dump is not None else device_folder(target.stem))
-        cmd = [sys.executable, str(PUSH_SCRIPT), str(pack_dir), '--game', str(target), '--dest', dest]
-        if args.serial: cmd += ['--serial', args.serial]
         t = time.monotonic()
-        rc, _ = run(cmd, args.dry_run, 'push')
+        for i, (_, pack_dir) in enumerate(packs):   # the game once, with the first pack; a collection's other packs beside it
+            cmd = [sys.executable, str(PUSH_SCRIPT), str(pack_dir), *(['--game', str(target)] if i == 0 else []), '--dest', dest]
+            if args.serial: cmd += ['--serial', args.serial]
+            rc, _ = run(cmd, args.dry_run, 'push')
+            if rc: die(f'push-pack.py failed (exit code {rc})')
         timings['push'] = time.monotonic() - t
-        if rc: die(f'push-pack.py failed (exit code {rc})')
         device = dest
 
     total = time.monotonic() - t0
     print()
     print(f'game:   {nup if nup else dump}' + ('  (dry run: nothing was written)' if args.dry_run else ''))
-    print(f'pack:   {pack_dir}')
+    for pid, pack_dir in packs: print(f'pack:   {pack_dir}' + (f'  ({pid})' if len(packs) > 1 else ''))
     if device: print(f'device: {device}')
     print('time:   ' + ', '.join(f'{k} {v:.1f}s' for k, v in timings.items()) + f'; total {total:.1f}s')
 

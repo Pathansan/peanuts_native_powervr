@@ -11,7 +11,7 @@ import android.os.Bundle;
 import dev.peanuts.PeanutsPrefs;
 
 /**
- * The app's themes (Settings › App › Look › Theme): the background and the colours. Games never change.
+ * The app's themes (Settings › App › Look › Theme): the background, the colours and the components' look ({@link ThemeParts}). Games never change.
  *
  * Banana's 15 bn_* colours are, in the Peanuts overlay, colour lists that read the theme attributes of values/peanuts_themes.xml, so every view that
  * reads R.color.bn_* takes the theme from its context's Resources.Theme. {@link #start} puts the chosen PeanutsColors style on the application's theme
@@ -23,9 +23,9 @@ public final class Themes {
     private Themes() {}
 
     public static final String CLASSIC = "classic", BLACK = "black", AURORA = "aurora", CONTOURS = "contours", HORIZON = "horizon", PAPER = "paper",
-            MONO = "mono", FROST = "frost", IRIDESCENT = "iridescent", GAMEART = "gameart", CUSTOM = "custom", WINTER = "winter";
+            MONO = "mono", FROST = "frost", IRIDESCENT = "iridescent", GLASS = "glass", GAMEART = "gameart", CUSTOM = "custom", WINTER = "winter";
     /** In the order the Theme page shows them */
-    public static final String[] ALL = {CLASSIC, BLACK, AURORA, CONTOURS, HORIZON, PAPER, MONO, FROST, IRIDESCENT, GAMEART, CUSTOM};
+    public static final String[] ALL = {CLASSIC, BLACK, AURORA, CONTOURS, HORIZON, PAPER, MONO, FROST, IRIDESCENT, GLASS, GAMEART, CUSTOM};
     /** Limited themes: on the Theme page (first) only once a file unlocked them (ThemeUnlock, Winter) */
     static final String[] LIMITED = {WINTER};
 
@@ -62,10 +62,17 @@ public final class Themes {
     /** Chooses a theme for this process and the next ones. The caller recreates what shows (ThemePage) */
     public static void choose(Context c, String k) {
         k = known(k);
+        if (GLASS.equals(k) && !PeanutsPrefs.glassPanelsSet(c)) PeanutsPrefs.glassPanels(c, true);   // Lens is made for glass: on, until the player sets it
+        ThemeParts.changed();
         PeanutsPrefs.theme(c, k);
         key = k;
+        Motion.refreshSoon();
         Context app = c.getApplicationContext();
         apply(app, app.getTheme(), false);
+        if (ThemeParts.partsStyle(app, k) == null) {   // a style put on a theme cannot be taken off: the application's gets the built widgets back after a theme with parts
+            int built = id(app, "PeanutsParts.Built", "style");
+            if (built != 0) app.getTheme().applyStyle(built, true);
+        }
     }
 
     /** The theme's name on screen */
@@ -79,6 +86,7 @@ public final class Themes {
             case MONO: return "Monochrome";
             case FROST: return "Liquid frost";
             case IRIDESCENT: return "Iridescent";
+            case GLASS: return "Lens";
             case GAMEART: return "Game art";
             case CUSTOM: return "Custom";
             case WINTER: return "Winter";
@@ -97,6 +105,7 @@ public final class Themes {
             case MONO: return "Only greys, from white to black. Nothing moves.";
             case FROST: return "Frosted glass, with light shapes flowing slowly behind it.";
             case IRIDESCENT: return "Colours that shift like a soap bubble, slowly.";
+            case GLASS: return "Clear glass panels that bend the light flowing behind them.";
             case GAMEART: return "The game you are on fills both screens, softly blurred.";
             case CUSTOM: return "Your own picture or colour, with your accent.";
             case WINTER: return "Limited edition, winter 2026. Snow falls softly over both screens.";
@@ -112,14 +121,18 @@ public final class Themes {
         return CLASSIC;
     }
 
+    /** Whether a theme has a background glass can bend (Theme page › Glass): every one but Classic (its peanuts are drawn apart) and Black */
+    public static boolean bends(String k) { return !CLASSIC.equals(k) && !BLACK.equals(k); }
+
     /** Whether the theme's ground is light whatever Android's dark mode says: Paper, Liquid frost, and Custom on its Light ground */
     public static boolean light(Context c, String k) { return PAPER.equals(k) || FROST.equals(k) || CUSTOM.equals(k) && CustomTheme.light(c); }
 
-    /** The theme's PeanutsColors style name (its name on screen, but for the two whose name has a space) */
+    /** The theme's PeanutsColors style name (its name on screen, but for the two whose name has a space and the one named for its look) */
     static String style(String k) {
         switch (known(k)) {
             case GAMEART: return "GameArt";
             case FROST: return "Frost";
+            case GLASS: return "Glass";
             default: return name(k);
         }
     }
@@ -166,6 +179,7 @@ public final class Themes {
         if (t == null) return;
         String k = current(c);
         if (!colours(c, t, k)) return;   // a build without the Peanuts overlay
+        parts(c, t, k);
         if (bars && !CLASSIC.equals(k)) {
             int b = id(c, light(c, k) ? "PeanutsBars.Light" : "PeanutsBars.Dark", "style");
             if (b != 0) t.applyStyle(b, true);
@@ -191,6 +205,21 @@ public final class Themes {
         return true;
     }
 
+    /** A theme's platform widget looks (switches, sliders, checks, fields, dialogs: ThemeParts.partsStyle) put on t after its colours; none for most themes */
+    static void parts(Context c, Resources.Theme t, String k) {
+        String name = ThemeParts.partsStyle(c, k);
+        int id = name == null ? 0 : id(c, name, "style");
+        if (id == 0) return;
+        t.applyStyle(id, true);
+        int still = PeanutsPrefs.motionReduced(c) ? id(c, "PeanutsParts.Still", "style") : 0;   // Motion: Reduced: pages and dialogs only fade
+        if (still != 0) t.applyStyle(still, true);
+    }
+
+    private static volatile java.lang.ref.WeakReference<Activity> resumed = new java.lang.ref.WeakReference<>(null);
+
+    /** The app's own screen in front in this process (an activity under Theme.Banana, not a game's), or null: Toasts shows its glass notes there */
+    static Activity resumed() { return resumed.get(); }
+
     /** ThemeStart: the application's theme now, every activity's before its onCreate */
     static void start(Application app) {
         Themes.app = app;
@@ -200,8 +229,8 @@ public final class Themes {
             @Override public void onActivityPreCreated(Activity a, Bundle saved) { apply(a, a.getTheme(), banana != 0 && themeOf(a) == banana); }
             @Override public void onActivityCreated(Activity a, Bundle saved) {}
             @Override public void onActivityStarted(Activity a) {}
-            @Override public void onActivityResumed(Activity a) {}
-            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityResumed(Activity a) { resumed = new java.lang.ref.WeakReference<>(banana != 0 && themeOf(a) == banana ? a : null); }
+            @Override public void onActivityPaused(Activity a) { if (resumed.get() == a) resumed = new java.lang.ref.WeakReference<>(null); Toasts.paused(a); }
             @Override public void onActivityStopped(Activity a) {}
             @Override public void onActivitySaveInstanceState(Activity a, Bundle out) {}
             @Override public void onActivityDestroyed(Activity a) {}

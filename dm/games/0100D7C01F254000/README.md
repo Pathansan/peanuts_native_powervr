@@ -2,12 +2,60 @@
 
 Update 1.0.2 (v131072), SDK 18.3.2. Square Enix / Artdink, Unreal Engine 4.27.2, NVN, CRIWARE sound and Sofdec movies. Modules `main`, `subsdk0` (`NintendoSDK_movie`) and `sdk`.
 
-Mac gameplay tested on an M4 Pro on 2026-10-31. Both games boot, create adventure logs and resume their autosaves after restarting.
+## Status
+
+Both games are playable on Android with Turnip v27.0.0-R2. Combat and audio worked in both games. The Android profile defaults to 60 fps and offers Game owned, 20, 30, 40, 45 and 60 fps. Use Turnip on the AYN Thor; see [Open](#open) for the Qualcomm system driver issue.
+
+## Builds
+
+| Update | Version | `main` build ID |
+|---|---|---|
+| 1.0.2 | `v131072` | `ddb633241838c09038ff06706f68aecc` |
+
+## Tested on
+
+### Mac: M4 Pro
+
+On 2026-10-31, both games booted, created adventure logs and resumed their autosaves after restarting.
 
 - DQ I reaches free movement in Tantegel Castle after the opening and king's dialogue. Its early test used an incomplete shader subset.
 - DQ II reaches Midenhall after companion naming, the Moonbrooke attack and the king's dialogue, then continues down the castle stairs into town. Movement, camera, running, minimap, dialogue and tutorial cards work, including inline controller icons. A clean restart renders the castle exterior with no missing-shader errors; the route continues through the market to the south gate.
 
 The complete Mac shader build, GPU pipeline archive and self-contained Mac app passed build and signature checks on 2026-11-01. No iPhone build or test yet.
+
+### Android: AYN Thor, Turnip v27.0.0-R2
+
+The AYN Thor (Adreno 740, 16 GB RAM, Android 13) ran update 1.0.2. The tester played combat in both games. Audio worked, and Vulkan pipeline compilation was active.
+
+The original profile held 15, 20, 30 and 60 fps. At 60 Hz, its whole-refresh Unreal sync interval could not hold 40 or 45 fps. The current Android profile uses the Unreal frame limiter. It does not offer 15 fps.
+
+With the new profile, live switches to 40, 45, 60 and 30 fps took effect on the 60 Hz display. Measured render rates were 39.5 to 40.2, 44.8, 59.5 to 59.9 and 29.9 to 30.1 fps, respectively. At 40 fps, the median of complete frame-window medians was 25.00 ms and the slowest sampled frame was 59.70 ms. At 45 fps, the values were 22.22 ms and 42.76 ms. The tester saw no change in combat animation speed after switching caps and checked the animations again in a separate run. The tester reported the same distance in a three-second walk at 20, 30, 40, 45 and 60 fps.
+
+The follow-up run measured all five numeric caps with the new profile. The table uses complete 300-frame windows in steady play. It excludes startup and cap transitions. The median is the median of the window medians. The slowest frame is the largest frame time in the included windows.
+
+| Cap | Measured render FPS | Median frame (ms) | Slowest frame (ms) |
+|---:|---:|---:|---:|
+| 20 | 19.9 to 20.0 | 49.96 | 59.32 |
+| 30 | 29.7 to 30.1 | 33.30 | 55.94 |
+| 40 | 39.8 to 39.9 | 25.00 | 33.03 |
+| 45 | 44.4 to 45.1 | 22.22 | 53.17 |
+| 60 | 59.4 to 60.0 | 16.65 | 30.54 |
+
+The peak sampled memory footprint in the numeric-cap run was 3,311 MiB.
+
+In a separate Game owned session, the game used its original presentation interval with no host frame limit. After startup, the log recorded 10 min 20 s of samples at a median of 30.0 fps. The median frame time was 33.30 ms (median of complete 300-frame windows after startup). The slowest sampled frame was 539.19 ms during a scene change after a battle. The peak sampled memory footprint was 3,927 MiB. The log recorded no failed pipelines or missing-shader warnings. The game exited normally.
+
+The tester reported the same distance in a three-second walk with Game owned. At each offered setting, the game advanced by 10 seconds in 10 seconds of real time in the tester's check. In more than ten minutes of play across both games, the tester checked combat, the in-game combat speed settings, several abilities and later-game boat travel in DQ II. The tester reported no issues.
+
+A separate 60 fps run on Turnip v27.0.0-R2 started with no prewarm keys. It saved 608 Vulkan pipeline keys: 464 graphics and 144 compute. The game exited normally.
+
+### Android: AYN Thor, Qualcomm system driver
+
+Update 1.0.2 launched at the 60 fps cap on Qualcomm 676.53 (build `69e13475cb`). The scene was severely overexposed. See [Open](#open).
+
+### Android: AYANEO Pocket S2, Turnip T30 26.3.0
+
+On 2026-12-05 (Snapdragon G3 Gen 3 / Adreno 750, 8 GB, Android 14), a source-built 0.1.11 test app built update 1.0.2 (`v131072`) on the device and entered the rendered Square Enix opening: 3,300 frames at 60.0 fps shown, 0 failed graphics or compute pipelines, a 2,165 MiB process footprint in the last 300 frames. The system driver, the game selector, longer play and save/load were not checked.
 
 ## What it needs
 
@@ -25,7 +73,9 @@ No game-specific code patch or fixed-address observation gate is needed.
 
 ## Frame rate
 
-The base pak's `Engine/Platforms/Switch/Config/BaseSwitchEngine.ini` sets `r.VSync=1`; `Nicola/Config/Switch/SwitchDeviceProfiles.ini` sets `rhi.syncinterval=2` and `r.Streaming.PoolSize=850`. The patch does not override these settings. Across all 44 config files there is no `FrameRateLimit` or `t.MaxFPS` entry. The shared Unreal present-interval rule applies; no fixed frame-rate address or streaming-pool override is needed. `DM_FPS_TARGET=30` keeps the game's original rate. Gameplay speed at 60 fps remains to be measured.
+The base pak's `Engine/Platforms/Switch/Config/BaseSwitchEngine.ini` sets `r.VSync=1`. `Nicola/Config/Switch/SwitchDeviceProfiles.ini` sets `rhi.syncinterval=2` and `r.Streaming.PoolSize=850`. None of the 44 config files sets `FrameRateLimit` or `t.MaxFPS`. The original profile uses the shared Unreal present-interval rule.
+
+The Android profile uses [FPSLocker Warehouse v4's settings for update 1.0.2](https://github.com/masagrator/FPSLocker-Warehouse/blob/v4/SaltySD/plugins/FPSLocker/patches/0100D7C01F254000/DDB633241838C090.yaml). They set `t.MaxFPS` and the frame-time budget, and clear `r.VSync` for the matching executable build. The host handles display pacing. At 40 and 45 fps on a 60 Hz panel, display intervals can vary even when the render rate is stable. The profile does not change the streaming pool.
 
 ## Memory
 
@@ -34,6 +84,8 @@ The normal-layout startup log reports `62.00 GB asked, 2.81 GB of address space`
 ## Files and shaders
 
 Two encrypted-index version 11 paks under `Nicola/Content/Paks/`: the base `Nicola-Switch.pak` and update `Nicola-Switch_0_P.pak`, about 8.22 GiB combined. The base has 268,956 entries and the patch 10,430. The shared pak reader obtains the AES key from the game's code; no key belongs in this profile. Shader code archives are LZ4 compressed and split into global and game packages, with 69,924 unique shaders. The complete Mac build on 2026-11-01 has 69,924 successful records, no failed side libraries, no unrecognized bindings and no driver reads outside the host's filled ranges. Its chain is `e65a4ebd3322`, with profile input digest `9bcfe89d0d4a`.
+
+For Android Fast Prepare, the full split took 170.34 s and the targeted split took 137.80 s. Both produced byte-identical tables for 69,924 shaders. No regular RomFS file was needed after the Unreal archive decode, so the profile does not need `shader_files.tsv`.
 
 The six DLC entries are licence-only. Their ownership metadata stays beside the build; no extra content files are required for startup.
 
@@ -49,13 +101,15 @@ In event dialogue, hold X to fast-forward; A advances and confirms the default a
 
 ## Found on this game
 
-- [ADR-relative jump tables with 64-bit bounds](../../../docs/reference/rewriter.md#adr-relative-jump-tables-with-64-bit-bounds): the main module's `cmp x9,#4` exposed the shared recognizer's width assumption. The fix follows register-copy provenance and accepts either comparison width.
+- [ADR-relative jump tables with 64-bit bounds](../../../peanuts-docs/reference/rewriter.md#adr-relative-jump-tables-with-64-bit-bounds): the main module's `cmp x9,#4` exposed the shared recognizer's width assumption. The fix follows register-copy provenance and accepts either comparison width.
 
-- [Partial vertex builds missing paired pixel sources](../../../docs/reference/shaders.md#partial-vertex-builds-missing-paired-pixel-sources): fifteen startup-cache vertices lacked the paired pixel inputs' default outputs. The general dependency and cache-publication fix rebuilds them before the Mac archive is packed.
+- [Partial vertex builds missing paired pixel sources](../../../peanuts-docs/reference/shaders.md#partial-vertex-builds-missing-paired-pixel-sources): fifteen startup-cache vertices lacked the paired pixel inputs' default outputs. The general dependency and cache-publication fix rebuilds them before the Mac archive is packed.
 
 ## Open
 
-- Visual replay and memory measurement with the full libraries.
-- Both games' combat and later areas. Ten shader records carry the translator's unresolved `imageBuffer` handle-source diagnostic; those paths were not played.
-- Gameplay speed comparison at 30 and 60 fps, and memory stability after loading both games.
+- Qualcomm 676.53 on the AYN Thor: severe overexposure at the 60 fps cap ([screenshot](https://github.com/igawa6/peanuts-native/pull/1661#issuecomment-7392055279)). It was not observed on Turnip v27.0.0-R2.
+- Visual replay and memory measurement with the full Mac libraries.
+- Later areas in both games and combat on the Mac. Ten shader records carry the translator's unresolved `imageBuffer` handle-source diagnostic; those paths were not played.
 - Unsigned iPhone build and user-run iPhone validation.
+
+On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). Use Turnip: on Qualcomm's own driver (676.53) the picture is overexposed at 60 fps. <!-- PEANUTS: on the 0.2.0 release list -->

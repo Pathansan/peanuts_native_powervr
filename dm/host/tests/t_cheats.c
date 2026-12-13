@@ -1,5 +1,5 @@
 // Cheat engine unit test (hle_cheats.c): the Atmosphère opcodes against hand-computed results held to
-// docs/reference/cheats.md (the memory and key conditionals, else, loops, the four load forms and the narrow load that
+// peanuts-docs/reference/cheats.md (the memory and key conditionals, else, loops, the four load forms and the narrow load that
 // keeps a register's upper bytes, the register-address store, legacy arithmetic, nested skipping, the 8-byte word order,
 // a truncated instruction, 9 register arithmetic in every math type and width with the shifts and the float forms, A
 // store register, C0 register conditional, C1 / C2 save and restore across cheats and their reset between passes, C3
@@ -37,6 +37,8 @@ static uint8_t *gas;
 int dm_guest_as_contains(uintptr_t a) { uintptr_t b = (uintptr_t)gas; return gas && a >= b && a - b < GAS; }
 static int as_ready = 1;   // 0: the block is not reserved yet (a pass before hle_svc.c's mem_init): svc_guest_range answers NULL
 void svc_guest_range(uint8_t **base, size_t *size) { *base = as_ready ? gas : NULL; *size = as_ready ? GAS : 0; }
+// The alias region (hle_svc.c dm_guest_alias_range): 0 / 0 before the block is reserved; afterwards the test heap, which is not the block's partition (block + 256 MB), so region 2 is refused
+void dm_guest_alias_range(uint64_t *base, size_t *cap) { if (base) *base = as_ready ? (uint64_t)(uintptr_t)heap : 0; if (cap) *cap = as_ready ? HEAP : 0; }
 static uint64_t held;                            // the keys "held" for the key-press conditional (hle_hid.c)
 uint64_t dm_cheats_keys(void) { return held; }
 static char moddir[1100];                        // the module folder (loader.c), with the rewriter's main.changed.tsv
@@ -378,7 +380,7 @@ int main(void) {
     heap_open = HEAP; cheats_pass();
     CHECK(heap[0x10] == 0x2A, "and writes once the heap is open");
 
-    // ---- the VM held to docs/reference/cheats.md: opcodes 1 (both forms), 2 (else), nesting, 8 ----
+    // ---- the VM held to peanuts-docs/reference/cheats.md: opcodes 1 (both forms), 2 (else), nesting, 8 ----
     fresh("vm", "[Cond]\n"
           "14050000 00004200 00000007\n" "04000000 00004204 00000001\n" "20000000\n"   // [main+0x4200] == 7: met
           "40010000 00000000 00000004\n"                                             // r1 = 4

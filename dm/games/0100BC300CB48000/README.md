@@ -17,19 +17,19 @@ No game-specific rewriter cuts or fixed host addresses are needed.
 
 ## Modules and issue #372
 
-- **Resolved:** [issue #372](https://github.com/seedds/nxnative/issues/372) is valid for the old loader limit. This copy has 1,432 actual registered NROs, not duplicate manifest rows. The loader now sizes its tables from the manifest ([NRO tables and snapshots](../../../docs/reference/services.md#nro-tables-sized-from-the-manifest-and-snapshots-taken-on-demand)).
-- **Resolved:** `magic_0898_2015.nro` (`nro576`) has build-ID bytes that decode as `ldr x18` at `+0x44`. The NRO header must be excluded from rewriting ([NRO metadata](../../../docs/reference/rewriter.md#nro-metadata-inside-the-text-segment)).
+- **Resolved:** [issue #372](https://github.com/seedds/nxnative/issues/372) is valid for the old loader limit. This copy has 1,432 actual registered NROs, not duplicate manifest rows. The loader now sizes its tables from the manifest ([NRO tables and snapshots](../../../peanuts-docs/reference/services.md#nro-tables-sized-from-the-manifest-and-snapshots-taken-on-demand)).
+- **Resolved:** `magic_0898_2015.nro` (`nro576`) has build-ID bytes that decode as `ldr x18` at `+0x44`. The NRO header must be excluded from rewriting ([NRO metadata](../../../peanuts-docs/reference/rewriter.md#nro-metadata-inside-the-text-segment)).
 - The launcher's `ffx_GameLauncher.nro` is `nro815`; FFX's `ffx_phyreApp_2015.nro` is `nro484`; X-2's `ffx2_phyreApp_2015.nro` is `nro839`, in this manifest's hash order. These labels are diagnostics, not address gates.
-- The launcher unloads before the selected game loads. Its static allocator supplies real thread stacks from NRO bss ([NRO-backed stacks](../../../docs/reference/memory.md#thread-stacks-backed-by-active-nro-data)).
-- Preloading must not charge NRO bss as additional guest memory ([NRO accounting](../../../docs/reference/memory.md#offline-nro-copies-are-not-additional-guest-memory)). Snapshots now retain initialized data only, on first load: inactive effect modules do not commit a pristine copy of their bss.
+- The launcher unloads before the selected game loads. Its static allocator supplies real thread stacks from NRO bss ([NRO-backed stacks](../../../peanuts-docs/reference/memory.md#thread-stacks-backed-by-active-nro-data)).
+- Preloading must not charge NRO bss as additional guest memory ([NRO accounting](../../../peanuts-docs/reference/memory.md#offline-nro-copies-are-not-additional-guest-memory)). Snapshots now retain initialized data only, on first load: inactive effect modules do not commit a pristine copy of their bss.
 
 ## Files and shaders
 
 - Base RomFS: `data/FFX_Data.vbf`, `data/Common_Data.vbf`, `data/metamenu.vbf`, loose Phyre UI effects, NROs, and FFX movies. DLC index 1 contains `data/FFX2_Data.vbf` and X-2 movies. Index 2 contains collection movies and their subtitle timing files.
-- VBF magic `SRYK`: two hash tables, file records, string table and 64 KB raw/zlib blocks. Effects are `RYHP` containers with adjacent NVN code and control sections, often unaligned ([Phyre shaders in VBF](../../../docs/reference/shaders.md#phyre-nvn-effects-in-virtuos-vbf-archives)).
+- VBF magic `SRYK`: two hash tables, file records, string table and 64 KB raw/zlib blocks. Effects are `RYHP` containers with adjacent NVN code and control sections, often unaligned ([Phyre shaders in VBF](../../../peanuts-docs/reference/shaders.md#phyre-nvn-effects-in-virtuos-vbf-archives)).
 - Tables cover the base and both supplied DLC packs: 5,752 unique programs, 974 vertex and 4,778 pixel; 1,948 padding pairs. Mac and iOS translation: 5,752/5,752, with 973 pulling vertex libraries and no failed translation.
-- **Resolved:** X-2's first fragment-only binding reused the destroyed launcher's vertex program because the replay state was global. Each queue now owns its bindings ([Queue state](../../../docs/reference/nvn-objects.md#bindings-belong-to-each-queue)).
-- Integer border-colour setters are needed during initialization ([Integer sampler border colours](../../../docs/reference/nvn-objects.md#integer-sampler-border-colours)).
+- **Resolved:** X-2's first fragment-only binding reused the destroyed launcher's vertex program because the replay state was global. Each queue now owns its bindings ([Queue state](../../../peanuts-docs/reference/nvn-objects.md#bindings-belong-to-each-queue)).
+- Integer border-colour setters are needed during initialization ([Integer sampler border colours](../../../peanuts-docs/reference/nvn-objects.md#integer-sampler-border-colours)).
 
 ## Mac routes
 
@@ -48,14 +48,27 @@ Run the command printed by `scripts/build_ipa_from_nsp.py --platform mac`. Use `
 - Shared-code regression selection: Smash for the NRO path (static checks; it has no smoke route), Wonder and Odyssey for Nintendo's NVN paths, Kirby for another engine's NVN resource lifecycle, and Obra Dinn for Unity. Short smoke routes were chosen to limit gameplay; other builds on the same Mac make timing comparisons noisy.
 - Final quick regression: Smash (static only, no shader corpus or smoke route), Kirby and Odyssey are marked pass. Odyssey reaches the same scene at 59.9 fps in both runs. Obra Dinn is marked changed (28.6 → 59.9 fps); the baseline logged loss of window focus, so this is not a controlled performance improvement. Wonder is flagged for a screenshot mismatch: the baseline reached the Flower Kingdom dialogue, while the candidate was still confirming its character; both pictures render correctly, but the timed-input route does not compare the same scene. There are no new shader/interface failures or red diagnostics in the four boot routes. The overall report remains REGRESSION because of Wonder; it is retained in the NSP folder's `0100BC300CB48000-work/regress-final/`.
 
+### Android playtest
+
+2026-12-02: FFX 1.0.0 with both DLCs linked, on a Retroid Pocket 6 (QCS8550, Adreno 740, 8 GB RAM, Android 13). Peanuts test APK `0.1-bringup`, host commit `7fa6ddbf4ac6`. Both runs started from an empty pipeline cache and separate copies of the same save. No crash was recorded.
+
+| Driver | Last timed frame from launch | Median sampled FPS | Median of 300-frame p50s | Slowest frame | Peak logged footprint |
+|---|---:|---:|---:|---:|---:|
+| Qualcomm system `69e13475cb` (`0x802a4035`) | 16m 48s | 29.9 | 33.49 ms | 1,723 ms | 2,936 MiB |
+| Turnip 27.0.0-R2 (`2648b2059f`) | 14m 09s | 29.9 | 33.48 ms | 1,623 ms | 3,611 MiB |
+
+- **Qualcomm:** About 17 FPS loading the save, brief drops to about 5 FPS at some rendered cutscene transitions, and recovery to 30 FPS. Some graphical flicker. The X menu reached about 60 FPS. A new save was created.
+- **Turnip:** Loading still slowed down. No flicker was observed on the tested route.
+- This round tested Play from a prepared pack, not Prepare. X-2, reloading the new save, and game speed were not checked. The Retroid's 8 GB RAM is below the release-list requirement.
+
 ## Found on this game
 
-- [NRO tables and snapshots](../../../docs/reference/services.md#nro-tables-sized-from-the-manifest-and-snapshots-taken-on-demand).
-- [NRO metadata](../../../docs/reference/rewriter.md#nro-metadata-inside-the-text-segment).
-- [NRO memory accounting](../../../docs/reference/memory.md#offline-nro-copies-are-not-additional-guest-memory) and [thread-stack backing](../../../docs/reference/memory.md#thread-stacks-backed-by-active-nro-data).
-- [Phyre shaders in VBF](../../../docs/reference/shaders.md#phyre-nvn-effects-in-virtuos-vbf-archives).
-- [Queue state](../../../docs/reference/nvn-objects.md#bindings-belong-to-each-queue) and [integer border colours](../../../docs/reference/nvn-objects.md#integer-sampler-border-colours).
-- [GPUs without BC textures are refused at start](../../../docs/reference/rendering.md#gpus-without-bc-textures-are-refused-at-start): [issue #704](https://github.com/seedds/nxnative/issues/704), an iPhone 15 (A16) aborted at FFX's first BC3 texture; the device is not supported.
+- [NRO tables and snapshots](../../../peanuts-docs/reference/services.md#nro-tables-sized-from-the-manifest-and-snapshots-taken-on-demand).
+- [NRO metadata](../../../peanuts-docs/reference/rewriter.md#nro-metadata-inside-the-text-segment).
+- [NRO memory accounting](../../../peanuts-docs/reference/memory.md#offline-nro-copies-are-not-additional-guest-memory) and [thread-stack backing](../../../peanuts-docs/reference/memory.md#thread-stacks-backed-by-active-nro-data).
+- [Phyre shaders in VBF](../../../peanuts-docs/reference/shaders.md#phyre-nvn-effects-in-virtuos-vbf-archives).
+- [Queue state](../../../peanuts-docs/reference/nvn-objects.md#bindings-belong-to-each-queue) and [integer border colours](../../../peanuts-docs/reference/nvn-objects.md#integer-sampler-border-colours).
+- [GPUs without BC textures are refused at start](../../../peanuts-docs/reference/rendering.md#gpus-without-bc-textures-are-refused-at-start): [issue #704](https://github.com/seedds/nxnative/issues/704), an iPhone 15 (A16) aborted at FFX's first BC3 texture; the device is not supported.
 
 ## Open
 

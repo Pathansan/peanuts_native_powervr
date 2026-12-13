@@ -30,6 +30,15 @@ depth_mode	zero
 # The Switch device profile sets rhi.syncinterval=2 and r.VSync=1. The shared Unreal rule writes interval 1; DM_FPS_TARGET=30 keeps the original rate.
 fps_target	60
 
+# Reviewed FPSLocker Warehouse v4 memory writes for this exact main. Use the Unreal limiter with display pacing.
+# FPSLocker Warehouse v4, 0100D7C01F254000/DDB633241838C090.yaml, update 1.0.2 only.
+present_interval	display
+fps_limit	60
+fps_modes	20,30,40,45,60
+fpslocker	ddb633241838c09038ff06706f68aecc	zero_i32	0x5c913e8	2	0
+fpslocker	ddb633241838c09038ff06706f68aecc	frame_ms_f32	0x647e5f8	2	0
+fpslocker	ddb633241838c09038ff06706f68aecc	target_f32	0x64ac358	2	0
+
 # ---- Memory ----
 # Unreal Engine 4.27: as DRAGON QUEST III HD-2D Remake and VII Reimagined. Alias region = node area + the engine region + 256 MB for regions made later; 256 MB stacks, 128 MB heap region
 mem_reserve	0xF0000000

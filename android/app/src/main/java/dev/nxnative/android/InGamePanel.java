@@ -53,7 +53,7 @@ public final class InGamePanel {
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static GameMenu menu;
     private static SidePanel panelOf;
-    private static GameMenu.Item backupRow, companionRow, arrangeRow;   // PEANUTS: companionRow and arrangeRow, the game's companion on one screen
+    private static GameMenu.Item backupRow, companionRow, arrangeRow, controllersRow;   // PEANUTS: companionRow and arrangeRow, the game's companion on one screen
     private static boolean fromGame;     // the quick menu was opened from the game menu: B goes back there
     private static boolean padOpened;    // ... with a controller
     private static final java.util.Map<SidePanel, Rail> rails = new java.util.WeakHashMap<>();
@@ -105,12 +105,24 @@ public final class InGamePanel {
         if (qk != 0) quickRow.value(dev.peanuts.ui.QuickButton.name(qk), false);   // the player's own button for it
         backupRow = new GameMenu.Item("save-up", "Back up the save", false, () -> backup(a));
         rows.add(backupRow);
-        rows.add(new GameMenu.Item("buttons", "Button mapping", true, () -> PadMapUi.forGame(a, game(a), () -> {})));   // applies at the next start, as its page says
+        // The game's players as tabs, Settings' Button mapping under each controller's; a change applies when the game is back on screen. The menu closes
+        // first, as for the other pages, and the return does not pause the game (GameActivity.controllersOpened). Not in a local room: the page over the game
+        // would stop this device's game while the others play on
+        controllersRow = new GameMenu.Item("controller", "Controllers", true, () -> {
+            if (dev.peanuts.local.LocalStart.active()) { controllersRow.value("Not in a local room", false); return; }
+            menu.close(() -> {
+                if (a instanceof GameActivity) ((GameActivity) a).controllersOpened();
+                dev.peanuts.controllers.ControllersActivity.open(a, a instanceof GameActivity ? ((GameActivity) a).playerDevices() : null, game(a) == null ? null : game(a).titleId);
+            });
+        });
+        rows.add(controllersRow);
         rows.add(new GameMenu.Item("log", "Share log", false, () -> menu.close(() -> shareLog(a, id, name))));
         GameMenu.Item stop = new GameMenu.Item("stop", "Stop the game", false, () -> {
             Native.note("stopped by the user");
             ExitWatch.stopped();
+            dev.peanuts.online.OnlineBeat.end(a);   // PEANUTS: the kill skips onDestroy, so the online start's end goes to Nextendo here
             dev.peanuts.launch.PlayTime.stopped(a);   // PEANUTS: the kill skips onDestroy, so the play time and Last run are written here
+            dev.peanuts.ingame.Session.save();   // and the session report (the Peanuts tab)
             if (a instanceof GameActivity) ((GameActivity) a).backToFrontend();
             android.os.Process.killProcess(android.os.Process.myPid());
         });
@@ -127,6 +139,7 @@ public final class InGamePanel {
             @Override public void onActivityDestroyed(Activity x) { if (x == a && panelOf == panel) closeBottom(true); }   // not after a newer screen attached
         });
         dev.peanuts.ingame.BottomMenu.opener = () -> { if (bottomMode(a)) openBottom(a, true, false); };
+        InGamePeanuts.attach(a);   // the quick menu's Peanuts tab: this session measured, Battery target, Save guard
         // PEANUTS begin: amiibo (#582): the stand watched while the game is in front; its card and the quick menu's amiibo tab (dev.peanuts.amiibo.AmiiboWatch)
         dev.peanuts.amiibo.AmiiboWatch.attach(a, root, new dev.peanuts.amiibo.AmiiboWatch.Host() {
             @Override public boolean menuOpen() { SidePanel p = panel(a); return one() != null || p != null && p.isOpen() || menu != null && menu.isOpen(); }
@@ -141,6 +154,7 @@ public final class InGamePanel {
                 if (menu != null && menu.isOpen()) menu.close(null);
             }
             @Override public int[] keys() { return InGamePanel.keys(a); }
+            @Override public int[] keys(int device) { return InGamePanel.keys(a, device); }
             @Override public void lit(boolean on) { Rail.lit(on ? dev.peanuts.amiibo.AmiiboTab.NAME : null); }
         });
         // PEANUTS end
@@ -153,7 +167,7 @@ public final class InGamePanel {
             if (b != null) UI.post(() -> { menu.cover(b); cover(b); });
         }, "peanuts-menu-cover").start();
         String game = a.getIntent().getStringExtra("game");
-        if (game != null) GameMeta.load(new File(game), m -> { if (m != null && m.icon != null && !dev.peanuts.ui.GamePictures.ownCover(a, id)) UI.post(() -> { menu.cover(m.icon); cover(m.icon); }); if (m != null) UI.post(() -> { menu.version(m.version); version(m.version); }); });   // PEANUTS: a cover the player chose stays (dev.peanuts.ui.GamePictures)
+        if (game != null) GameMeta.load(new File(game), m -> { if (m != null && m.icon != null && !dev.peanuts.ui.GamePictures.ownCover(a, id)) UI.post(() -> { menu.cover(m.icon); cover(m.icon); }); if (m != null) UI.post(() -> { menu.version(m.version); dev.peanuts.ingame.Session.version(m.version); version(m.version); }); });   // PEANUTS: a cover the player chose stays (dev.peanuts.ui.GamePictures)
 
         // A swipe in from the left edge opens the game menu: a strip as upstream's at the right, shown while that one shows (the on-screen controls)
         float dp = a.getResources().getDisplayMetrics().density;
@@ -254,7 +268,7 @@ public final class InGamePanel {
     private static GameMenu.Item quickRow;   // the game menu's Quick menu row: B from the quick menu comes back to it
 
     /** The running game as the launcher's pages see it (GameActivity.game's fields, from the start's extras) */
-    private static Game game(Activity a) {
+    static Game game(Activity a) {
         Intent i = a.getIntent();
         return new Game(String.valueOf(i.getStringExtra("title_id")), String.valueOf(i.getStringExtra("name")), String.valueOf(i.getStringExtra("game")), String.valueOf(i.getStringExtra("pack")));
     }
@@ -433,7 +447,7 @@ public final class InGamePanel {
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN, up = e.getAction() == KeyEvent.ACTION_UP;
         SidePanel shown = shownPanel(a);
-        if (shown != null && gamepad && down && e.getRepeatCount() == 0 && k == keys(a)[0]) dev.peanuts.ui.MenuFeel.select(shown.findFocus());   // A in the quick menu
+        if (shown != null && gamepad && down && e.getRepeatCount() == 0 && k == keys(a, e.getDeviceId())[0]) dev.peanuts.ui.MenuFeel.select(shown.findFocus());   // A in the quick menu
         SidePanel o = one();
         if (gamepad && o != null && k != KeyEvent.KEYCODE_BACK) {   // the one menu (at the right or on the bottom screen): L and R over Game and the tabs
             if (down) taken.add(k); else if (up) taken.remove(k);
@@ -452,7 +466,7 @@ public final class InGamePanel {
         if (!down || e.getRepeatCount() > 0) return true;
         int dir = PadPanel.ofKey(k);
         if (dir != PadPanel.NONE) { press(dir); return true; }
-        int[] cb = keys(a);
+        int[] cb = keys(a, e.getDeviceId());   // PEANUTS: this controller's own A and B
         if (k == cb[0] || k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) menu.confirm();
         else if (k == cb[1]) menu.back();
         return true;
@@ -500,9 +514,16 @@ public final class InGamePanel {
     }
 
     /** The controller's confirm and back keys: the Switch's A and B in this game, as the panel takes them (PadPanel.confirmBack) */
-    private static int[] keys(Activity a) {
+    static int[] keys(Activity a) { return keys(a, -1); }
+
+    /** The same for one controller (device id, -1 for none): its own map (the Controllers page) over the game's, as the host lays them */
+    static int[] keys(Activity a, int device) {
         String id = String.valueOf(a.getIntent().getStringExtra("title_id"));
-        return PadPanel.confirmBack(Prefs.padMap(a, id), 0);   // PEANUTS: 0, the Xbox button label swap is removed (owner 2026-11-26), as GameActivity's padButtons
+        String spec = Prefs.padMap(a, id);
+        InputDevice d = device < 0 ? null : InputDevice.getDevice(device);
+        String own = d == null ? "" : dev.peanuts.controllers.PadPrefs.get(a, d).map;   // PEANUTS: a later entry wins in PadMap.parse, as the controller's own does in the host
+        if (!own.isEmpty()) spec = spec.isEmpty() ? own : spec + "," + own;
+        return PadPanel.confirmBack(spec, 0);   // PEANUTS: 0, the Xbox button label swap is removed (owner 2026-11-26), as GameActivity's padButtons
     }
 
     // ---- The game menu's rows ----
@@ -514,7 +535,7 @@ public final class InGamePanel {
      * only by that swap, and SaveStore checks the save and its markers around the copy, so a Commit in between fails the copy, which is tried again (3 times,
      * as is a copy that failed otherwise: a Commit may have moved a file away under it)
      */
-    private static boolean backingUp;   // UI thread: a backup runs; the row is ignored until it ends (a second one would take the same name and temp folder)
+    static boolean backingUp;   // UI thread: a backup runs (this row's or Save guard's); the row is ignored until it ends (a second one would take the same name and temp folder)
 
     private static void backup(Activity a) {
         if (backingUp) return;
@@ -759,6 +780,9 @@ public final class InGamePanel {
         return null;
     }
 
+    /** Closes the one menu when it is open (the on-screen controls' layout editor opens under it otherwise) */
+    static void closeOne() { SidePanel o = one(); if (o != null) o.close(); }
+
     /** Whether Home, Back and − + open one menu instead of the game menu and the quick menu */
     static boolean oneMode(Activity a) { return dev.peanuts.PeanutsPrefs.menuLayout(a) != dev.peanuts.PeanutsPrefs.LAYOUT_TWO; }
 
@@ -811,6 +835,7 @@ public final class InGamePanel {
         makingBottom = g;
         try { p = new SidePanel(a, panelOf.rows()); } finally { makingBottom = null; }
         p.padButtons(keys(a));
+        p.padKeysOf = device -> keys(a, device);   // PEANUTS: each controller's own A and B
         p.onOpen = panelOf.onOpen;
         return p;
     }

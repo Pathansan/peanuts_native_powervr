@@ -22,7 +22,9 @@ The app builds 1.17 only (`android_builds v1114112`).
 
 ## Frame rate <!-- PEANUTS -->
 
-The game runs at 30 fps on the Switch (`t.MaxFPS` 30, `rhi.SyncInterval` 2). The host's general Unreal step raises both to the launcher's target (`DM_FPS_TARGET=60`: `t.MaxFPS` 30 → 60, `rhi.SyncInterval` 2 → 1, game and render thread), and the game then presents at 60 on the Thor. Unreal steps its world by the time between frames, so the speed should stay right at 60; that was not checked against a 30 fps run.
+Update 1.17 uses the rows of the FPSLocker-Warehouse file for that build, [`0100739018020000/B75E7D3DB78D69C1.yaml`](https://github.com/masagrator/FPSLocker-Warehouse/blob/v4/SaltySD/plugins/FPSLocker/patches/0100739018020000/B75E7D3DB78D69C1.yaml). Through the pointer at each address, `zero_i32` at `main+0x957fd00` writes 0 to both copies of `r.VSync`, `frame_ms2_f32` at `main+0x9d8bcf8` writes 1000 / cap, cut to two decimals, to both copies of `r.DynamicRes.FrameTimeBudget`, and `target_f32` at `main+0x9db1e70` writes the cap to both copies of `t.MaxFPS`. Android offers Game owned, 20, 30, 40, 45 and 60 fps, starts at 60 and paces presents on the display (`present_interval display`, `fps_limit 60`). Game speed follows the cap because Unreal steps the game by the time that passed between frames. No phone run has checked these rows yet.
+
+The game runs at 30 fps on the Switch (`t.MaxFPS` 30, `rhi.SyncInterval` 2). Before these rows, the host's general Unreal step raised both to the launcher's target (`DM_FPS_TARGET=60`: `t.MaxFPS` 30 → 60, `rhi.SyncInterval` 2 → 1, game and render thread), and the game presented at 60 on the Thor. The speed at 60 was not checked against a 30 fps run.
 
 ## Memory
 

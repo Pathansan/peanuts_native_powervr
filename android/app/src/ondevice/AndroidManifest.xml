@@ -17,5 +17,6 @@
             android:foregroundServiceType="dataSync" />
         <service android:name="dev.peanuts.build.BuildService" android:exported="false" android:foregroundServiceType="dataSync" />   <!-- PEANUTS: the library's build service (import → Prepare → companion) -->
         <service android:name="dev.peanuts.build.ModBuildService" android:exported="false" android:foregroundServiceType="dataSync" />   <!-- PEANUTS: the modded-variant build (DESIGN-MODS.md "Code injection"), the Mods section's "Build with mods" -->
+        <service android:name="dev.peanuts.mods.ModImportHold" android:exported="false" android:foregroundServiceType="dataSync" />   <!-- PEANUTS: holds the process while a mod is added (Add mod, Install mod) -->
     </application>
 </manifest>

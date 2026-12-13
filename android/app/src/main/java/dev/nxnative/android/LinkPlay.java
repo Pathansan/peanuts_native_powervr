@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.text.InputType;
 import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import java.util.Collections;
@@ -45,33 +44,32 @@ final class LinkPlay {
 
     static void dialog(MainActivity a, Game g, Runnable done) {
         String id = g.titleId;
-        new PadFocus.Builder(a).setTitle("Link Play")
+        new dev.peanuts.ui.Sheet(a).setTitle("Link Play")
                 .setSingleChoiceItems(new String[] {"Off", "Join PC host"}, "visit".equals(mode(a, id)) ? 1 : 0, (x, w) -> {
                     x.dismiss();
                     if (w == 0) {
                         if (p(a).edit().putString(k("mode", id), "off").commit()) done.run();
-                        else Toast.makeText(a, "Could not save Link Play settings.", Toast.LENGTH_LONG).show();
+                        else dev.peanuts.ui.Toasts.makeText(a, "Could not save Link Play settings.", Toast.LENGTH_LONG).show();
                     } else visit(a, g, done);
                 }).setNegativeButton("Cancel", null).show();
     }
 
     private static void visit(MainActivity a, Game g, Runnable done) {
         String id = g.titleId;
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(Ui.small(a, "Join a world hosted in Recompia on a PC. Enter the host's IPv4 address and, for Internet / Tailscale, its room code."));
+        dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(a);
+        box.text("Join a world hosted in Recompia on a PC. Enter the host's IPv4 address and, for Internet / Tailscale, its room code.");
         EditText addr = new EditText(a);
         addr.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         addr.setSingleLine(true);
         addr.setHint("Host IPv4 address (optional :port)");
         addr.setText(get(a, "addr", id));
-        Ui.add(box, addr, 8);
+        box.group(addr);
 
         CheckBox inet = new CheckBox(a);
         inet.setText("Internet / Tailscale");
         inet.setChecked(internet(a, id));
-        Ui.add(box, inet, 8);
-        box.addView(Ui.small(a, "Use the same Internet setting as the PC host. A room code is required when this is on."));
+        box.group(inet);
+        box.note("Use the same Internet setting as the PC host. A room code is required when this is on.");
         EditText code = new EditText(a);
         code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         code.setSingleLine(true);
@@ -80,8 +78,8 @@ final class LinkPlay {
         code.setText(room(a, id));
         code.setEnabled(inet.isChecked());
         inet.setOnCheckedChangeListener((v, on) -> { code.setEnabled(on); code.setError(null); addr.setError(null); });
-        Ui.add(box, code, 8);
-        box.addView(Ui.small(a, "Saved for next time, including when Link Play is off. Applies at the game's next start. In the game: PC > Link Play > Local connection > Visit."));
+        box.group(code);
+        box.note("Saved for next time, including when Link Play is off. Applies at the game's next start. In the game: PC > Link Play > Local connection > Visit.");
         AlertDialog d = Ui.sheet(a, "Join PC host", box).setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
         d.setOnShowListener(ignored -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String address = addr.getText().toString(), rawCode = code.getText().toString();
@@ -94,7 +92,7 @@ final class LinkPlay {
             boolean saved = p(a).edit().putString(k("addr", id), LinkPlayConfig.address(address))
                     .putString(k("room", id), normalizedCode != null ? normalizedCode : rawCode.trim())
                     .putBoolean(k("internet", id), inet.isChecked()).putString(k("mode", id), "visit").commit();
-            if (!saved) { Toast.makeText(a, "Could not save Link Play settings.", Toast.LENGTH_LONG).show(); return; }
+            if (!saved) { dev.peanuts.ui.Toasts.makeText(a, "Could not save Link Play settings.", Toast.LENGTH_LONG).show(); return; }
             d.dismiss();
             done.run();
         }));

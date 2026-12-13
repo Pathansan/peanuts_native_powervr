@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import lz4.block
+
 REPO = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location('pack_android', REPO / 'scripts/pack_android.py')
 assert spec and spec.loader
@@ -42,6 +44,21 @@ class Collect(unittest.TestCase):
         got = self.collect()
         self.assertEqual(list(got), ['nro0']); self.assertEqual(got['nro0'].read_bytes(), self.body)
         with mock.patch.object(pack_android, 'run_in_process', side_effect=AssertionError('collected again')): self.assertEqual(list(self.collect()), ['nro0'])
+
+    def test_collects_lz4_compressed_registered_nro(self):
+        (self.rom / 'mod.nro').unlink()
+        for name, body in [('mod.nrolz', self.body), ('unregistered.nrolz', nro(tag=b'y'))]:
+            (self.rom / name).write_bytes(struct.pack('>I', len(body)) + lz4.block.compress(body, store_size=False))
+        got = self.collect()
+        self.assertEqual(list(got), ['nro0'])
+        self.assertEqual(got['nro0'].read_bytes(), self.body)
+
+    def test_wrong_nrolz_size_leaves_registration_unresolved(self):
+        (self.rom / 'mod.nro').unlink()
+        packed = lz4.block.compress(self.body, store_size=False)
+        (self.rom / 'mod.nrolz').write_bytes(struct.pack('>I', len(self.body) + 1) + packed)
+        with self.assertRaisesRegex(pack_android.Error, '1 registered NROs not found'):
+            self.collect()
 
     def test_new_nrr_collects_again(self):
         self.collect()
@@ -97,6 +114,33 @@ class Manifest(unittest.TestCase):
             self.assertEqual(pack_android.unfinished_nros(out), [])
             pack_android.place_nros(None, out)
             self.assertFalse((out / 'nro.tsv').exists(), 'a game without NROs leaves no manifest behind')
+
+    def test_refused_only_collection_is_placed(self):
+        """A game whose only NRO is an online SDK (Epic Online Services: Hades, Hades II, Tetris Effect) has no NRO files, only the refused row: the pack keeps it, as the
+        host reads it to refuse that SDK (loader.c preload_nros)"""
+        with tempfile.TemporaryDirectory() as d:
+            work, out = Path(d) / 'work', Path(d) / 'pack'; (work / 'android-nro').mkdir(parents=True); out.mkdir()
+            row = 'refused\t' + 'cd' * 32 + '\t9\tgame.nrr\tloose eos.nro (EOS)'
+            (work / 'android-nro' / 'nro.tsv').write_text('# name\tsha256\tsize\tnrr\twhere\n' + row + '\n'); (work / 'android-nro.key').write_text('k\n')
+            self.assertEqual(pack_android.pack_nros(work / 'android-nro'), [], 'no NRO files')
+            coll = pack_android.nro_manifest(work, {})
+            self.assertEqual(coll, work / 'android-nro')
+            pack_android.place_nros(coll, out)
+            self.assertIn(row, (out / 'nro.tsv').read_text().splitlines())
+            self.assertEqual(pack_android.unfinished_nros(out), [], 'a refused row needs no rewrite')
+            pack_android.place_nros(coll, out, ['mnro0\t' + 'ef' * 32 + '\t256\tmod\tplugin.nro'])
+            self.assertEqual((out / 'nro.tsv').read_text().splitlines()[1:], [row, 'mnro0\t' + 'ef' * 32 + '\t256\tmod\tplugin.nro'], 'the mods\' rows after it')
+
+    def test_no_collection_no_manifest(self):
+        """A game without NRRs (no collection) gets no nro.tsv, and one left by an earlier pack is removed"""
+        with tempfile.TemporaryDirectory() as d:
+            work, out = Path(d) / 'work', Path(d) / 'pack'; out.mkdir()
+            (out / 'nro.tsv').write_text('# old\nrefused\t' + 'cd' * 32 + '\t9\tgame.nrr\tx\n')
+            self.assertIsNone(pack_android.nro_manifest(work, {}))
+            pack_android.place_nros(pack_android.nro_manifest(work, {}), out)
+            self.assertFalse((out / 'nro.tsv').exists())
+            (work / 'android-nro').mkdir(parents=True); (work / 'android-nro' / 'nro.tsv').write_text('# name\tsha256\tsize\tnrr\twhere\n\n'); (work / 'android-nro.key').write_text('k\n')
+            self.assertIsNone(pack_android.nro_manifest(work, {}), 'a collection that lists nothing is not placed')
 
     def test_nro_text_size(self):
         with tempfile.TemporaryDirectory() as d:

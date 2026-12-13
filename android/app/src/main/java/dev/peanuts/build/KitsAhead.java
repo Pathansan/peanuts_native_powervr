@@ -63,8 +63,9 @@ public final class KitsAhead extends JobService {
 
     /**
      * The newest scan's games (Library): kept for the check, and a game not seen before asks for a check now. packs: the built games' pack folders. Once
-     * per process, when a game is built, this version's newest manifest is fetched (one small file): a fix of only the play files is applied at once (its
-     * kit downloaded when the network may be used, &lt;pack&gt;/kit/ replaced); a fix of what a build reads shows on the cover at the next scan (Library).
+     * per process, when a game is built, this version's newest manifest is fetched (one small file): a fix that changes no step of a build (Kits.fix: the play
+     * files, or files no step's key covers) is applied at once (its kit downloaded when the network may be used, &lt;pack&gt;/kit/ replaced); a fix that needs
+     * a step shows on the cover at the next scan (Library).
      */
     public static void library(Context c, List<String> titleIds, Map<String, File> packs) {
         if (Kits.remote() && !pruned) {
@@ -90,7 +91,7 @@ public final class KitsAhead extends JobService {
         Kits.refresh(c, log);
         boolean mayDownload = mayDownload(c);
         for (Map.Entry<String, File> e : packs.entrySet()) {
-            String fix = Kits.fix(c, e.getKey(), e.getValue());
+            String fix = judged(c, e.getKey(), e.getValue(), log);   // one that needs no step is applied below, without asking
             if (fix == null) continue;
             log.line("build kits: a fix for " + e.getKey() + " (" + fix + ")");
             if (!Kits.FIX_PLAY.equals(fix) || !mayDownload) continue;
@@ -98,6 +99,21 @@ public final class KitsAhead extends JobService {
                 if (Kits.ensure(c, e.getKey(), log)) Kits.keep(c, e.getKey(), e.getValue());
             } catch (IOException x) { log.line("build kits: the fix for " + e.getKey() + " waits: " + x.getMessage()); }
         }
+    }
+
+    /**
+     * Kits.fix, with the newer kit brought when only it is missing to tell the steps (FIX_PENDING) and a check may download now (mayDownload); otherwise the
+     * fix waits, and the cover does not ask meanwhile. With Only when I build the app brings no kit by itself: such a fix asks as before (FIX_BUILD), so it is
+     * never hidden for good (Kits.fix: so too while downloads are not allowed)
+     */
+    public static String judged(Context c, String titleId, File pack, Kits.Log log) {
+        String fix = Kits.fix(c, titleId, pack);
+        if (!Kits.FIX_PENDING.equals(fix)) return fix;
+        if (PeanutsPrefs.kitsAhead(c).equals("build")) return Kits.FIX_BUILD;
+        if (!mayDownload(c)) return fix;
+        try { Kits.bring(c, titleId, log); }
+        catch (IOException x) { log.line("build kits: the kit of the fix for " + titleId + " waits: " + x.getMessage()); return fix; }
+        return Kits.fix(c, titleId, pack);
     }
 
     /** Whether a check the player did not ask for may download now: on Wi-Fi, or with Use mobile data */

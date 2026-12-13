@@ -23,6 +23,7 @@ Game speed: the Rock Climbing timer counts 30 s in 30 s of real time.
 - Turnip Gen8 V39 (Mesa 27.0.0-devel, `git-2648b2059f`, Vulkan 1.4.367), as a custom driver, and the phone's system driver (Qualcomm 512.842.43, Vulkan 1.4.295).
 - Turnip 27.0.0-R2, the build the PR check names, draws broken images on this phone's Adreno 829, so the Turnip runs use Gen8 V39.
 - Test app `dev.nxnative.android.peanutstest` (`peanuts-native-0.1.9-dev`, fake pack engine) built from this branch with the `.lnk` reader on top, the pack made on Linux with `scripts/pack_android.py`. Logs `01009CC00C97C000-20261130-110748` (Turnip) and `01009CC00C97C000-20261130-112945` (Qualcomm), attached to #941 with each run's `vk_pipelines.keys`.
+- The render thread patch (`patches.tsv`): the same phone, Turnip Gen8 V39, the test app and the pack (made on Linux with `scripts/pack_android.py`) built from this branch with the same cut (packer `96e0314b` in the log). About 28 minutes (50,962 frames): minigames, both shops, presents, the casino and back to the title menu, with no stop. Log `01009CC00C97C000-20261205-142705`.
 - Not run on the Mac or on iOS.
 
 ## Builds
@@ -46,8 +47,9 @@ The profile is the one `dm/games/profile_guess.py` writes from the survey ([`gam
 | `sys_resource 0x0` | `game.tsv` | the NPDM declares no system resource |
 | `modules main subsdk0 subsdk1 sdk` | `game.tsv` | every module `main` imports from |
 | `/glslc_capture/=runtime` in `shader_groups` | `game.tsv` | `main` holds 7 GLSL sources that KTGL compiles at boot with the game's own GLSLC (text, 2D, the loading screen). Without them the menus showed empty bars and the first loading screen was black |
+| Render thread's state set before its done event (`main+0x2bec14`) | [`patches.tsv`](patches.tsv) | a frame request could find the render thread between its two steps and be dropped: the picture stopped for good while the sound played on; see [Found on this game](#found-on-this-game) |
 
-No rewriter patches: the game runs with the general rewrite and the SDK-wide rules.
+Besides it, the game runs with the general rewrite and the SDK-wide rules.
 
 ## Files and shaders
 
@@ -79,15 +81,17 @@ The game sets a 3.00 GB heap in the profile's 3.25 GB heap region (`[mem] heap 3
 
 ## Found on this game
 
+- **The picture stops for good, the sound plays on (GitHub issue #1547).** KTGL's render thread (`main+0x2bebd0`) and the main thread hand frames over with two `nn::os` events: A (`main+0xd43480`, auto-clear) asks for a frame, B (`main+0xd434b0`, manual-clear) says it is done. The render thread's state (`main+0xd434f4`) went to 2 before `SignalEvent(B)` and to 3 after it, and the main thread's frame request (`main+0x2bec70`) signals A only in state 3; otherwise it returns and leaves its request flag (`main+0xd434e0`) set. The main thread wakes on B and asks about 0.7 ms later: on the Switch the render thread, alone on its core at the higher priority, is long past state 3 by then; on Android its host thread can be descheduled between the two stores for longer, the request is dropped, and each thread waits on the other's event. Both reporters' `DM_STALL_DUMP` dumps show it: the main thread in `WaitEvent(B)` at `main+0x2bed0c`, the render thread in `WaitEvent(A)`, the flag 1, the state 3 and both events clear. The patch stores 3 before `SignalEvent(B)`: [A frame request dropped while the render thread is between its two state stores](../../../peanuts-docs/reference/threads.md#a-frame-request-dropped-while-the-render-thread-is-between-its-two-state-stores). The one stop of the profile's own runs (Turnip, after a present on day 2: no frame for about 40 s, the music playing) had the same symptom; it left no dump, so its cause is not confirmed.
 - **Tip: pieces of a scene the first time it appears.** A character or place drawn in parts on its first appearance is a pipeline made in the background (8 of them took about 1 s on Turnip); later runs make them ahead from the device's prewarm list.
 
 On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 
+- **One unbound texture.** The 28-minute run of the render thread patch logged `[RED] vk: shader ed69c634365483a6 binding 12: texture ID 7750 has no view of shape 0x3: it reads as unbound (not registered)` once; not traced.
+- The render thread patch on Qualcomm's driver: not run.
 - **Stutter at 30 fps.** About 7 % (Turnip) and 9 % (Qualcomm) of frames stay on screen for 1 or 3 display refreshes instead of 2. Scene changes hold a frame for up to 1.3 s (Turnip) while `main` loads and the host places about 900 memory pools. No long frame made a pipeline, so a prewarm seed does not change either.
 - **Memory on Qualcomm's driver.** The footprint grows to 4.5 GB in 10 minutes against 1.4 GB on Turnip. The driver has no `VK_EXT_memory_budget`, so the image cache runs up to its 4.9 GB limit; not checked further.
-- **One stop on Turnip, not reproduced.** After a present on day 2 the game saved, then stopped presenting frames on the way to the afternoon (about 40 s, music playing) until the run was closed. The present was in the save. Five more presents on Turnip and the run on Qualcomm's driver passed the same change.
 - 60 fps at the game's speed (Frame rate).
 - A prewarm seed: each driver's `vk_pipelines.keys` is attached to #941.
 - The free-to-play edition imports `nn::ec` (the shop service, 32 functions); its eShop buttons were not tried.

@@ -34,9 +34,6 @@ mem_reserve	0x140000000
 mem_alias	0x118000000
 mem_stack	0x10000000
 app_pool	0x40000000
-# PEANUTS: Unity maps past the 1 GB pool (at most 1.76 GB mapped in the Mac runs of README.md#memory, measured before the map limit came on for every game, 2026-10-25);
-# with the limit its 64 MB map at 0.91 GB was refused and the game crashed 3 s after boot (main+0xca23c0, AYN Thor, 2026-11-12)
-mem_map_limit	off
 
 # ---- Graphics ----
 # The game calls nvnDeviceSetDepthMode(near = 0) (log: "depth mode near=0"), so its vertex shaders use the main0_z entries; the pipeline bases made before it runs are made for that mode
@@ -49,8 +46,7 @@ shader_note	Castlevania: Belmont's Curse shaders
 # PEANUTS begin: picture shapes, untested candidates (aspect_plan, dm/host/aspect_plan.h): Game settings > Display > Fill
 # NOT SEEN ON A DEVICE. Every place the 1.1.0 pack's main has the packed 1920x1080 sizes in code and the 16/9 float words (a scan of the code on 2026-11-21, no community patch behind them):
 # the 3D view may follow the screen, the 2D layer may not, or the game may draw wrongly or not start with Fill. Fit is unchanged. Take out the
-# rows that prove wrong, and aspect_plan_untested once a device has shown the rest right (the note says what was seen).
-aspect_plan_untested	1
+# rows that prove wrong, and list the game in peanuts/aspect-tested.tsv once a device has shown the rest right (the note says what was seen).
 aspect_plan	0f1169aa7d0fa4529c861f96adec306e	width_movz	m0x11c1c30	01f080d2
 aspect_plan	0f1169aa7d0fa4529c861f96adec306e	width_movz	m0x1ce3e00	01f080d2
 # PEANUTS end

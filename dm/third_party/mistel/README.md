@@ -5,7 +5,7 @@
 The launcher keeps check data beside each cheat file the player adds (the file as Mistel's converter writes it with the game's own main, in the Mistel
 Native Cheat Format, `.mncf`), and after a game update finds each cheat's place again and checks the code there before the cheat writes, with the Java
 library of [Mistel](https://github.com/davdxpx/mistel)'s `format/` folder, package `io.github.davdxpx.mistel.mncf`. Upstream: `format/lib/java/src/main/java/`
-at commit `e550a7a68d3781ee704f7437dc8a361e094ceaba` (`e550a7a`), **unmodified**. License: MIT, see [LICENSE](LICENSE) (Mistel's `format/LICENSE`). Only `format/` of Mistel is MIT;
+at commit `1cbf84925f38a19a9f1d4535c5ab5e7f0f3000fe` (`1cbf849`), **unmodified**. License: MIT, see [LICENSE](LICENSE) (Mistel's `format/LICENSE`). Only `format/` of Mistel is MIT;
 nothing of its GPL-3.0 parts is in this repository.
 
 `android/app/build.gradle` adds `java/` to the app's Java sources (`java.srcDirs`), so the library is compiled with the launcher, which uses it in

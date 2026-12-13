@@ -70,12 +70,12 @@ static int v_read(NxCheck *k, NxNca *n, int s, uint64_t off, const uint8_t *buf,
         uint64_t bit = 1ull << (b & 63);
         if (atomic_load_explicit(&v->done[b >> 6], memory_order_relaxed) & bit) continue;
         uint64_t bo = v->doff + b * v->bs; size_t bl = (size_t)(dend - bo < v->bs ? dend - bo : v->bs);
-        const uint8_t *p = buf + (bo - off);
-        if (bo < off || bo + bl > end) {
+        const uint8_t *p;
+        if (bo < off || bo + bl > end) {   // not all in buf: read whole. Point into buf only when it is (for bo < off, bo - off wraps and buf + it overflows)
             if (!tmp && !(tmp = malloc(v->bs))) { nx_err("out of memory"); rc = -1; break; }
             if (nx_sec_read_unchecked(n, s, bo, tmp, bl)) { char why[256]; snprintf(why, sizeof why, "%s", nximport_last_error()); rc = damaged(v->what, "its %s cannot be read at %#llx (%s)", v->part, (unsigned long long)bo, why); break; }
             p = tmp;
-        }
+        } else p = buf + (bo - off);
         uint8_t h[32]; block_hash(p, bl, v->pad ? v->bs : bl, h);
         if (memcmp(h, v->hash + 32 * b, 32)) { rc = damaged(v->what, "the bytes at %#llx of its %s do not match their checksum", (unsigned long long)bo, v->part); break; }
         atomic_fetch_or_explicit(&v->done[b >> 6], bit, memory_order_relaxed);

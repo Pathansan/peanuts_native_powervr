@@ -21,9 +21,10 @@ import java.util.zip.ZipInputStream;
  *     A mismatch means the rewritten code is of another game version: the game would crash, so the launcher does not start it and offers Prepare again.</li>
  * <li>{@link #shaders}: the pack has this APK's shader library (Pack.libraryProblem).</li>
  * <li>{@link #code} (slower: hashes the modules, so it runs off the main thread): the pack's code was rewritten by this APK's rewriter. The key
- *     scripts/pack_android.py writes as &lt;module&gt;.android.key (rewrite_key: the rewriter's files, the module, the profile's patches.py and game.tsv's build rows) is
+ *     scripts/pack_android.py writes as &lt;module&gt;.android.key (rewrite_key: the rewriter's files, the module, the profile's patches.py, patches.tsv and game.tsv's build rows) is
  *     computed here (RewriteKey, which also accepts a key made with an earlier rewriter file of identical output, dm/tools/rewriter_equiv, and one of the earlier
- *     formula over the whole game.tsv, the APK's or the pack's copy when its build rows are the APK's) from the tools in the APK (assets/pack/tools.zip) and the folder's module. Another key is not an error: a pack made by an earlier commit
+ *     formula over the whole game.tsv, the APK's or the pack's copy when its build rows are the APK's) from the tools in the APK (assets/pack/tools.zip) and the folder's module
+ *     (a remote APK: with the game's game.tsv and patches.tsv from its build kit on the phone, as Kits.place gave them to the build). Another key is not an error: a pack made by an earlier commit
  *     usually runs; the card says so and Prepare again brings the code up to date (the shaders are kept).</li>
  * </ul>
  */
@@ -92,6 +93,8 @@ final class PackCheck {
         }
         File gt = new File(p.dir, "game.tsv");   // the pack's copy: an earlier key may have been made with it (RewriteKey)
         id.append('|').append(gt.length()).append(':').append(gt.lastModified());
+        File kit = dev.peanuts.build.Kits.kit(c, p.titleId);   // PEANUTS: a remote APK makes the key from the game's kit (codeNow): another kit, another verdict
+        if (kit != null) id.append('|').append(kit.getName()).append(':').append(kit.length()).append(':').append(kit.lastModified());
         synchronized (codeCache) {
             if (codeCache.containsKey(id.toString())) return codeCache.get(id.toString());
         }
@@ -123,11 +126,26 @@ final class PackCheck {
         } catch (Exception e) { return null; }   // unknown APK: nothing is read from or kept in the store
     }
 
+    private static KeyCache keyCache;
+
+    /** RewriteKey.Accepts's answers, kept in the app's files (KeyCache): a cold start does not decompress and hash every built game's code again */
+    private static synchronized KeyCache keyCache(Context c) {
+        if (keyCache == null) keyCache = new KeyCache(new File(c.getApplicationContext().getFilesDir(), "rewrite-keys.tsv"));
+        return keyCache;
+    }
+
     private static Boolean codeNow(Context c, Pack p, File game) {
         Map<String, byte[]> t = tools(c);
         if (t == null) return null;
         String gd = "dm/games/" + p.titleId + "/";
-        if (!t.containsKey(gd + "game.tsv")) return null;   // the APK carries the profiles of its own games only: another game's pack is not this APK's to judge
+        if (dev.peanuts.build.Kits.remote()) {
+            // PEANUTS: a remote APK's build hashed the game's folder as Kits.place left it: the kit's game.tsv and patches.tsv (a remote tools.zip has no patches.tsv,
+            // and a kit fix may change either), the APK's patches.py. So the key is made from the same kit (the unchecked one, the pinned one the build took, else the
+            // manifest's); without it on the phone the key cannot be told. This also covers a game a build kit added (Kits.overlay), whose game.tsv tools.zip lacks
+            Map<String, byte[]> kit = dev.peanuts.build.Kits.keyFiles(c, p.titleId);
+            if (kit == null || !kit.containsKey(gd + "game.tsv")) return null;
+            t = RewriteKey.placed(t, gd, kit);
+        } else if (!t.containsKey(gd + "game.tsv")) return null;   // the APK carries the profiles of its own games only: another game's pack is not this APK's to judge
         byte[] packGt = null;   // the game.tsv the pack was made with (pack_android.py copies it after the rewrite): an earlier formula's key counts with it (RewriteKey)
         File gf = new File(p.dir, "game.tsv");
         try { if (gf.isFile()) packGt = Files.readAllBytes(gf.toPath()); } catch (IOException e) { packGt = null; }
@@ -138,8 +156,8 @@ final class PackCheck {
             if (!nso.exists()) return null;
             try {
                 String have = new String(Files.readAllBytes(kf.toPath()), StandardCharsets.UTF_8).trim();
-                List<String> ok = RewriteKey.keys(t, BuildConfig.NX_REWRITER.split(" "), gd, m, nso::hash, packGt);
-                if (!ok.contains(have)) return false;   // this rewriter's key, an equivalent one's, an earlier formula's (RewriteKey)
+                RewriteKey.Accepts ok = new RewriteKey.Accepts(keyCache(c), nso::source, t, BuildConfig.NX_REWRITER.split(" "), gd, m, nso::hash, packGt);   // answers kept across starts (KeyCache)
+                if (!ok.test(have)) return false;   // this rewriter's key, an equivalent one's, an earlier formula's (RewriteKey)
                 // The profile's variants of this module (game.tsv variant rows: a native 4:3 mod), rewritten into <pack>/<variant>/ and keyed "<module key> variant=<name>"
                 // (pack_android.py rewrite_variants): a pack from before the variant, or with a stale one, is out of date too (Prepare again adds it)
                 Profile prof = Profile.of(p.titleId);
@@ -150,13 +168,46 @@ final class PackCheck {
                     File vk = new File(new File(p.dir, name), m + ".android.key");
                     if (!vk.isFile()) return false;
                     String vh = new String(Files.readAllBytes(vk.toPath()), StandardCharsets.UTF_8).trim(), suffix = " variant=" + name;
-                    if (!vh.endsWith(suffix) || !ok.contains(vh.substring(0, vh.length() - suffix.length()))) return false;
+                    if (!vh.endsWith(suffix) || !ok.test(vh.substring(0, vh.length() - suffix.length()))) return false;
                 }
             } catch (IOException e) {
                 return null;
             }
         }
+        // The UI at the picture's shape (game.tsv ue_ui_layout, pack_android.py ui_overlay): a pack from before it has no ui_shape row; Prepare again (its pack step) adds it.
+        // A pack step that tried and failed writes the row as "-", so the check does not ask again and again
+        byte[] gt = t.get(gd + "game.tsv");
+        if (gt != null && new String(gt, StandardCharsets.UTF_8).replace("\r", "").contains("\nue_ui_layout\t")) {
+            if (p.uiShape.isEmpty()) return false;
+            byte[] tool = t.get("dm/tools/ue_ui_aspect.py");   // made by another tool or from other rows: Prepare again remakes it
+            if (!p.uiShape.equals("-") && tool != null && !uiStamp(tool, gt).equals(uiStampOf(new File(p.dir, p.uiShape)))) return false;
+        }
         return true;
+    }
+
+    /** ue_ui_aspect.py stamp(): sha256 of the tool (CRLF as LF), a NUL, and the profile's ue_ui rows joined by LF; the first 16 hex digits */
+    static String uiStamp(byte[] tool, byte[] gameTsv) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            md.update(new String(tool, StandardCharsets.ISO_8859_1).replace("\r\n", "\n").getBytes(StandardCharsets.ISO_8859_1));
+            md.update((byte) 0);
+            StringBuilder rows = new StringBuilder();
+            for (String l : new String(gameTsv, StandardCharsets.UTF_8).replace("\r", "").split("\n", -1))
+                if (l.startsWith("ue_ui")) { if (rows.length() > 0) rows.append('\n'); rows.append(l.trim()); }
+            md.update(rows.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder h = new StringBuilder();
+            for (byte b : md.digest()) h.append(String.format(java.util.Locale.ROOT, "%02x", b));
+            return h.substring(0, 16);
+        } catch (java.security.NoSuchAlgorithmException e) { return ""; }
+    }
+
+    /** The stamp row of a pack's UI overlay folder (ue_ui_aspect.tsv), "" without one */
+    static String uiStampOf(File dir) {
+        try {
+            for (String l : Files.readAllLines(new File(dir, "ue_ui_aspect.tsv").toPath(), StandardCharsets.UTF_8))
+                if (l.startsWith("stamp\t")) return l.substring(6).trim();
+        } catch (IOException e) { /* none */ }
+        return "";
     }
 
     /** The modules game.tsv's variant row of that name rewrites (pack_android.py variants: its second cell, main when empty) */
@@ -173,7 +224,10 @@ final class PackCheck {
         return out;
     }
 
-    /** dm/tools/*.py, dm/tools/rewriter_equiv/* and dm/games/&lt;id&gt;/{patches.py,game.tsv} from assets/pack/tools.zip; null without it (-PnxPackEngine=fake) */
+    /**
+     * dm/tools/*.py, dm/tools/rewriter_equiv/* and dm/games/&lt;id&gt;/{patches.py,patches.tsv,game.tsv} from assets/pack/tools.zip; null without it (-PnxPackEngine=fake).
+     * A remote tools.zip has each game's game.tsv and patches.py only: codeNow takes the rest from the game's kit
+     */
     private static synchronized Map<String, byte[]> tools(Context c) {
         if (tools != null) return tools;
         Map<String, byte[]> out = new HashMap<>();
@@ -182,7 +236,7 @@ final class PackCheck {
             while ((e = z.getNextEntry()) != null) {
                 String n = e.getName();
                 boolean want = n.startsWith("dm/tools/") && n.indexOf('/', 9) < 0 || n.startsWith(RewriteKey.EQUIV) && n.indexOf('/', RewriteKey.EQUIV.length()) < 0
-                        || n.startsWith("dm/games/") && (n.endsWith("/patches.py") || n.endsWith("/game.tsv"));
+                        || n.startsWith("dm/games/") && (n.endsWith("/patches.py") || n.endsWith("/patches.tsv") || n.endsWith("/game.tsv"));
                 if (want && !e.isDirectory()) out.put(n, Streams.readAll(z));   // PEANUTS: Android 12 (Streams: the same call from API 33)
             }
         } catch (IOException e) {

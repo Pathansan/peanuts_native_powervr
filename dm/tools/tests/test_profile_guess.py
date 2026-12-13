@@ -32,6 +32,12 @@ class Npdm(unittest.TestCase):
     def test_32bit_program(self):
         self.assertFalse(pg.aarch64(self.npdm(0x04)))   # Pikmin 3 Deluxe: 32-bit, no reserved region
 
+    def test_address_space(self):   # the NPDM's type: 39-bit (type 3), 36-bit (type 1, Breath of the Wild), 32-bit; 0 without the file
+        self.assertEqual(pg.address_space(self.npdm(0x07)), 39)
+        self.assertEqual(pg.address_space(self.npdm(0x03)), 36)
+        self.assertEqual(pg.address_space(self.npdm(0x04)), 32)
+        self.assertEqual(pg.address_space(Path(self.tmp.name) / 'missing.npdm'), 0)
+
     def test_no_npdm(self):
         self.assertTrue(pg.aarch64(Path(self.tmp.name) / 'missing.npdm'))
 

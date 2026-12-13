@@ -101,7 +101,7 @@ public final class PUi {
     /** A rounded little label (the build tag, a step) */
     public static TextView chip(Context c, CharSequence s) {
         TextView t = text(c, s, 12, R.color.bn_text_2, 600);
-        t.setBackground(round(col(c, R.color.bn_tint), dp(c, 999), 0, 0));
+        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.bn_tint), dp(c, 999), 0, 0));
         t.setPadding(dp(c, 10), dp(c, 5), dp(c, 10), dp(c, 5));
         return t;
     }
@@ -220,23 +220,22 @@ public final class PUi {
     /**
      * A message with its details apart: the plain text (what happened, what to do) and Details below it (closed). The caller adds the buttons; with none it gets OK
      */
-    public static AlertDialog.Builder explain(Activity a, CharSequence title, CharSequence message, CharSequence detail) {
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(body(a, message));
-        if (detail != null && detail.length() > 0) add(box, details(a, detail), 8);
-        return sheet(a, title, box);
+    public static Sheet explain(Activity a, CharSequence title, CharSequence message, CharSequence detail) {
+        Sheet.Body box = new Sheet.Body(a);
+        box.text(message);
+        if (detail != null && detail.length() > 0) box.add(details(a, detail), Sheet.LABEL);
+        return new Sheet(a).setTitle(title).setView(box);
     }
 
     /** A small warning chip ("! Pack from other tools") whose tap shows the whole sentence in a small dialog */
     public static TextView warnChip(Activity a, CharSequence s, CharSequence title, CharSequence message) {
         TextView t = text(a, "!  " + s, 12, R.color.bn_text, 600);
-        t.setBackground(ripple(a, round(col(a, R.color.bn_warn_tint), dp(a, 999), 0, 0)));
+        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PILL, col(a, R.color.bn_warn_tint), dp(a, 999), 0, 0));
         t.setPadding(dp(a, 10), dp(a, 5), dp(a, 12), dp(a, 5));
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setContentDescription(s + ": tap for details");
-        t.setOnClickListener(v -> new AlertDialog.Builder(a).setTitle(title).setMessage(message).setPositiveButton("OK", null).show());
+        t.setOnClickListener(v -> new Sheet(a).setTitle(title).setMessage(message).setPositiveButton("OK", null).show());
         return t;
     }
 
@@ -246,7 +245,7 @@ public final class PUi {
         TextView t = text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT), sizeDp * 0.4f, R.color.bn_on_banana, 800);
         t.setGravity(Gravity.CENTER);
         t.setIncludeFontPadding(false);
-        t.setBackground(round(col(c, R.color.bn_banana), dp(c, 16), 0, 0));
+        t.setBackground(ThemeParts.cover(c, round(col(c, R.color.bn_banana), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16)));
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         t.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
         return t;
@@ -255,12 +254,12 @@ public final class PUi {
     /** Shows a picture (the game's icon) in a tile made by tile(), in place of its letter and with the same rounded corners. Pass null to get the letter back */
     public static void tileIcon(TextView t, android.graphics.Bitmap b) {
         Context c = t.getContext();
-        if (b == null) { t.setTextColor(col(c, R.color.bn_on_banana)); t.setBackground(round(col(c, R.color.bn_banana), dp(c, 16), 0, 0)); return; }
+        if (b == null) { t.setTextColor(col(c, R.color.bn_on_banana)); t.setBackground(ThemeParts.cover(c, round(col(c, R.color.bn_banana), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16))); return; }
         android.graphics.drawable.Drawable d = new android.graphics.drawable.BitmapDrawable(c.getResources(), b);
-        t.setBackground(d);
+        t.setBackground(ThemeParts.cover(c, d, dp(c, 16)));
         t.setTextColor(android.graphics.Color.TRANSPARENT);   // only hidden, so the letter is still there if the tile is reused for another game
         t.setOutlineProvider(new android.view.ViewOutlineProvider() {
-            @Override public void getOutline(View v, android.graphics.Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(c, 16)); }
+            @Override public void getOutline(View v, android.graphics.Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16))); }
         });
         t.setClipToOutline(true);
     }
@@ -271,7 +270,7 @@ public final class PUi {
     public static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(round(col(c, R.color.bn_card), dp(c, 20), col(c, R.color.bn_card_stroke), dp(c, 1)));
+        l.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, col(c, R.color.bn_card), dp(c, 20), col(c, R.color.bn_card_stroke), dp(c, 1)));
         int p = dp(c, 18);
         l.setPadding(p, p, p, p);
         return l;
@@ -288,7 +287,7 @@ public final class PUi {
     public static LinearLayout inner(Context c, int fillRes) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(round(col(c, fillRes), dp(c, 16), 0, 0));
+        l.setBackground(ThemeParts.surface(c, ThemeParts.Part.INNER, col(c, fillRes), dp(c, 16), 0, 0));
         int p = dp(c, 14);
         l.setPadding(p, p, p, p);
         return l;
@@ -335,7 +334,7 @@ public final class PUi {
         // consumes the insets, so the listener below never ran and the column had no gutter and no width limit (cards from edge to edge on Android 13)
         a.getWindow().setDecorFitsSystemWindows(false);
         View scrim = new View(a);
-        scrim.setBackgroundColor((col(a, R.color.bn_bg) & 0x00FFFFFF) | 0xEE000000);
+        ThemeParts.paint(scrim, ThemeParts.Part.TOPBAR, (col(a, R.color.bn_bg) & 0x00FFFFFF) | 0xEE000000);
         ScrollView scroll = new ScrollView(a);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
@@ -345,6 +344,11 @@ public final class PUi {
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         frame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         frame.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0));
+        // set fallback centered padding immediately and re-request insets on attach so recreate/theme switch never leaves zero margins
+        int w0 = a.getResources().getDisplayMetrics().widthPixels;
+        int gutter0 = dp(a, a.getResources().getConfiguration().screenWidthDp < 360 ? 16 : 20);
+        int side0 = Math.max(gutter0, (w0 - dp(a, maxWidthDp)) / 2);
+        scroll.setPadding(side0, dp(a, 8), side0, dp(a, 24));
         scroll.setOnApplyWindowInsetsListener((v, in) -> {
             Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int w = a.getResources().getDisplayMetrics().widthPixels;
@@ -355,7 +359,11 @@ public final class PUi {
             scrim.requestLayout();
             return in;
         });
-        frame.requestApplyInsets();   // a page built after the first layout gets the insets again (else it starts under the status bar)
+        if (frame.isAttachedToWindow()) frame.requestApplyInsets();   // a page built after the first layout gets the insets again (else it starts under the status bar)
+        else frame.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { v.removeOnAttachStateChangeListener(this); v.requestApplyInsets(); }
+            @Override public void onViewDetachedFromWindow(View v) {}
+        });
         return content;
     }
 
@@ -403,7 +411,7 @@ public final class PUi {
             case DANGER: fill = col(c, R.color.bn_danger_tint); break;
             default: fill = Color.TRANSPARENT; break;
         }
-        b.setBackground(ripple(c, round(fill, dp(c, radiusDp), stroke, stroke != 0 ? dp(c, 1.5f) : 0)));
+        b.setBackground(ThemeParts.pressable(c, k == Kind.PRIMARY ? ThemeParts.Part.PRIMARY : ThemeParts.Part.BUTTON, fill, dp(c, radiusDp), stroke, stroke != 0 ? dp(c, 1.5f) : 0));
     }
 
     private static int textColor(Kind k) {
@@ -551,12 +559,12 @@ public final class PUi {
             view = row(c);
             view.setPadding(dp(c, 10), dp(c, 8), dp(c, 12), dp(c, 8));
             view.setMinimumHeight(dp(c, 60));
-            view.setBackground(ripple(c, round(Color.TRANSPARENT, dp(c, 14), 0, 0)));
+            view.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, Color.TRANSPARENT, dp(c, 14), 0, 0));
             view.setOnClickListener(l);
             TextView tile = text(c, emoji, 18, R.color.bn_text, 400);
             tile.setGravity(Gravity.CENTER);
             tile.setIncludeFontPadding(false);
-            tile.setBackground(round(col(c, R.color.bn_tint), dp(c, 12), 0, 0));
+            tile.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, col(c, R.color.bn_tint), dp(c, 12), 0, 0));
             tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             view.addView(tile, new LinearLayout.LayoutParams(dp(c, 40), dp(c, 40)));
             LinearLayout col = new LinearLayout(c);
@@ -601,7 +609,7 @@ public final class PUi {
         public Segmented(Context c, String[] labels, int sel, java.util.function.IntConsumer pick) {
             super(c);
             setOrientation(HORIZONTAL);
-            setBackground(round(col(c, R.color.bn_tint), dp(c, 14), col(c, R.color.bn_card_stroke), dp(c, 1)));
+            setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.bn_tint), dp(c, 14), col(c, R.color.bn_card_stroke), dp(c, 1)));
             int p = dp(c, 3);
             setPadding(p, p, p, p);
             items = new TextView[labels.length];
@@ -615,7 +623,7 @@ public final class PUi {
                 t.setPadding(dp(c, 10), 0, dp(c, 10), 0);
                 t.setClickable(true);
                 t.setFocusable(true);
-                t.setOnClickListener(v -> { if (i != selected) { select(i); pick.accept(i); } });
+                t.setOnClickListener(v -> { if (i != selected) { select(i); ThemeParts.picked(v); pick.accept(i); } });
                 items[k] = t;
                 addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             }
@@ -627,31 +635,27 @@ public final class PUi {
             Context c = getContext();
             for (int i = 0; i < items.length; i++) {
                 boolean on = i == k;
-                items[i].setBackground(on ? round(col(c, R.color.bn_banana), dp(c, 11), 0, 0) : ripple(c, round(Color.TRANSPARENT, dp(c, 11), 0, 0)));
+                items[i].setBackground(on && !ThemeParts.slides(c) ? ThemeParts.surface(c, ThemeParts.Part.PRIMARY, col(c, R.color.bn_banana), dp(c, 11), 0, 0) : ThemeParts.pressable(c, ThemeParts.Part.ROW, Color.TRANSPARENT, dp(c, 11), 0, 0));
                 items[i].setTextColor(col(c, on ? R.color.bn_on_banana : R.color.bn_text_2));
                 items[i].setSelected(on);
             }
+            ThemeParts.slide(this, items[k], ThemeParts.Part.PRIMARY, col(c, R.color.bn_banana), dp(c, 11));
         }
     }
 
     // ---- Dialogs ----
 
-    /** A dialog whose content scrolls (a short screen, the folded phone, landscape): every custom dialog view goes through here */
-    public static AlertDialog.Builder sheet(Activity a, CharSequence title, View content) {
-        ScrollView sv = new ScrollView(a);
-        sv.setFillViewport(true);
-        sv.setClipToPadding(false);
-        int p = dp(a, 20);
-        content.setPadding(p, dp(a, 4), p, dp(a, 8));
-        sv.addView(content);
-        return new AlertDialog.Builder(a).setTitle(title).setView(sv);
+    /** A dialog with this view as its column (Sheet: it scrolls, on the panel's edges, with its spacing): every custom dialog view goes through here */
+    public static Sheet sheet(Activity a, CharSequence title, View content) {
+        if (content instanceof ViewGroup) content.setPadding(0, 0, 0, 0);   // the column's room is the sheet's (a lone field keeps its own inner room)
+        return new Sheet(a).setTitle(title).setView(content);
     }
 
     /**
      * Asks before something is deleted or forgotten: what goes and what stays, in the message; the yes button in the danger color, Cancel the default.
      */
     public static void confirmDanger(Activity a, String title, CharSequence message, String yes, Runnable r) {
-        AlertDialog d = new AlertDialog.Builder(a).setTitle(title).setMessage(message)
+        AlertDialog d = new Sheet(a).setTitle(title).setMessage(message)
                 .setPositiveButton(yes, (x, w) -> r.run()).setNegativeButton("Cancel", null).create();
         d.setOnShowListener(x -> {
             Button b = d.getButton(AlertDialog.BUTTON_POSITIVE);

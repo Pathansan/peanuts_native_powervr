@@ -57,6 +57,11 @@ public final class ProfilePairs {
      * central directory and the game's two entries are read, so nothing before them is inflated. Empty when the zip has neither table.
      */
     public static byte[] fromZip(FileChannel ch, long start, long length, String titleId) throws IOException {
+        return of(entries(ch, start, length, titleId, TABLES));
+    }
+
+    /** The game's files named in names (dm/games/&lt;title ID&gt;/&lt;name&gt;) from a tools.zip read in place, as fromZip reads it; null for each one the zip lacks */
+    static InputStream[] entries(FileChannel ch, long start, long length, String titleId, String[] names) throws IOException {
         // the end of the central directory: 22 bytes and a comment of at most 65535 (build.gradle's Zip task writes none, and no zip64: fewer than 65535 entries)
         int tail = (int) Math.min(length, 22 + 0xffff);
         ByteBuffer end = read(ch, start + length - tail, tail);
@@ -69,7 +74,7 @@ public final class ProfilePairs {
         ByteBuffer cd = read(ch, start + at, (int) size);
 
         String dir = "dm/games/" + titleId + "/";
-        InputStream[] tables = new InputStream[TABLES.length];
+        InputStream[] tables = new InputStream[names.length];
         for (int i = 0, p = 0; i < count; i++) {
             if (p + 46 > size || cd.getInt(p) != 0x02014b50) throw new IOException("tools.zip has a damaged central directory");
             int method = cd.getShort(p + 10) & 0xffff;
@@ -80,8 +85,8 @@ public final class ProfilePairs {
             String name = new String(cd.array(), p + 46, nameLen, StandardCharsets.UTF_8);
             p += 46 + nameLen + extraLen + commentLen;
             if (!name.startsWith(dir)) continue;
-            for (int t = 0; t < TABLES.length; t++) {
-                if (!name.equals(dir + TABLES[t])) continue;
+            for (int t = 0; t < names.length; t++) {
+                if (!name.equals(dir + names[t])) continue;
                 if (local + 30 > at) throw new IOException("tools.zip: " + name + " lies outside the zip");
                 ByteBuffer head = read(ch, start + local, 30);
                 if (head.getInt(0) != 0x04034b50) throw new IOException("tools.zip: " + name + " has a damaged header");
@@ -90,18 +95,23 @@ public final class ProfilePairs {
                 tables[t] = entry(name, method, read(ch, start + data, (int) packed).array());
             }
         }
-        return of(tables);
+        return tables;
     }
 
     /** The same from a zip read from its start (an APK that compressed tools.zip, so it cannot be read in place): every entry before the game's is inflated. */
     public static byte[] fromStream(InputStream zip, String titleId) throws IOException {
+        return of(entries(zip, titleId, TABLES));
+    }
+
+    /** The game's files named in names from a zip read from its start, as fromStream reads it; null for each one the zip lacks */
+    static InputStream[] entries(InputStream zip, String titleId, String[] names) throws IOException {
         String dir = "dm/games/" + titleId + "/";
-        InputStream[] tables = new InputStream[TABLES.length];
+        InputStream[] tables = new InputStream[names.length];
         try (ZipInputStream z = new ZipInputStream(zip)) {
             int found = 0;
-            for (ZipEntry e; found < TABLES.length && (e = z.getNextEntry()) != null; ) {
-                for (int t = 0; t < TABLES.length; t++) {
-                    if (!e.getName().equals(dir + TABLES[t])) continue;
+            for (ZipEntry e; found < names.length && (e = z.getNextEntry()) != null; ) {
+                for (int t = 0; t < names.length; t++) {
+                    if (!e.getName().equals(dir + names[t])) continue;
                     ByteArrayOutputStream out = new ByteArrayOutputStream();
                     byte[] buf = new byte[1 << 16];
                     for (int n; (n = z.read(buf)) > 0; ) out.write(buf, 0, n);
@@ -110,7 +120,7 @@ public final class ProfilePairs {
                 }
             }
         }
-        return of(tables);
+        return tables;
     }
 
     private static InputStream entry(String name, int method, byte[] packed) throws IOException {

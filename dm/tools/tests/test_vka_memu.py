@@ -1,4 +1,4 @@
-"""Mesh draws through compute (dm/gfx/vk_android/vka_memu*.c; docs/reference/rendering.md "Mesh draws through compute"): the generated headers are what their sources give
+"""Mesh draws through compute (dm/gfx/vk_android/vka_memu*.c; peanuts-docs/reference/rendering.md "Mesh draws through compute"): the generated headers are what their sources give
 (the helper passes' SPIR-V from memu/*.comp, the test fixtures from dm/host/tests/memu/*.spvasm; skipped without glslangValidator / spirv-as), the record words the C header and
 the GLSL passes share are one set, and the switches are documented. The SPIR-V conversion itself is checked by dm/host/tests t_android_memu."""
 # PEANUTS(upstream-candidate): omit the unused os import.
@@ -51,7 +51,7 @@ class Memu(unittest.TestCase):
                     self.assertIn(name, abi, '%s uses %s' % (src.name, name))
 
     def test_switches_documented(self):
-        env = (REPO / 'docs/env_switches.tsv').read_text()
+        env = (REPO / 'peanuts-docs/reference/env_switches.tsv').read_text()
         for name in ('DM_VK_MESH_EMU', 'DM_VK_MESH_EMU_MB'):
             self.assertRegex(env, r'(?m)^%s\t' % name)
 

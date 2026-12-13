@@ -14,17 +14,19 @@
 //   - else (a draw: no copy can be recorded inside its pass) through the CPU's copy as before, noted.
 // Only stores through storage texel buffers count, not every opaque write: a storage buffer bound without a size is marked over the device's whole storage range, which
 // would take the CPU's copy away from buffers the CPU does write (the case the copy was made for). PEANUTS: a storage buffer bound with a size of its own is a real range, and
-// its stores count as well when the game profile's sb_gw is on (vka_tbuf_sb_tb; DM_VK_SB_GW, live, overrides the profile both ways): Hyrule Warriors: Age of
+// its stores count as well, for every game (vka_tbuf_sb_tb; DM_VK_SB_GW=0, live, turns it off for a diagnostic run): Hyrule Warriors: Age of
 // Calamity's clustered lighting stores its light list (a buffer texture of 4 MB, read by the lit draws through an image binding) from a dispatch through such a
 // buffer. Read as the row image of the CPU's bytes in the same submission, it held leftover memory in the save menu's first frame, the per-cluster light counts in it
-// ran up to 65,535 and the GPU timed out (AYN Thor, Turnip, 60 fps, on dev: 7 of 12 entries to the menu before, 0 of 12 with it). Not on for every game: nearly every
-// storage buffer bind has a size of its own.
+// ran up to 65,535 and the GPU timed out (AYN Thor, Turnip, 60 fps, on dev: 7 of 12 entries to the menu before, 0 of 12 with it); Fire Emblem: Three Houses' light
+// lists, the same engine, drew black screen tiles. It was the profile key sb_gw for those two games first; the key no longer changes anything.
 #ifndef VKA_TBUF_H
 #define VKA_TBUF_H
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 enum { VKTB_NONE, VKTB_PLACE, VKTB_CPU, VKTB_GPU };   // an empty texel buffer; a view of guest memory; a view of the CPU's copy; a view of a copy the GPU makes
-#define VKTB_COPY_MAX (1u << 20)                      // the largest buffer read through a copy
+#define VKTB_COPY_MAX (1u << 20)                      // the largest buffer read through a copy where it could be viewed in place
 
 // One GPU write as the tracker keeps it (vka_tex.c gw_t): [lo, hi), its submission's fence (0: the submission being recorded), tb: a storage texel buffer's stores.
 // 1 = it is such a write, overlaps [a, b) and is not done (done: the newest completed fence)
@@ -32,7 +34,7 @@ static inline int vka_tbuf_gw_pending(uint64_t lo, uint64_t hi, uint64_t fence, 
     return tb && (!fence || fence > done) && lo < b && hi > a;
 }
 // PEANUTS: a storage buffer binding the shader may store into (vka_draw.c bind_sets): 1 = its stores are kept as a storage texel buffer's (counted by vka_tbuf_gw_pending).
-// size: the binding's own size (0: bound to the end of its chunk, marked over the device's whole storage range); sw: DM_VK_SB_GW, else the profile's sb_gw
+// size: the binding's own size (0: bound to the end of its chunk, marked over the device's whole storage range); sw: DM_VK_SB_GW, else 1
 static inline int vka_tbuf_sb_tb(uint64_t size, int sw) { return sw && size != 0; }
 // storage: a storage texel buffer binding; placed: all of it is in placed guest memory; aligned: its offset there is one the device can view; copy_sw: DM_VK_TBUF_COPY;
 // gw: DM_VK_TBUF_GW is on and a storage texel buffer's write over it is pending; in_pass: a draw pass is open (or the writes are only being built for one)
@@ -40,7 +42,10 @@ static inline int vka_tbuf_path(int storage, uint64_t bytes, int placed, int ali
     int viewable = placed && aligned, copyable = !storage && bytes && bytes <= VKTB_COPY_MAX;
     if (copyable && gw) return viewable ? VKTB_PLACE : placed && !in_pass ? VKTB_GPU : VKTB_CPU;
     if (copyable && (!viewable || copy_sw)) return VKTB_CPU;
-    return viewable ? VKTB_PLACE : VKTB_NONE;
+    if (viewable) return VKTB_PLACE;
+    // PEANUTS: a read-only buffer over 1 MiB that cannot be viewed (it spans two neighbouring pools placed apart, or is outside placed memory) is read through the CPU's
+    // copy as well, kept once per submission (vka_draw.c g_tbc), instead of as an empty texel buffer: models drawn from a 2 MiB buffer texture over two pools were invisible (#2730)
+    return !storage && bytes ? VKTB_CPU : VKTB_NONE;
 }
 
 // ---- A buffer texture read through an image binding (vka_draw.c tbuf_img_gpu): this fork's row image of the CPU's bytes, or upstream's copy the GPU makes
@@ -72,4 +77,80 @@ static inline int vktb_memo_bind_gpu(const vktb_memo *m, int tid, uint8_t dim) {
 // submission's fence. sub: a count of the submissions recorded (vka_draw_sub_begin), not vka_fence_last() + 1, which stays the same over the submissions whose fences
 // the worker reserved ahead (Hogwarts Legacy: three a frame; a copy of the first was bound in the next two from memory handed out again: plants and ground black for single frames)
 static inline int vka_tbuf_copy_live(uint64_t made_sub, uint64_t cur_sub) { return made_sub == cur_sub; }
+// Static texel buffers (DM_VK_TBUF_STATIC, default 1, 0 the old copies; vka_draw.c tbuf_static): a read-only texel buffer the CPU no longer writes is viewed in place instead of copied
+// for every submission. The copy (DM_VK_TBUF_COPY) is there for buffers the game refills for its next frame while the GPU still reads this one (Octopath Traveler 0's
+// boost particles); Hogwarts Legacy binds over 1,600 static skinning buffers a frame, whose copies cost 4-5 ms of replay CPU (a profile can still force in-place views with tbuf_copy off).
+// Each copied range is watched with the dirty tracker (nvn_dirty.c: its pages write-protected, a CPU write stamps them): a range with no CPU write over VKTS_QUIET
+// submissions in a row is static and viewed in place; a CPU write seen after that sends it back to copies for good (the worst case is that one write racing one frame
+// the GPU reads); a range written VKTS_WRITES times while watched is refilled, copied for good and no longer protected (no page faults for the game's refills)
+enum { VKTS_WATCH, VKTS_STATIC, VKTS_DYNAMIC };
+#define VKTS_QUIET 8
+#define VKTS_WRITES 4
+// gseq: the GPU writes' sequence number at its last binding (vka_tex.c vka_tex_gw_seq): a GPU write recorded since then over the range counts as a write (vka_draw.c tbuf_static)
+typedef struct { uint64_t addr, n, stamp, sub, gseq; uint16_t quiet; uint8_t writes, state; } vktb_static;
+// A range seen for the first time in submission sub: watched from now on. 1 = the caller stamps it and protects its pages
+static inline int vktb_static_start(vktb_static *e, uint64_t addr, uint64_t n, uint64_t sub) {
+    e->addr = addr; e->n = n; e->stamp = 0; e->sub = sub; e->gseq = 0; e->quiet = 0; e->writes = 0; e->state = VKTS_WATCH;
+    return 1;
+}
+// The range bound again in submission sub; wrote: the CPU wrote it since its stamp (nvn_dirty_since; an untracked range counts as written). Looked at once a submission:
+// later bindings in the same submission take the same answer, unless gpu: a GPU write (a buffer copy, fill, inline update or store recorded since the last look, or an
+// inline update deferred and not yet in guest memory) is over the range, which counts as a write at once: the view in place would read the bytes before it, or before
+// it lands. 1 = view it in place. *protect = 1: the caller stamps it again and protects its pages
+static inline int vktb_static_step2(vktb_static *e, uint64_t sub, int wrote, int gpu, int *protect) {
+    *protect = 0;
+    if (e->sub == sub && !gpu) return e->state == VKTS_STATIC;
+    e->sub = sub; wrote |= gpu;
+    switch (e->state) {
+    case VKTS_STATIC: if (wrote) { e->state = VKTS_DYNAMIC; return 0; } return 1;
+    case VKTS_WATCH:
+        if (wrote) { e->quiet = 0; if (++e->writes >= VKTS_WRITES) { e->state = VKTS_DYNAMIC; return 0; } *protect = 1; return 0; }
+        if (++e->quiet >= VKTS_QUIET) { e->state = VKTS_STATIC; return 1; }
+        return 0;
+    default: return 0;
+    }
+}
+static inline int vktb_static_step(vktb_static *e, uint64_t sub, int wrote, int *protect) { return vktb_static_step2(e, sub, wrote, 0, protect); }
+// The table of watched ranges (the recording thread's; open addressing by address and size, linear probing). A game that binds texel buffers sub-allocated from a ring
+// (a new address every frame) would fill it for the session with ranges seen once, after which no new range was watched (copied as before for good). When it is full,
+// the table is rebuilt (at most once a submission) without the ranges not looked at in VKTS_STALE submissions, and without the refilled ones (VKTS_DYNAMIC: copied in any
+// case; one seen again is watched again, copied meanwhile). A range dropped while its pages are protected costs at most one page fault each, which unprotects them
+enum { VKTS_STALE = 64 };
+typedef struct { vktb_static *e; uint32_t cap, max, n; uint64_t rebuilt_sub, full, rebuilds, dropped; } vktb_stable;
+static inline uint32_t vktb_static_hash(uint64_t addr, uint64_t n, uint32_t cap) { return (uint32_t)(((addr ^ (n << 24)) * 0x9e3779b97f4a7c15ull) >> 32) & (cap - 1); }   // (cap: a power of two)
+static inline vktb_static *vktb_static_slot(vktb_stable *t, uint64_t addr, uint64_t n) {   // the entry of (addr, n) or the empty slot it would take; NULL: neither (no empty slot)
+    uint32_t h = vktb_static_hash(addr, n, t->cap);
+    for (uint32_t step = 0; step < t->cap; step++) { vktb_static *e = &t->e[(h + step) & (t->cap - 1)]; if (!e->n || (e->addr == addr && e->n == n)) return e; }
+    return NULL;
+}
+// Drops the stale and refilled ranges, keeps the others: the ranges left. 0 = no memory to rebuild with (nothing changed)
+static inline int vktb_static_rebuild(vktb_stable *t, uint64_t sub) {
+    vktb_static *old = (vktb_static *)malloc((size_t)t->cap * sizeof *old);
+    if (!old) return 0;
+    memcpy(old, t->e, (size_t)t->cap * sizeof *old); memset(t->e, 0, (size_t)t->cap * sizeof *old);
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < t->cap; i++) {
+        const vktb_static *o = &old[i];
+        if (!o->n) continue;
+        if (o->state == VKTS_DYNAMIC || sub - o->sub > VKTS_STALE) { t->dropped++; continue; }
+        *vktb_static_slot(t, o->addr, o->n) = *o; n++;
+    }
+    free(old); t->n = n; t->rebuilds++;
+    return 1;
+}
+// The entry of (addr, n) bound in submission sub: found (*fresh 0), or a new one watched from now on (*fresh 1: the caller stamps it and protects its pages, as
+// vktb_static_start says), or NULL: the table is full of ranges looked at lately (not watched: copied as before; counted in full)
+static inline vktb_static *vktb_static_get(vktb_stable *t, uint64_t addr, uint64_t n, uint64_t sub, int *fresh) {
+    *fresh = 0;
+    vktb_static *e = vktb_static_slot(t, addr, n);
+    if (e && e->n) return e;
+    if (t->n >= t->max) {
+        if (t->rebuilt_sub == sub || !vktb_static_rebuild(t, sub) || t->n >= t->max) { t->rebuilt_sub = sub; t->full++; return NULL; }
+        t->rebuilt_sub = sub;
+        e = vktb_static_slot(t, addr, n);
+    }
+    if (!e) { t->full++; return NULL; }
+    *fresh = vktb_static_start(e, addr, n, sub); t->n++;
+    return e;
+}
 #endif

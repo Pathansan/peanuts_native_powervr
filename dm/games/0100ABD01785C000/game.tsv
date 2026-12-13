@@ -32,6 +32,8 @@ app_pool	0xCD500000
 # the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon
 sys_resource	0x0
 
+# ---- Graphics ----
+
 # ---- Shader split ----
 shader_groups	/game.zip/=game
 shader_note	Portal 2 shaders

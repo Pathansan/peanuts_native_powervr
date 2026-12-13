@@ -53,7 +53,16 @@ static uint8_t *frostbite(uint8_t *base, uint8_t *inst) {
     return inst;
 }
 
+// The engine frame-limit rows the cases below use (game.tsv fps_lock, passed as DM_FPS_LOCK_ROWS): Pokémon Brilliant Diamond's, Monster Hunter Rise's, Luigi's Mansion 3's and EA SPORTS FC 27's
+// profile rows, and a floor row of the tests' own in Donkey Kong Bananza's layout (its main, a Switch 2 game's, has no profile here)
+#define LOCK_ROWS "94ceae325c205c4b9d6f7235552f28fd,fps_i32,@0x4afc868,1,0,Unity targetFrameRate;" \
+                  "c9a3dd7702075ecd90101f4555389582,fps_f32,0x1295b3f0/0x434,1,0,RE Engine frame limit;" \
+                  "79e5950ffa85acf63e28c9aec051eac2,ms_f32,@0x13c94dc,1,0,NLG frame limiter target;" \
+                  "a48c0de3bc353efa0e4d359bde05ef24,fps_f64,0xda20e38/0x8,2,0,FIFA frame regulator;" \
+                  "464512b32a94dd3b6517a5b5d711d0d0,fps_f64,0xda5d0f8/0x8,2,0,FIFA frame regulator;" \
+                  "e25c90c1c136638885659fd55bf8a03b,min_vsyncs_i32,0x26cc208/0x0/0x218/0x0,1,0,sead frame-rate controller minimum interval"
 static void check(int which) {
+    setenv("DM_FPS_LOCK_ROWS", LOCK_ROWS, 1);
     size_t len = 0x27000000;   // up to the floor row's global (main+0x26cc208)
     uint8_t *base = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     assert(base != MAP_FAILED);
@@ -93,20 +102,24 @@ static void check(int which) {
         uint8_t *app = object + 0x100, *fw = object + 0x200, *ctl = object + 0x400;
         *(uintptr_t *)(base + 0x26cc208) = (uintptr_t)app; *(uintptr_t *)app = (uintptr_t)fw; *(uintptr_t *)(fw + 0x218) = which == 19 ? 0 : (uintptr_t)ctl;   // 19: the controller made later
         sync = (int32_t *)ctl; sync[0] = 1; sync[1] = 3;
-    } else if (which >= 9) {   // the present interval alone (UE 4.18's nvn.SyncInterval); 12: a main the rewriter found no variable in
+    } else if (which >= 9 && which < 22) {   // the present interval alone (UE 4.18's nvn.SyncInterval); 12: a main the rewriter found no variable in
         strcpy(g_mod[0].build_id, "0123456789abcdef0123456789abcdef");
         if (which != 12) cvar("nvn.SyncInterval", 0x8adca10);
         *(uintptr_t *)(base + 0x8adca10 + 0x10) = which == 13 ? 0 : (uintptr_t)object;
         sync = (int32_t *)object; sync[0] = sync[1] = which == 10 ? 1 : 2;
     }
     if (which == 17) setenv("DM_FPS_TARGET", "30", 1);
+    if (which == 15) { dm_mods_ready = 0; assert(dm_fps_lock_rates() == 0 && !dm_fps_lock_engine()); dm_mods_ready = 1; }   // asked before the loader relocated the modules (the launcher's panel): not latched
     if (which == 18) setenv("DM_FPS_TARGET", "0", 1);
     if (which == 20 || which == 21) { setenv("DM_FPS_TARGET", "0", 1); setenv("DM_FPS_DECOUPLE", "0", 1); setenv("DM_PRESENT_INTERVAL", "display", 1); setenv("DM_FPS_LIMIT", which == 20 ? "60" : "30", 1); g_gate_present = 0; }   // #207's start: Full game speed off, the host's tick, a pack without the gate   // PEANUTS: 20 and 21 only (22 is FC 27)
     if (which == 19) setenv("DM_FPS_TARGET", "15", 1);   // a saved cap the controller cannot hold (4 vsyncs, its maximum 3)
-    int engine = which != 3 && which != 12 && (which < 17 || which == 22);   // PEANUTS: 22 (FC 27 1.8d.f570)   // 17-19: a floor does not fix the rate, so presentation keeps the game's interval   // a limiter the host writes: any but another build's main (3) and a main the rewriter found no Unreal variable in (12)
+    if (which == 23) setenv("DM_FPS_LOCK_ROWS", "94ceae325c205c4b9d6f7235552f28fd,fps_i32,@0x4afc868,1,0,x;94ceae325c205c4b9d6f7235552f28fd,fps_i32,@0x4afc86a,1,0,x", 1);   // one malformed row: none
+    if (which == 24) { setenv("DM_FPSLOCKER", "94ceae325c205c4b9d6f7235552f28fd,target_i32,@0x4afc868,1,0", 1); setenv("DM_FPS_LIMIT", "45", 1); }   // reviewed FPSLocker rows for the build go first (one method at a time): they follow the frame limit
+    int engine = which != 3 && which != 12 && which != 23 && (which < 17 || which >= 22);   // PEANUTS: 22 (FC 27 1.8d.f570)   // 17-19: a floor does not fix the rate, so presentation keeps the game's interval   // a limiter the host writes: any but another build's main (3) and a main the rewriter found no Unreal variable in (12)
     if (which & 1) assert(dm_fps_lock_engine() == engine);   // the graphics layer's present cap may ask before the first present (the acquire)
     dm_fps_lock_tick();
     assert(dm_fps_lock_engine() == engine);
+    assert(dm_fps_lock_unreal() == (which >= 8 && which <= 13 && which != 12));   // Unreal's variables found by name (8: the frame limit; 9 to 13: the present interval alone)
     if (which == 0) {
         assert(*unity == 60 && writes == 1);
         dm_fps_lock_tick(); assert(writes == 1);
@@ -130,6 +143,8 @@ static void check(int which) {
         assert(sync[0] == 1 && sync[1] == 1 && writes == 4);
     } else if (which == 10) assert(sync[0] == 2 && sync[1] == 2 && writes == 2);
     else if (which == 14 || which == 22) { double *d = (double *)(object + 8); assert(d[0] == 60 && d[1] == 60 && writes == 2); }   // PEANUTS: 22
+    else if (which == 23) assert(*unity == 30 && writes == 0 && dm_fps_lock_rates() == 0);   // no engine row
+    else if (which == 24) assert(*unity == 45 && writes == 1 && dm_fps_lock_rates() == 63);   // the frame limit's 45, not the cap's 60: the fps_lock row stays the engine's (presentation, the caps offered) but writes nothing
     else if (which == 15) {
         assert(*(float *)(object + 0x34) == 60 && *(int32_t *)(object + 0x38) == 60 && writes == 2);
         dm_fps_lock_tick(); assert(writes == 2);
@@ -275,6 +290,24 @@ static void thermal_check(void) {
     dm_fps_state = NULL;
 }
 
+static void limit_state_check(void) {
+    uint32_t selected = 0;
+    dm_fps_limit_state = &selected;
+    setenv("DM_FPS_LIMIT", "30", 1);
+    dm_fps_step_fold();
+    assert(selected == 30 && !dm_fps_limit_step() && nxhost_fps_limit_get() == 30);
+    nxhost_fps_limit_set(60);
+    assert(selected == 60 && !dm_fps_limit_step() && nxhost_fps_limit_get() == 60);
+    g_hot = 1;
+    assert(selected == 60 && nxhost_fps_limit_get() == 30);   // not a user-selected 30
+    g_hot = 0;
+    nxhost_fps_limit_set(30);
+    assert(selected == 30 && !dm_fps_limit_step() && nxhost_fps_limit_get() == 30);
+    nxhost_fps_limit_set(0);
+    assert(selected == 0 && !dm_fps_limit_step() && nxhost_fps_limit_get() == 0);
+    dm_fps_limit_state = NULL;
+}
+
 // A framework's fixed steps per frame (steps_tick): the cap is the steps a frame through its mode, the game's own mode comes back, the frame limit folds in, presentation follows the game
 static void steps_check(int which) {
     size_t len = 0x200000; uint8_t *base = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); assert(base != MAP_FAILED);
@@ -321,8 +354,9 @@ int main(void) {
     sead_rate_check();
     { pid_t p = fork(); assert(p >= 0); if (!p) { thermal_check(); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }   // PEANUTS: thermal_check
     { pid_t p = fork(); assert(p >= 0); if (!p) { step_check(); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
+    { pid_t p = fork(); assert(p >= 0); if (!p) { limit_state_check(); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     // Each process starts the production one-time initialization with a fresh build and target.
-    for (int i = 0; i < 23; i++) {   // PEANUTS: 23 (case 22, FC 27 1.8d.f570)
+    for (int i = 0; i < 25; i++) {   // PEANUTS: 25 (case 22, FC 27 1.8d.f570; 23, a malformed fps_lock row; 24, FPSLocker rows first)
         pid_t p = fork(); assert(p >= 0);
         if (!p) { check(i); _exit(0); }
         int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);

@@ -187,6 +187,13 @@ public final class PeanutsPrefs {
 
     private static final java.util.regex.Pattern VARIANT_ID = java.util.regex.Pattern.compile("([0-9A-Fa-f]{16})-mod-([0-9A-Fa-f]+)");
 
+    /** Settings › Library's Saves folder (FolderKinds.SAVES, issue #1270): null (default) = each game's save in the app's own storage. Set: each game's save
+     *  is {@code <folder>/<TITLE ID>} (its device save and other users' saves beside it), where a sync app such as Syncthing can reach them. A game with its own
+     *  save folder picked in Folders keeps that one. A save already in the app's storage plays from there until it is copied in (AppStorage.save,
+     *  AppStorage.defaultSaveDir, dev.nxnative.android.DefaultSaves) */
+    public static String saveDir(Context c) { return of(c).getString("save_dir", null); }
+    public static void saveDir(Context c, String dir) { of(c).edit().putString("save_dir", dir).commit(); }   // commit: the game's own process reads it next
+
     /** Settings › Library › Builds, both off by default: a new build of the queue starts only while the phone charges, or only at night (BuildQueue.night).
      *  The game that builds goes on either way (BuildService.waitFor) */
     public static boolean buildOnlyCharging(Context c) { return of(c).getBoolean("build_only_charging", false); }
@@ -217,6 +224,11 @@ public final class PeanutsPrefs {
     public static boolean developerReadout(Context c) { return of(c).getBoolean("developer_readout", false); }
     public static void developerReadout(Context c, boolean on) { of(c).edit().putBoolean("developer_readout", on).apply(); }
 
+    /** Settings › Screens › Match main screen brightness (CompanionPage), off by default: off, Android lights each screen as its own settings say (#1666);
+     *  on, the companion's screen follows the main screen's brightness slider */
+    public static boolean companionBrightness(Context c) { return of(c).getBoolean("companion_brightness", false); }
+    public static void companionBrightness(Context c, boolean on) { of(c).edit().putBoolean("companion_brightness", on).apply(); }
+
     /** Settings > Library > Bottom screen, on by default */
     public static boolean bottomScreen(Context c) { return of(c).getBoolean("bottom_screen", true); }
     public static void bottomScreen(Context c, boolean on) { of(c).edit().putBoolean("bottom_screen", on).apply(); }
@@ -239,6 +251,14 @@ public final class PeanutsPrefs {
         return GAMES_COVER.equals(p.getString("bottom_screen_games_page", GAMES_STATS)) ? GAMES_COVER : GAMES_STATS;
     }
     public static void bottomScreenGamesPage(Context c, String page) { of(c).edit().putString("bottom_screen_games_page", page).apply(); }
+    /** A black bottom screen while the game runs (the quick menu's Peanuts tab only: one game's own choice, never the default above) */
+    public static final String GAMES_OFF = "off";
+    /** The page the running game shows there: its own (the quick menu's Peanuts tab, in the game's prefs file, which its process writes), else the default above */
+    public static String gamePage(Context c, String titleId) {
+        String p = c.getSharedPreferences("peanuts_panel", Context.MODE_PRIVATE).getString("page_" + titleId, null);
+        return GAMES_STATS.equals(p) || GAMES_COVER.equals(p) || GAMES_OFF.equals(p) ? p : bottomScreenGamesPage(c);
+    }
+    public static void gamePage(Context c, String titleId, String page) { c.getSharedPreferences("peanuts_panel", Context.MODE_PRIVATE).edit().putString("page_" + titleId, page).apply(); }
     /** The stats page's items (dev.peanuts.ui.StatsConfig.format; null: never set, every item) and its burn-in guards (StatsConfig.GUARDS, all on by default), for every game */
     public static String statsShown(Context c) { statsMigrate(c); return of(c).getString("stats_shown", null); }
     public static void statsShown(Context c, String items) { of(c).edit().putString("stats_shown", items).apply(); }
@@ -274,12 +294,17 @@ public final class PeanutsPrefs {
     public static void pictureFor(Context c, String titleId) { of(c).edit().putString("picture_for", titleId).apply(); }
 
     public static boolean motionReduced(Context c) { return of(c).getBoolean("motion_reduced", false); }
+    /** Settings › App › Look › Theme › Glass (dev.peanuts.ui.ThemeParts): the panels of every theme with a background as clear glass. Off by default */
+    public static boolean glassPanels(Context c) { return of(c).getBoolean("glass_panels", false); }
+    /** Whether the player set Glass themselves (choosing Lens turns it on until then) */
+    public static boolean glassPanelsSet(Context c) { return of(c).contains("glass_panels"); }
+    public static void glassPanels(Context c, boolean on) { of(c).edit().putBoolean("glass_panels", on).commit(); }
     public static void motionReduced(Context c, boolean on) { of(c).edit().putBoolean("motion_reduced", on).apply(); }
-    /** Settings > App > Extras > Smooth Experience (dev.peanuts.smooth.Smooth): the switch, off by default, and each of its items (SmoothItems), on by default.
+    /** Settings > App > Extras > Smooth Experience (dev.peanuts.smooth.Smooth): the switch and each of its items (SmoothItems), on by default (SmoothItems.ON_BY_DEFAULT).
      *  commit, not apply: the game's process reads them at its start, which may come right after the change */
-    public static boolean smooth(Context c) { return of(c).getBoolean("smooth", false); }
+    public static boolean smooth(Context c) { return of(c).getBoolean("smooth", dev.peanuts.smooth.SmoothItems.ON_BY_DEFAULT); }
     public static void smooth(Context c, boolean on) { of(c).edit().putBoolean("smooth", on).commit(); }
-    public static boolean smoothItem(Context c, String key) { return of(c).getBoolean("smooth_" + key, true); }
+    public static boolean smoothItem(Context c, String key) { return of(c).getBoolean("smooth_" + key, dev.peanuts.smooth.SmoothItems.PART_ON_BY_DEFAULT); }
     public static void smoothItem(Context c, String key, boolean on) { of(c).edit().putBoolean("smooth_" + key, on).commit(); }
     /** Settings > App > Extras > Play with other apps' sound (GameActivity.hostSetup, dev.nxnative.android.AudioFocus; #819): false (default) = a game asks for the
      *  audio focus as before, so starting it pauses music or a video; true = no focus, the game plays beside them and only a phone call interrupts its sound.

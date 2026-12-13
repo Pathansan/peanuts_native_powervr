@@ -31,12 +31,16 @@ app_pool	0xCD500000
 sys_resource	0x0
 
 # ---- Frame rate ----
-# 60 fps (30 on the Switch): the engine's 60 fps mode, frame ticks and game step written by the host (hle_fpslock.c), its spin limiter cut by the rewriter (patches.py).
+# 60 fps (30 on the Switch): the engine's 60 fps mode, frame ticks and game step written by the host (the fps_lock rows below), its spin limiter cut by the rewriter (patches.py).
 # The game asks for present interval 2; display presents every frame the game makes
 fps_target	60
 present_interval	display
-# The game waits on its fence every frame (two SyncWaits): with Metal encoding on the submit thread its 60 fps frame took 18.1 ms (55 fps), on its own thread 16.7
-enc_thread	on
+# fps_lock <main build> <kind> <place> <copies> <scale> <name>: an engine frame limit the host sets to the frame rate cap (hle_fpslock.c; README.md, Engine frame-limit row)
+fps_lock	799d1061182c1302e08e706b84ce76e5	mode_u32	@0xf0043c	1	0	Criterion 60 fps mode
+fps_lock	799d1061182c1302e08e706b84ce76e5	ticks_u32	0xed96a8/0x30	1	19200000	Criterion frame ticks
+fps_lock	799d1061182c1302e08e706b84ce76e5	ticks_u32	0xed96a8/0x28	1	1920000	Criterion frame ticks / 10
+fps_lock	799d1061182c1302e08e706b84ce76e5	secs_f32	0xeffc60/0x30	1	0	Criterion 2D game step
+fps_lock	799d1061182c1302e08e706b84ce76e5	secs_f32	0xeffc60/0x50	1	0	Criterion 3D game step
 
 # ---- Shader split ----
 shader_groups	/RU/=ru /EN_US/=enus /IT/=it /DE/=de /ES/=es /FR/=fr /JA/=ja /UI/=ui /DECALLIBRARY/=decallibrary /VEHICLES/=vehicles /PREMADEWRAPS/=premadewraps /SEACREST/=seacrest /GAMELOGIC/=gamelogic /SOUND/=sound /CHARACTERS/=characters /AI/=ai /ENVIRONMENT/=environment /ENVIRONMENTSETTINGS/=environmentsetti /GPGPU/=gpgpu /POSTFX/=postfx

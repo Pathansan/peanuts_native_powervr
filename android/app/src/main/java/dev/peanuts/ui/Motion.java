@@ -36,7 +36,8 @@ import java.util.ArrayList;
  * and scale are animated: they are render node properties, so no frame of an animation measures, lays out or redraws a view's content (the cover grid is one
  * ScrollView holding every cover of the library; one layout pass touches all of them). The one exception is the cover crossfade, which redraws one tile per
  * frame and is capped. With the system's animator scale at 0 every helper sets the end state at once; under reduced motion (the app's setting, battery
- * saver, heat, a screen reader) the scales, the stagger, the pop and the shake go and the fades stay.
+ * saver, heat, a screen reader) the scales, the stagger, the pop and the shake go and the fades stay. A theme whose parts move on the spring
+ * (ThemeParts.Feel.SPRING) gets it for the focus scale, a press's way back and things that enter, a little longer so it can settle.
  */
 final class Motion {
     private Motion() {}
@@ -49,12 +50,14 @@ final class Motion {
 
     /** A focused tile's scale: 3.5 % of a cover is under the 4 dp its cell keeps free on each side for the focus ring, so nothing is clipped */
     private static final float FOCUSED = 1.035f, PRESSED = 0.97f, POP_LOW = 0.95f, POP_HIGH = 1.04f;
+    /** On the spring: a press dips deeper (it bounces back past its size), and what enters grows from a little smaller */
+    private static final float PRESSED_SPRING = 0.94f, ENTER_FROM = 0.97f;
     private static final long RAPID_MS = 120;   // two focus changes closer than this are a held direction, whatever moved the focus
     private static final int MAX_ROWS = 3, MAX_COVER_FADES = 8, MAX_PIECES = 12;
 
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final Rect RECT = new Rect();
-    private static boolean enabled = true, reduced;
+    private static boolean enabled = true, reduced, spring;
     private static long lastFocusAt;
     private static boolean held;
     private static View landing;   // the tile whose focus scale waits for the held direction's release
@@ -66,7 +69,24 @@ final class Motion {
     static void refresh(Context c) {
         enabled = ValueAnimator.areAnimatorsEnabled();
         reduced = PeanutsPrefs.motionReduced(c) || Haptics.strained(c);
+        spring = ThemeParts.springs(c);
     }
+
+    /** Custom's parts or the theme changed: the spring is read again at the next move */
+    static void refreshSoon() { springStale = true; }
+
+    private static boolean springStale;
+
+    /** The easing of a move that settles (focus, a press's way back, things that enter): the theme's spring, else OUT */
+    private static Interpolator ease() { fresh(); return spring ? ThemeParts.SPRING : OUT; }
+
+    private static void fresh() { if (springStale && Themes.app != null) { spring = ThemeParts.springs(Themes.app); springStale = false; } }
+
+    /** Whether this look moves on the spring, read again after a change of theme or parts */
+    private static boolean springs() { fresh(); return spring; }
+
+    /** A token's duration for that easing: the spring takes longer to settle */
+    private static int time(int ms) { fresh(); return spring ? Math.round(ms * ThemeParts.SPRING_TIME) : ms; }
 
     /** Whether the decorative motion runs (scales, stagger, pop, shake): animators are enabled and motion is not reduced */
     static boolean on() { return enabled && !reduced; }
@@ -89,7 +109,7 @@ final class Motion {
 
     private static void set(View v, float s) { v.setScaleX(s); v.setScaleY(s); }
 
-    private static void scale(View v, float s, int ms) { v.animate().scaleX(s).scaleY(s).setStartDelay(0).setDuration(ms).setInterpolator(OUT); }
+    private static void scale(View v, float s, int ms) { v.animate().scaleX(s).scaleY(s).setStartDelay(0).setDuration(time(ms)).setInterpolator(ease()); }
 
     /**
      * A cover gained or lost the focus: its tile grows to 103.5 % (FOCUS) or goes back (SNAP). While a direction is held, and for any two changes closer
@@ -149,15 +169,16 @@ final class Motion {
             @Override public boolean onPreDraw() {
                 ViewTreeObserver o = box.getViewTreeObserver();
                 if (o.isAlive()) o.removeOnPreDrawListener(this);
-                float rise = 8 * box.getResources().getDisplayMetrics().density;
+                float rise = (springs() ? 18 : 8) * box.getResources().getDisplayMetrics().density;
                 int n = 0;
                 for (int i = first; i < box.getChildCount() && n < MAX_ROWS; i++) {
                     View r = box.getChildAt(i);
                     if (!r.getGlobalVisibleRect(RECT)) { if (n > 0) break; continue; }
                     r.setAlpha(0f);
                     r.setTranslationY(rise);
+                    if (springs()) set(r, ENTER_FROM);
                     r.addOnAttachStateChangeListener(CANCEL_ON_DETACH);
-                    r.animate().alpha(1f).translationY(0f).setStartDelay((long) n * STAGGER).setDuration(ENTER).setInterpolator(OUT).withLayer();
+                    r.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay((long) n * STAGGER).setDuration(time(ENTER)).setInterpolator(ease()).withLayer();
                     n++;
                 }
                 return true;
@@ -180,7 +201,7 @@ final class Motion {
                 if (!column.isAttachedToWindow()) return true;
                 int window = column.getRootView().getHeight();
                 int[] n = {0};
-                for (int i = first; i < column.getChildCount(); i++) piece(column.getChildAt(i), window, on() ? 8 * column.getResources().getDisplayMetrics().density : 0f, n);
+                for (int i = first; i < column.getChildCount(); i++) piece(column.getChildAt(i), window, on() ? (springs() ? 18 : 8) * column.getResources().getDisplayMetrics().density : 0f, n);
                 return true;
             }
         });
@@ -195,8 +216,10 @@ final class Motion {
         float rest = v.getAlpha();   // a row that is off rests at 60 %, a button that is off at 42 %: the fade ends there
         v.setAlpha(0f);
         v.setTranslationY(rise);
+        boolean grow = springs() && rise > 0f;
+        if (grow) set(v, ENTER_FROM);
         v.addOnAttachStateChangeListener(CANCEL_ON_DETACH);
-        v.animate().alpha(rest).translationY(0f).setStartDelay(rise > 0f ? (long) Math.min(n[0], MAX_ROWS) * STAGGER : 0).setDuration(ENTER).setInterpolator(OUT).withLayer();
+        v.animate().alpha(rest).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(rise > 0f ? (long) Math.min(n[0], MAX_ROWS) * STAGGER : 0).setDuration(rise > 0f ? time(ENTER) : ENTER).setInterpolator(rise > 0f ? ease() : OUT).withLayer();
         n[0]++;
     }
 
@@ -207,8 +230,16 @@ final class Motion {
      */
     static void pressed(View v) {
         if (!on() || v.getWidth() <= 0) return;
-        float s = Math.max(PRESSED, 1f - 6f * v.getResources().getDisplayMetrics().density / v.getWidth());
+        float s = Math.max(springs() ? PRESSED_SPRING : PRESSED, 1f - (springs() ? 14f : 6f) * v.getResources().getDisplayMetrics().density / v.getWidth());
         v.animate().scaleX(s).scaleY(s).setStartDelay(0).setDuration(SNAP).setInterpolator(OUT).withEndAction(() -> scale(v, 1f, SNAP));
+    }
+
+    /** A choice was picked (a segmented choice's word, ThemeParts.picked): on the spring its mark grows into place from 88 %; nothing otherwise */
+    static void picked(View v) {
+        if (!on() || !springs()) return;
+        v.animate().cancel();
+        set(v, 0.88f);
+        v.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(time(FOCUS)).setInterpolator(ease());
     }
 
     /** A line of text that was not there before (the scan's "Looking in...", the empty library's sentence): it fades in (ENTER) */

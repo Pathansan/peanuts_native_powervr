@@ -34,8 +34,5 @@ sys_resource	0x0
 # ---- Shader split ----
 shader_groups	/=romfs
 shader_note	13 Sentinels: Aegis Rim (Japan) shaders
-# from the western 13 Sentinels profile: the engine cuts ring heaps out of a memory pool at 64 KB alignment, so allocations of 64 KB or more are 64 KB aligned (hle_os.c);
-# without it the prologue crashes with a null write at main+0x309080 as it enters its first battle (see README.md)
-alloc_big_align	on
 # the NVN depth mode the game sets (nvnDeviceSetDepthMode near = 0): the pipeline archive made offline holds the main0_z vertex entries (dm/gfx/tools/pso_offline.py)
 depth_mode	zero

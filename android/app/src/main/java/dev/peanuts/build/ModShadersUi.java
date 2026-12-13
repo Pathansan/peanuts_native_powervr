@@ -13,7 +13,6 @@ import android.os.Message;
 import android.os.Messenger;
 import android.os.RemoteException;
 import android.util.Log;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.File;
@@ -26,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import dev.peanuts.mods.ModShaders;
 import dev.peanuts.mods.ModStore;
 import dev.peanuts.ui.PUi;
+import dev.peanuts.ui.Sheet;
 
 /**
  * The launcher's side of a files mod's shaders (dev.peanuts.mods.ModShaders): before a game starts (MainActivity.launch, after the shader upgrade) and after a
@@ -42,6 +42,9 @@ public final class ModShadersUi {
     /** Mod folders whose tool failed in this process: asked again only in the next one */
     private static final Set<String> failed = new HashSet<>();
     private static boolean running;
+
+    /** Whether a translation runs now: before() drops a second request without its then */
+    public static boolean running() { return running; }
 
     /**
      * Before titleId's game starts with packDir (play: true) or after a mod's install (false): true when the packer was asked (then runs on the main thread once
@@ -61,14 +64,13 @@ public final class ModShadersUi {
         AtomicBoolean ended = new AtomicBoolean();
         Messenger[] service = new Messenger[1];
 
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        TextView text = PUi.add(box, PUi.body(a, ModShaders.progressText(null)), 0);
-        PUi.add(box, PUi.small(a, ModShaders.waitText(play)), 6);
+        Sheet.Body box = new Sheet.Body(a);
+        TextView text = box.text(ModShaders.progressText(null));
+        box.note(ModShaders.waitText(play));
         android.widget.ProgressBar bar = PUi.progress(a);
         bar.setIndeterminate(true);
         bar.setMax(1000);
-        PUi.add(box, bar, 14, PUi.fill());
+        box.group(bar);
         AlertDialog wait = PUi.sheet(a, "Translating mod shaders", box).setCancelable(false)
                 .setNegativeButton(play ? "Play without them" : "Not now", (d, w) -> {
                     try { if (service[0] != null) service[0].send(Message.obtain(null, 8)); } catch (RemoteException e) { /* the packer is gone: its answer ends the wait */ }   // PackService.MSG_MOD_SHADERS_STOP

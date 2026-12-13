@@ -15,7 +15,8 @@ ipa	MarioVsDonkeyKong.ipa
 app_category	public.app-category.games
 
 # ---- Versions ----
-# the base game is a cartridge dump (.xci); only the merged 1.0.1 copy is extracted
+# 1.0.0 is the cartridge; its subsdk0 and sdk are the same as 1.0.1.
+build	v0	1.0.0	main=37ce685a99f0bc0fb72132c40015f101	subsdk0=34577ede441d6dddaa1af845b7869356	sdk=d5a1029a57d8cd4fdf4eacad87b0cfd0
 build	v65536	1.0.1	main=43ae51ee9766867da5f1272ca0d3d8a6	subsdk0=34577ede441d6dddaa1af845b7869356	sdk=d5a1029a57d8cd4fdf4eacad87b0cfd0
 package	v65536
 shader_versions	v65536
@@ -37,8 +38,6 @@ app_pool	0xCD500000
 sys_resource	0x0
 
 # ---- Graphics ----
-# the game skips clears under render conditions (SetRenderEnableConditional): without evaluating them every level was black behind its HUD
-render_cond	on
 
 # ---- Shader split (shader_split.py; BNSH / BAHS) ----
 shader_groups	/Model/=model /Pack/=pack /Sequence/=sequence /Banc/=banc /Scene/=scene /Effect/=effect /Sound/=sound /Layout/=layout /Tex/=tex /ViewPlaneIntroSequence/=viewplaneintrose /Env/=env /AI/=ai /Mals/=mals /Lib/=lib /Movie/=movie /RSDB/=rsdb /CameraSequence/=camerasequence /UI/=ui /Lua/=lua /System/=system /Component/=component /Font/=font /GameData/=gamedata /GameParameter/=gameparameter

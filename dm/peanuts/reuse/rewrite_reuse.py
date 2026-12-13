@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # PEANUTS (issue #120): the rewrite step keeps a module whose rewrite would come out the same although its key moved.
 #
-# A module's key (scripts/pack_android.py rewrite_key) covers the rewriter's files, the module, the profile's whole patches.py and every build / fps_decouple row of its
+# A module's key (scripts/pack_android.py rewrite_key) covers the rewriter's files, the module, the profile's whole patches.py and patches.tsv and every build / fps_decouple row of its
 # game.tsv. An app whose profile gains a game version adds a build row (and often cuts for the new main), so the key of every module moves and the phone rewrote sdk
 # and subsdk* again although their build IDs, and so their rewrites, had not changed. patch_nso.py reads of the profile only what is keyed by the module's build ID:
-#   - the patch tables at that build ID (CUTS, OBS, FRAME_STEP, CAPABILITIES, VARIANT_CUTS), which patch_nso.py merges from every patch file (sdk_patches.py, each
-#     profile's patches.py, DM_GAMES_DIR's), and for a build no patch file registers the selected profile's MATCH_CUTS of the module's name: each file that has
-#     any of these counts whole (the key takes only the profile's own patches.py; this is stricter); a module none of them names counts none of them;
+#   - the patch tables at that build ID (CUTS, OBS, FRAME_STEP, CAPABILITIES, VARIANT_CUTS), which patch_nso.py merges from the patch files it loads (sdk_patches.py
+#     and the selected profile's patches.tsv and patches.py, in dm/games and DM_GAMES_DIR), and for a build no patch file registers the selected profile's MATCH_CUTS of the module's name:
+#     each file that has any of these counts whole (the key takes only the profile's own two files; this is stricter); a module none of them names counts none of them;
 #   - for a build no patch file registers, the build rows' build IDs of the module's name (which builds the game was brought up on: patch_nso.py own / known);
 #   - for main, the fps_decouple rows.
 # These, with the rewriter's files and the module's bytes, are the module's "part" (part()). When a module is rewritten (or kept with its current key), its part, its key
@@ -65,14 +65,21 @@ def build_src_code():
     return _BUILD_SRC[0]
 
 
-def write_build_src(out):
+class _GameOs:
+    """os as the rewrite of game game_id sees it: its environment has DM_GAME (pack_android.py passes it to patch_nso.py only, not to this process)"""
+    def __init__(self, game_id): self.environ = dict(os.environ, DM_GAME=game_id or '')
+    def __getattr__(self, k): return getattr(os, k)
+
+
+def write_build_src(out, game_id=None):
     """build_src.sha256 into the pack out as a rewrite of any module writes it now: patch_nso.py's lines (build_src_code) run with its __file__, the modules it
     imports from its own folder and this environment (DM_GAMES_DIR), into a temporary folder in out, then renamed. Found in review: a kept module left the file of
-    the rewrite it was made with, a restored one the copy's where the pack had none. → False when it cannot be made (the module is then rewritten)"""
+    the rewrite it was made with, a restored one the copy's where the pack had none. game_id: the selected profile (DM_GAME), whose patch files the list names.
+    → False when it cannot be made (the module is then rewritten)"""
     code = build_src_code()
     if code is None: return False
     code, mods = code
-    ns = {'__file__': str(REWRITER_PY), '__name__': 'pn_build_src', 'os': os, 'glob': glob, 'hashlib': hashlib}
+    ns = {'__file__': str(REWRITER_PY), '__name__': 'pn_build_src', 'os': _GameOs(game_id), 'glob': glob, 'hashlib': hashlib}
     for m in mods:   # (patch_nso.py runs from dm/tools, sys.path[0])
         spec = importlib.machinery.PathFinder.find_spec(m, [str(REWRITER_PY.parent)])
         if spec is None or not spec.origin: return False
@@ -90,11 +97,13 @@ def write_build_src(out):
     finally: shutil.rmtree(tmp, ignore_errors=True)
 
 
-def patch_files():
-    """The patch files patch_nso.py loads (PATCH_FILES): sdk_patches.py, every profile's patches.py, and DM_GAMES_DIR's"""
+def patch_files(game_id=None):
+    """The patch files patch_nso.py loads (PATCH_FILES) for the selected profile game_id (DM_GAME): sdk_patches.py, the profile's patches.tsv and patches.py and DM_GAMES_DIR's of it"""
     tools = REPO / 'dm/tools'
-    out = [tools / 'sdk_patches.py'] + sorted((REPO / 'dm/games').glob('*/patches.py'))
-    for d in [d for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d]: out += sorted(Path(d).glob('*/patches.py'))
+    out = [tools / 'sdk_patches.py']
+    if game_id:
+        for d in [REPO / 'dm/games'] + [Path(d) for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d]:
+            out += [d / game_id / f for f in ('patches.tsv', 'patches.py') if (d / game_id / f).is_file()]
     seen, uniq = set(), []
     for p in out:
         r = os.path.realpath(p)
@@ -103,12 +112,13 @@ def patch_files():
 
 
 def tables(path):
-    """{table: {build ID: value}} and 'MATCH_CUTS', 'VARIANT_CUTS' of one patch file, run once (patch_nso.py load_patches runs them the same way)"""
+    """{table: {build ID: value}} and 'MATCH_CUTS', 'VARIANT_CUTS' of one patch file, read once (patch_nso.py load_patches reads them the same way: a patches.tsv's rows, a .py run)"""
     key = os.path.realpath(path)
     if key not in _LOADED:
         if str(REPO / 'dm/tools') not in sys.path: sys.path.insert(0, str(REPO / 'dm/tools'))   # patch files import the rewriter's helpers (nso_asm), as patch_nso.py runs from there
-        spec = importlib.util.spec_from_file_location(f'pn_patches_{len(_LOADED)}', path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-        _LOADED[key] = {k: getattr(m, k, {}) or {} for k in TABLES + ('MATCH_CUTS', 'VARIANT_CUTS')}
+        import nso_match
+        t = nso_match.load_patch_file(str(path))
+        _LOADED[key] = {k: t.get(k) or {} for k in TABLES + ('MATCH_CUTS', 'VARIANT_CUTS')}
     return _LOADED[key]
 
 
@@ -122,19 +132,22 @@ def part(name, src_bytes, g, rewriter_files):
     bid = build_id(src_bytes)
     if bid is None: return None
     registered, touching = False, {}
-    own = Path(g.dir) / 'patches.py'
-    for p in patch_files() + ([own] if own.is_file() else []):
+    own = [p for p in (Path(g.dir) / 'patches.tsv', Path(g.dir) / 'patches.py') if p.is_file()]
+    for p in patch_files(Path(g.dir).name) + own:
         try: t = tables(p)
         except Exception: return None   # a patch file that does not load: patch_nso.py would stop; nothing is kept
         if bid in t['CUTS']: registered = True
         if any(bid in t[k] for k in TABLES) or any(bid in bs for bs in t['VARIANT_CUTS'].values()):   # the tables patch_nso.py merges by build ID from every file
             touching[os.path.realpath(p)] = p
-    if own.is_file() and not registered and tables(own)['MATCH_CUTS'].get(name): touching[os.path.realpath(own)] = own   # the selected profile's own MATCH_CUTS
+    for p in own:
+        if not registered and tables(p)['MATCH_CUTS'].get(name): touching[os.path.realpath(p)] = p   # the selected profile's own MATCH_CUTS
     h = hashlib.sha256(FORMAT.encode() + b'\0' + RULES.encode() + b'\0')
     for f in rewriter_files: h.update(f'{f}\0'.encode() + (REPO / 'dm/tools' / f).read_bytes() + b'\0')
     h.update(b'module\0' + name.encode() + b'\0' + hashlib.sha256(src_bytes).digest())
     for p in sorted(touching.values(), key=lambda p: (Path(p).parent.name, Path(p).name)):   # named by folder and file, not by path: the tools' folder moves with an app update
         h.update(b'patches\0' + f'{Path(p).parent.name}/{Path(p).name}'.encode() + b'\0' + Path(p).read_bytes() + b'\0')
+        if Path(p).name == 'sdk_patches.py':   # its rows are data it reads (sdk_patches.tsv): the build's rows, as the tables hold them
+            h.update(b'sdk rows\0' + repr(tables(p)['CUTS'].get(bid)).encode() + b'\0')
     if not touching: h.update(b'patches\0untouched\0')
     if not registered:
         ids = sorted({dict(x.split('=', 1) for x in r[2:] if '=' in x).get(name, '') for r in g.values('build')} - {''})
@@ -142,7 +155,7 @@ def part(name, src_bytes, g, rewriter_files):
         # <module>.match.tsv names each other build row's build of the module with its cut count (patch_nso.py `known`), from the CUTS every patch file has
         # for it: a fix of another build's cuts changes that table (found in review)
         counts = []
-        for p in patch_files() + ([own] if own.is_file() else []):
+        for p in patch_files(Path(g.dir).name) + own:
             c = tables(p)['CUTS']
             counts += [f'{Path(p).parent.name}/{Path(p).name}:{i}={len(c[i])}' for i in ids if i != bid and c.get(i)]
         h.update(b'known\0' + ','.join(sorted(counts)).encode() + b'\0')
@@ -198,7 +211,7 @@ def _files(name, out, registered=False):
 def _registered(src_bytes, g):
     """Whether a patch file (or the game profile's own) registers the module's build (its CUTS): patch_nso.py then writes no <module>.match.tsv"""
     bid, own = build_id(src_bytes), Path(g.dir) / 'patches.py'
-    try: return bid is not None and any(bid in tables(p)['CUTS'] for p in patch_files() + ([own] if own.is_file() else []))
+    try: return bid is not None and any(bid in tables(p)['CUTS'] for p in patch_files(Path(g.dir).name) + ([own] if own.is_file() else []))
     except Exception: return False
 
 
@@ -260,7 +273,7 @@ def restore(name, src, out, g, key, rewriter_files):
         if any(_sha(keep / f) != h for f, h in files.items()): return False
         for f in files:
             tmp = Path(out) / (f + '.tmp'); shutil.copyfile(keep / f, tmp); os.replace(tmp, Path(out) / f)
-        if not write_build_src(out): return False
+        if not write_build_src(out, Path(g.dir).name): return False
     except Exception: return False
     tmp = Path(out) / f'{name}.android.key.tmp'
     with open(tmp, 'w', newline='\n') as f: f.write(key + '\n')
@@ -281,7 +294,7 @@ def keep(name, src, out, g, key, rewriter_files):
         if rec.get('format') != FORMAT or rec.get('key') != kf.read_text().strip(): return False
         pt = part(name, src.read_bytes(), g, rewriter_files)
         if pt is None or pt != rec.get('part') or _sha(pb) != rec.get('bin'): return False
-        if not write_build_src(out): return False
+        if not write_build_src(out, Path(g.dir).name): return False
     except Exception: return False
     tmp = Path(out) / f'{name}.android.key.tmp'
     with open(tmp, 'w', newline='\n') as f: f.write(key + '\n')

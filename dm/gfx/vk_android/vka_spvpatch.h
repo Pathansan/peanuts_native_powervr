@@ -3,7 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 // The vertex module w (nw words) with the vec4 float Input variables at the locations of umask retyped as uvec4 and those of smask as ivec4, every load of them bit-cast back
-// to float: the shader then sees the integer register bits Maxwell's fetch gives an integer format. A malloc'd copy (*out_nw words), or NULL with the reason in err
+// to float: the shader then sees the integer register bits Maxwell's fetch gives an integer format. A malloc'd copy (*out_nw words), or NULL with the reason in err.
+// PEANUTS: bit VKA_VIN_CVT + n of either mask: location n (also in the low bits) is converted to float instead (an integer read as float, fetched as integers)
+#define VKA_VIN_CVT 16
 uint32_t *vka_spv_vin_retype(const uint32_t *w, size_t nw, uint32_t umask, uint32_t smask, size_t *out_nw, char *err, size_t errn);
 // Subgroup operations and built-ins rewritten as subgroups of one invocation, for a stage the device runs none in (vka_spvpatch.c). A malloc'd copy (*out_nw words,
 // *changed = 1), NULL with err empty when the module has none, NULL with the reason in err when it cannot be rewritten
@@ -67,4 +69,35 @@ uint32_t *vka_spv_precise_depth(const uint32_t *words, size_t count, size_t *out
 // every source lane in its quad) made quad swaps and broadcasts, which keep helper invocations (vka_spvpatch.c vka_spv_quad_shfl). A malloc'd copy (*out_nw words; *sites
 // the calls replaced); NULL with err empty when there is none, NULL with the reason in err when it cannot be rewritten
 uint32_t *vka_spv_quad_shfl(const uint32_t *w, size_t nw, size_t *out_nw, int *sites, char *err, size_t errn);
+// Compute shaders with NOSLOT 32-element storage image arrays (cp_i*_cb0_40000000_) whose index loads a handle from a constant byte offset of a UBO_PTR buffer:
+// each distinct (array binding, UBO slot, byte offset) becomes a scalar storage image variable at a dedicated Set 0 binding (vka_spvpatch.c vka_spv_cs_img_ubo).
+typedef struct {
+    uint32_t binding;     // Set 0 binding of the scalar storage image variable
+    uint32_t orig_bind;   // Set 0 binding of the replaced NOSLOT storage image array
+    int16_t ubo_reg;      // UBO slot (from UBO_PTR binding's reg)
+    uint16_t ubo_off;     // byte offset into that UBO
+    uint8_t writes;       // 1 when the loaded image is passed to OpImageWrite or OpImageTexelPointer
+} vka_csimg_site;
+uint32_t *vka_spv_cs_img_ubo(const uint32_t *w, size_t nw,
+                             const uint32_t *ubo_ptr_binds, const int16_t *ubo_ptr_regs, int n_uboptr,
+                             uint32_t c0_binding,
+                             const uint32_t *noslot_binds, int n_noslot,
+                             uint64_t used_bind_mask,
+                             vka_csimg_site *sites, int max_sites, int *nsites,
+                             size_t *out_nw, char *err, size_t errn);
+// PEANUTS end
+
+// PEANUTS begin: the word indexes of the ids instruction in (len words, in[0] its opcode word) names, by the operand layouts of the SPIR-V grammar
+// (vka_spv_operands.h): pos (room for len) gets each one but the result id, *res the result id's index and *rtype the result type's (0: none). 1 when the layout
+// read the instruction; 0 when its opcode is not in the table or its words do not fit the layout: pos then has every word from 1 on (any may be an id)
+int vka_spv_ids(const uint32_t *in, size_t len, uint32_t *pos, size_t *npos, size_t *res, size_t *rtype);
+// A module whose 64-bit integers only carry physical storage buffer addresses (the translator's uvec2 -> OpBitcast to a 64-bit integer -> OpConvertUToPtr) made
+// without them, for a device without shaderInt64 (vka_spvpatch.c): each such OpConvertUToPtr becomes an OpBitcast of the uvec2 to the pointer, and the 64-bit
+// bit-casts, the 64-bit integer type, their names and decorations and the Int64 capability go. A malloc'd copy (lo->nwords words; lo->lowered the conversions
+// rewritten); NULL with lo->why empty when the module declares no Int64; NULL with the reason in lo->why when a 64-bit integer is used any other way (nothing
+// is rewritten then)
+typedef struct { size_t nwords; int lowered; char why[160]; } vka_addr64_res;
+uint32_t *vka_spv_lower_addr64(vka_addr64_res *lo, const uint32_t *spv, size_t nspv);
+// Whether every module made goes through vka_spv_lower_addr64: sw the DM_VK_I64_ADDR_LOWER value (-1 unset, 0 off, else on), has_int64 the device's shaderInt64
+static inline int vka_spv_addr64_wanted(int sw, int has_int64) { return sw < 0 ? !has_int64 : sw != 0; }
 // PEANUTS end

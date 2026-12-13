@@ -78,6 +78,12 @@ def aarch64(path):   # main.npdm's flags (META +0xc) bit 0, Is64BitInstruction; 
     return d[:4] != b'META' or bool(d[0xc] & 1)
 
 
+def address_space(path):   # main.npdm's address space type (META +0xc bits 1-3) in bits: 39 (type 3), 36 (type 1), 32 (types 0 and 2); 0 without the file
+    if not Path(path).exists(): return 0
+    d = Path(path).read_bytes()
+    return {3: 39, 1: 36, 0: 32, 2: 32}.get((d[0xc] >> 1) & 7, 0) if d[:4] == b'META' else 0
+
+
 def facts_of(exefs, romfs):
     """What the profile rules (and the survey report) need from a game's code modules and RomFS"""
     exefs = Path(exefs)
@@ -103,6 +109,7 @@ def facts_of(exefs, romfs):
             F['main_markers'] = {name for pat, name in MARKERS if pat in img}
         m['kind'] = {'main': 'the game', 'sdk': 'nnSdk', 'rtld': 'rtld'}.get(p.name) or kind(m)
     F['sysres'], F['program'] = npdm(exefs / 'main.npdm')
+    F['as_bits'] = address_space(exefs / 'main.npdm')
     major = {v.split('_')[0] for v in F['sdkver']}
     F['sdk'] = min((int(v) for v in major if v.isdigit()), default=0)
 
@@ -163,6 +170,8 @@ def guess(F, hooks=None):
                ('main sets a heap of at most the pool − 64 MB' + (f' − {giant // MiB} MB of bss (counted as used memory)' if giant else '') + f': a {heap // MiB} MB heap region')
                if heap_api else 'main never sets a heap (its memory is its own bss): a 256 MB heap region')
     G['mem_reserve'] = (f'{mem[0]:#x}', mem[3]); G['mem_alias'] = (f'{mem[1]:#x}', ''); G['mem_stack'] = ('0x10000000', ''); G['app_pool'] = (f'{mem[2]:#X}'.replace('0X', '0x'), 'the sdk is built for the Switch 2 (spec: Ounce): its 9 GB pool' if F.get('ounce') else '')
+    if F.get('as_bits') in (36, 39):   # the host gives a 39-bit game the Switch's 64 GB alias region (dm/host/guest_layout.h)
+        G['address_space'] = (str(F['as_bits']), f'the NPDM declares a {F["as_bits"]}-bit address space' + (': the Switch\'s 64 GB alias region, reserved without commit' if F['as_bits'] == 39 else ''))
     G['sys_resource'] = (f'{F["sysres"]:#x}', f'the NPDM declares {F["sysres"] // MiB} MB of system resource' + ('' if F['sysres'] else
                          ': IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)'))
 
@@ -173,7 +182,7 @@ def guess(F, hooks=None):
     if F.get('main_markers', set()) & {'Unreal', 'Unreal 4'} and R['exts'].get('.pak') and 'nvnBootstrapLoader' in imp and F['sysres']:
         G['mem_reserve'] =('0x1028000000', 'Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. '
                             'The rewriter cuts the allocator in any Unreal 4 / 5 main (dm/tools/ue_malloc.py) and gives the region what the alias region has room for (dm/tools/ue_region.py), so an iPhone '
-                            'takes a smaller guest block, as Octopath Traveler 0\'s profile (docs/reference/memory.md)')
+                            'takes a smaller guest block, as Octopath Traveler 0\'s profile (peanuts-docs/reference/memory.md)')
         # Leave 128 MB for the initial heap after the 256 MB module and stack regions.
         # The old 64.125 GB alias consumed the entire block (SMT V: Vengeance's 6 MB heap failed).
         G['mem_alias'] = ('0x1000000000', '')
@@ -411,7 +420,7 @@ def region_findings(table, alias, sdk_syms=None, secs=15, cap=0):
     where = f'in its first {secs} s in nnMain the game\'s regions reach alias +{gb(reach)}'
     capped = any(r['api'] and 'StandardAllocator' in r['api'] and r['off'] + r['size'] > alias for r in rows)
     if not red and reach > alias and not capped: red.append('no single region is too big, but together they need more room than the alias region has')
-    if red: out.append((True, f'{where}, past the profile\'s {gb(alias)} alias region, the iPhone layout: ' + '; '.join(red) + ' (docs/reference/memory.md, Virtual address memory and the alias region)'))
+    if red: out.append((True, f'{where}, past the profile\'s {gb(alias)} alias region, the iPhone layout: ' + '; '.join(red) + ' (peanuts-docs/reference/memory.md, Virtual address memory and the alias region)'))
     elif reach > alias: out.append((False, f'{where}, past the profile\'s {gb(alias)} alias region only by StandardAllocator regions, which the host makes fit (what it takes later in play is not measured here)'))
     else: out.append((False, f'{where}, within the profile\'s {gb(alias)} alias region (what it takes later in play is not measured here)'))
     return out
@@ -479,7 +488,7 @@ def find_extraction(root, g):   # (ExeFS, RomFS manifest or folder) for a profil
     for d in sorted(Path(root).iterdir()):
         s = d / f'{g.id}_survey/extract'
         if (s / 'ExeFS').is_dir() and (s / 'romfs_manifest.tsv').exists(): return s / 'ExeFS', s / 'romfs_manifest.tsv'
-    for data in (f'{g.id}-work/data', f'{g.id}_build/extract'):   # the by-hand work layout (docs/development.md), then the NSP script's (<NSP folder>/<id>_build/extract/<version>): either holds what --check needs
+    for data in (f'{g.id}-work/data', f'{g.id}_build/extract'):   # the by-hand work layout (peanuts-docs/development/development.md), then the NSP script's (<NSP folder>/<id>_build/extract/<version>): either holds what --check needs
         for d in sorted(Path(root).iterdir()):
             base = d / data
             for v in [g.get('package', '')] + sorted(x.name for x in base.glob('v*')):

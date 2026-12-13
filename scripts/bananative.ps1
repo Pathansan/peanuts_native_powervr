@@ -77,7 +77,7 @@ function Invoke-Setup([string]$folder) {   # make the environment in <folder>\ba
 }
 
 $cmd = if ($args.Count -gt 0) { $args[0] } else { 'gui' }
-$rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
+$rest = @(if ($args.Count -gt 1) { $args[1..($args.Count - 1)] })   # @(): an if's one result comes out as a string, and @rest would pass its letters
 if ($cmd -eq 'setup') { Invoke-Setup ($(if ($rest.Count) { $rest[0] } else { '' })) | Out-Null; exit 0 }
 
 $envDir = Find-Env

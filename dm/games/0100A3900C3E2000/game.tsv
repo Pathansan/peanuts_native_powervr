@@ -39,3 +39,10 @@ sys_resource	0x800000
 # ---- Shader split (shader_split.py: BNSH in the zstd .bfsha and .ptcl files) ----
 shader_groups	/shaders/=shaders /effect/=effect
 shader_note	Paper Mario: The Origami King shaders
+
+# 1.0.1: take the host-timed vsync step at the FrameController clock store.
+fps_target	30
+fps_limit	30
+fps_modes	30,60
+# On Thor with Turnip R2, adaptive holds repeatedly fall back to two vsyncs in the castle dungeon at 60.
+fps_hold	off

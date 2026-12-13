@@ -232,9 +232,9 @@ class VariantRewrite(unittest.TestCase):
         self.assertFalse((self.d / 'pack/60').exists())
 
 
-def load_patches():
-    spec = importlib.util.spec_from_file_location('acnh_patches', ACNH / 'patches.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    return m
+def load_patches():   # the profile's patches.tsv rows, as patch_nso.py takes them (nso_match.py read_patch_table)
+    import nso_match
+    return type('acnh_patches', (), nso_match.read_patch_table(str(ACNH / 'patches.tsv')))
 
 
 class AnimalCrossing(unittest.TestCase):
@@ -248,7 +248,10 @@ class AnimalCrossing(unittest.TestCase):
         self.assertTrue(all(why.startswith('ACNH 60 FPS + SpeedFix (tmouh): ') for *_, why in cuts))
         self.assertEqual(len({o for o, *_ in cuts}), len(cuts), 'no offset twice')
         self.assertFalse(getattr(m, 'CUTS', {}), "the game's own code has no cut")
-        for rel, sha in m._SPEEDFIX_SHA256.items():
+        rows = [l.split('\t') for l in (ACNH / 'patches.tsv').read_text(encoding='utf-8').splitlines()]
+        pins = {c[3]: c[4] for c in rows if c[0] == 'variant_rows'} | {c[2]: c[3] for c in rows if c[0] == 'variant_pin'}
+        self.assertEqual(sorted(pins), ['speedfix60/main.tsv', 'speedfix60/romfs.tsv'], 'both data files pinned')
+        for rel, sha in pins.items():
             self.assertEqual(hashlib.sha256((ACNH / rel).read_bytes()).hexdigest(), sha, rel)
 
     def test_the_game_data_rows(self):
@@ -265,7 +268,7 @@ class AnimalCrossing(unittest.TestCase):
             self.assertIn(want, n)
         for f in ('main.tsv', 'romfs.tsv'):
             self.assertIn('NOTICE.md', (ACNH / 'speedfix60' / f).read_text(encoding='utf-8').splitlines()[0], f + ' points to the notice')
-        self.assertIn('CC BY-NC 4.0', (ACNH / 'patches.py').read_text(encoding='utf-8'))
+        self.assertIn('CC BY-NC 4.0', (ACNH / 'patches.tsv').read_text(encoding='utf-8'))
 
     def test_credits(self):
         for f, want in ((ACNH / 'README.md', 'tmouh'), (REPO / 'README.md', 'tmouh'), (REPO / 'android/NOTICE.md', 'tmouh'),

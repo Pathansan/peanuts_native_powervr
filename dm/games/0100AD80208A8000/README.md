@@ -11,13 +11,13 @@ The NPDM declares 16 MiB of system resource. The host's existing Unreal allocato
 
 The game keeps its global shaders in the Unreal pak and material shaders inline in the version 5 IoStore export bundles under `APK2/Content/Paks`. The PC split reads those bundles with the existing Oodle worker.
 
-The full PC split found 128,449 shader keys, including 2,843 from the global shader cache. [Unreal pak classification](../../../docs/reference/shaders.md#a-movie-pak-is-mistaken-for-an-unreal-shader-archive)
+The full PC split found 128,449 shader keys, including 2,843 from the global shader cache. [Unreal pak classification](../../../peanuts-docs/reference/shaders.md#a-movie-pak-is-mistaken-for-an-unreal-shader-archive)
 
-The Android build bundles 708 Vulkan pipeline keys recorded on Thor. On an empty cache with Turnip R5, “Preparing shaders” built 572 pipelines in 29.4 seconds before entering the game. The other 136 keys use the static vertex-input mode and were kept for drivers that use it. The next launch reused the saved cache and skipped the progress screen. [Cold startup](../../../docs/reference/rendering.md#a-draw-skipped-for-its-pipeline-left-a-result-the-game-kept-android)
+The Android build bundles 708 Vulkan pipeline keys recorded on Thor. On an empty cache with Turnip R5, “Preparing shaders” built 572 pipelines in 29.4 seconds before entering the game. The other 136 keys use the static vertex-input mode and were kept for drivers that use it. The next launch reused the saved cache and skipped the progress screen. [Cold startup](../../../peanuts-docs/reference/rendering.md#a-draw-skipped-for-its-pipeline-left-a-result-the-game-kept-android)
 
 ## Startup rewrite
 
-On the first Thor run, the guest faulted on its TLS load at `main+0x23f5fb8`. The preceding `mrs x18, tpidr_el0` at `main+0x23f5ec0` left the guest's saved register stale. [TLS register rewrite](../../../docs/reference/rewriter.md#a-tls-access-uses-the-guest-x18-register)
+On the first Thor run, the guest faulted on its TLS load at `main+0x23f5fb8`. The preceding `mrs x18, tpidr_el0` at `main+0x23f5ec0` left the guest's saved register stale. [TLS register rewrite](../../../peanuts-docs/reference/rewriter.md#a-tls-access-uses-the-guest-x18-register)
 
 ## Frame rate caps
 
@@ -37,8 +37,8 @@ On Thor with Turnip R5, the rooftop tutorial ran at about 20 and 59–60 rendere
 <!-- PEANUTS begin: picture shapes -->
 ## Picture shapes (Android)
 
-**Untested.** Game settings › Display offers **Fill the screen** on 1.80 through 1 `aspect_plan` row that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
+**Untested.** Game settings › Display offers **Fill the screen** on 1.80 through 1 `aspect_plan` row that nobody has seen on a device (the game is not in `peanuts/aspect-tested.tsv`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
 
 <!-- PEANUTS end -->
 
-- <!-- PEANUTS --> The [targeted shader split](../../../android/SHADERS.md#targeted-split) uses [3 observed RomFS files](shader_files.tsv) out of 43 on 1.80. A full split took 29.6 s and the targeted one 21.5 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.
+- <!-- PEANUTS --> The [targeted shader split](../../../peanuts-docs/development/android/SHADERS.md#targeted-split) uses [3 observed RomFS files](shader_files.tsv) out of 43 on 1.80. A full split took 29.6 s and the targeted one 21.5 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.

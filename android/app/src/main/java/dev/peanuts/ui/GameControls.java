@@ -28,6 +28,16 @@ public final class GameControls {
         String capNote();
         /** The thermal cap holds the game's rate at 30 now (a profile's thermal_cap): the cap pill says HOT */
         default boolean heldForHeat() { return false; }
+        /** Frame generation's pill ("FG 3x", "FG 60", "FG off"); null when it cannot run here (not in this build, no Lossless.dll) */
+        default String frameGen() { return null; }
+        /** The images shown a second while frame generation makes them, else NaN */
+        default float frameGenShown() { return Float.NaN; }
+        /** The in-game panel's frame generation rows (Lsfg.rows) into box, each pick applied at once; returns what refreshes its "Now:" line, or null */
+        default Runnable frameGenRows(android.widget.LinearLayout box) { return null; }
+        /** The game is suspended (the in-game panel's Pause); -1 when this host cannot pause it */
+        default int paused() { return -1; }
+        /** Suspends the game (true) or continues it (false), as the panel's Pause and the Paused screen's tap */
+        default void paused(boolean p) {}
     }
 
     private static volatile Host host;

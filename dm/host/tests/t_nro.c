@@ -14,6 +14,8 @@ static uint64_t missing;
 uint64_t resolve_import(module_t *m, const char *name) { (void)m; (void)name; return (uint64_t)&missing; }
 int hle_implements(const char *name) { (void)name; return 0; }
 int svc_nro_deactivate(module_t *m) { m->loaded = 0; return 1; }   // no memory mappings in this fixture
+static int eos_on;
+int eos_standin_on(void) { return eos_on; }   // DM_EOS_STANDIN (hle_eos.c), set by the test
 
 typedef struct {
     Elf64_Sym sym[4];
@@ -110,8 +112,21 @@ int main(void) {
     memcpy(nrr1 + 0x4d0, g_mod[1].sha256, 32);
     assert(h_ro_RegisterModuleInfo(NULL, nrr1) != 0);
     assert(h_ro_LoadModule(&handles[0], raw[0], NULL, 32, 1) != 0 && !g_mod[1].loaded);
+    // DM_EOS_STANDIN=1: the refused SDK's NRR registers and its load succeeds without loading anything; the handle names the stand-in, whose EOS_* names are the stubs
+    // the stand-in answers (here resolve_import's), and nothing else is defined in it. Unloaded, the names are gone again
+    eos_on = 1;
+    assert(h_ro_RegisterModuleInfo(NULL, nrr) == 0);
+    ro_module eh = {0};
+    assert(h_ro_LoadModule(&eh, raw[0], NULL, 32, 1) == 0 && eh.module == &g_eos_module && eh.state == 1 && eh.image == raw[0] && !g_mod[1].loaded);
+    assert(h_ro_LookupModuleSymbol(&p, &eh, "EOS_Platform_Create") == 0 && p == (uintptr_t)&missing);
+    assert(h_ro_LookupModuleSymbol(&p, &eh, "shared") != 0);
+    assert(h_ro_LookupModuleSymbol(&p, &eh, "EOS_NotAnExport") != 0);   // an EOS_* name the SDK does not export: not defined, as on Horizon
+    assert(h_ro_LookupSymbol(&p, "EOS_Initialize") == 0 && p == (uintptr_t)&missing);
+    h_ro_UnloadModule(&eh); assert(eh.state == 0 && !eh.module && g_eos_loads == 0);
+    assert(h_ro_LookupSymbol(&p, "EOS_Initialize") != 0);
+    eos_on = 0;
     for (int i = 0; i < g_nmod; i++) { free(g_mod[i].symh); free(g_mod[i].pristine); }
     free(g_mod); free(g_loaded);
-    puts("NRO relocation, load order, lifecycle, weak symbols and refusal: OK");
+    puts("NRO relocation, load order, lifecycle, weak symbols, refusal and the EOS stand-in: OK");
     return 0;
 }

@@ -7,6 +7,8 @@
 //   5. DM_MODULE_ARENA=0: the same pack loads with every module mapped apart.
 //   6. (PEANUTS) a pack with an exlaunch-style hook module from a mod (pack.tsv mod_build, the marker in its bytes): the arena is shared memory, the stand-in rtld stands
 //      right before main; the plain pack has neither.
+//   7. the offline EOS stand-in is on for a pack whose modules include the EOS SDK (loader.c eos_sdk_in_modules): a refused row that names it, or an NRO exporting
+//      EOS_Platform_Create; a refused row of another SDK does not count.
 // make GAME=<id> peanuts-nro (part of peanuts-host). No game files.
 #include "../loader.c"
 #include <assert.h>
@@ -40,11 +42,16 @@ static int checks, failed;
 // A module the loader takes: MOD0 with an empty dynamic section and a symbol table of the null symbol, a key page, a patch area after the image (three 16 KiB pages).
 // An NRO's header words at 0x30 / 0x34 are its data offset and the length of its initialized data (preload_nros checks them against the layout)
 enum { PAGE = 0x4000, IMG = 3 * PAGE };
-static void write_module(const char *dir, const char *name) {
+// export: a defined function of that name after the null symbol (NULL: none)
+static void write_module_sym(const char *dir, const char *name, const char *export) {
     static uint8_t b[IMG]; memset(b, 0, sizeof b);
     *(uint32_t *)(b + 4) = 0x100; memcpy(b + 0x100, "MOD0", 4); *(int32_t *)(b + 0x104) = 0x100;
-    Elf64_Dyn *d = (Elf64_Dyn *)(b + 0x200);
-    d[0] = (Elf64_Dyn){.d_tag = DT_SYMTAB, .d_un.d_ptr = 0x300}; d[1] = (Elf64_Dyn){.d_tag = DT_STRTAB, .d_un.d_ptr = 0x300 + sizeof(Elf64_Sym)};
+    Elf64_Dyn *d = (Elf64_Dyn *)(b + 0x200); unsigned nsym = export ? 2 : 1;
+    d[0] = (Elf64_Dyn){.d_tag = DT_SYMTAB, .d_un.d_ptr = 0x300}; d[1] = (Elf64_Dyn){.d_tag = DT_STRTAB, .d_un.d_ptr = 0x300 + nsym * sizeof(Elf64_Sym)};
+    if (export) {
+        ((Elf64_Sym *)(b + 0x300))[1] = (Elf64_Sym){.st_name = 1, .st_info = 1 << 4 | 2, .st_shndx = 1, .st_value = 0x10};   // global, a function
+        strcpy((char *)b + 0x300 + nsym * sizeof(Elf64_Sym) + 1, export);
+    }
     *(uint32_t *)(b + 0x30) = PAGE; *(uint32_t *)(b + 0x34) = 0;
     char p[1024]; snprintf(p, sizeof p, "%s/%s.patched.bin", dir, name);
     FILE *f = fopen(p, "wb"); assert(f && fwrite(b, 1, sizeof b, f) == sizeof b); fclose(f);
@@ -56,6 +63,7 @@ static void write_module(const char *dir, const char *name) {
     for (int k = 0; k < 4; k++) fprintf(f, "# KEY_%s_IDX 0\t%d\n", kn[k], k);
     fclose(f);
 }
+static void write_module(const char *dir, const char *name) { write_module_sym(dir, name, NULL); }
 
 static int in_arena(const module_t *m) { return g_arena && m->base >= g_arena && m->base + m->size <= g_arena_end; }
 
@@ -80,8 +88,21 @@ int main(int argc, char **argv) {
     char p[1024]; snprintf(p, sizeof p, "%s/nro.tsv", dir); FILE *f = fopen(p, "w"); assert(f);
     fputs("# name, SHA-256 of the NRO, its size\n", f);
     for (int i = 0; i < 3; i++) { char n[16]; snprintf(n, sizeof n, "nro%d", i); write_module(dir, n); fprintf(f, "%s\t%064x\t%u\n", n, i + 1, 128u); }
-    fprintf(f, "refused\t%064x\t%u\n", 9, 128u);
+    fprintf(f, "refused\t%064x\t%u\tgame.nrr\tloose nro/EOSSDK-Switch-Shipping.nro (Epic Online Services SDK)\n", 9, 128u);   // as nro_collect.py writes it
     fclose(f);
+
+    if (argc > 2 && !strncmp(argv[2], "eos-", 4)) {   // the children of 7: an NRO that exports EOS_Platform_Create (an nro.tsv from before the refusal), or a refused row of another SDK
+        int other = !strcmp(argv[2], "eos-other");
+        snprintf(p, sizeof p, "%s/nro.tsv", dir); assert((f = fopen(p, "w")));
+        for (int i = 0; i < 3; i++) { char n[16]; snprintf(n, sizeof n, "nro%d", i); fprintf(f, "%s\t%064x\t%u\n", n, i + 1, 128u); }
+        if (other) fprintf(f, "refused\t%064x\t%u\tgame.nrr\tloose nro/Other.nro (Some Other Online SDK)\n", 9, 128u);
+        else write_module_sym(dir, "nro2", "EOS_Platform_Create");
+        fclose(f);
+        if (load(dir)) return 1;
+        if (other) CHECK(nro_refused((const uint8_t[32]){[31] = 9}) && !eos_sdk_in_modules(), "a refused row of another online SDK is refused, and does not put the EOS stand-in on");
+        else CHECK(!g_nrefused && eos_sdk_in_modules() && module_sym(&g_mod[4], "EOS_Platform_Create"), "an NRO exporting EOS_Platform_Create (no refused row) puts the offline EOS stand-in on");
+        return failed != 0;
+    }
 
     if (argc > 2 && !strncmp(argv[2], "h9", 2)) {   // PEANUTS: subsdk9 from a mod without the marker: a hook module only when the game's own modules row has no subsdk9
         int added = !strcmp(argv[2], "h9new"), refuse = !strcmp(argv[2], "h9refused");
@@ -120,6 +141,14 @@ int main(int argc, char **argv) {
     CHECK(g_mod[1].base == g_mod[0].base + g_mod[0].size, "sdk follows main with nothing between (%p, %p + %#zx)", (void *)g_mod[1].base, (void *)g_mod[0].base, g_mod[0].size);
     CHECK(g_arena_cur == g_arena_end, "the arena holds the two modules and nothing else");
     CHECK(nro_refused((const uint8_t[32]){[31] = 9}), "the refused row is kept");
+    CHECK(!g_no_nro_tsv, "a pack with nro.tsv: no missing-manifest line");
+    setenv("DM_NRO", "0", 1); preload_nros(dir, NULL); unsetenv("DM_NRO");
+    CHECK(!g_no_nro_tsv, "NRO loading off (DM_NRO=0): no missing-manifest line");
+    preload_nros(dir, NULL);   // a pack without nro.tsv (an Android pack made before refused-only manifests were kept)
+    CHECK(g_no_nro_tsv == 1, "a pack without nro.tsv: the line waits for the game's first ro call");
+    nro_refused((const uint8_t[32]){0}); nro_refused((const uint8_t[32]){0});
+    CHECK(g_no_nro_tsv == 2, "the missing-manifest line is said at the first ro call, once");
+    CHECK(eos_sdk_in_modules(), "a refused row of the EOS SDK puts the offline EOS stand-in on (hle_eos.c)");
     uint8_t *t = dm_module_arena_tail(PAGE);
     CHECK(t == g_arena_end && !t[0] && (t[0] = 1), "the pages after the last module are handed out and writable");
     pid_t c = fork();
@@ -129,8 +158,8 @@ int main(int argc, char **argv) {
     if (!(c = fork())) { execl(argv[0], argv[0], argc > 1 ? argv[1] : "/tmp", "hook", (char *)NULL); _exit(127); }   // PEANUTS: the run with a hook module
     waitpid(c, &st, 0);
     CHECK(WIFEXITED(st) && !WEXITSTATUS(st), "the run with a hook module passed (status %#x)", st);
-    static const char *modes[] = {"h9new", "h9repl", "h9refused"};
-    for (int i = 0; i < 3; i++) {   // PEANUTS
+    static const char *modes[] = {"h9new", "h9repl", "h9refused", "eos-export", "eos-other"};
+    for (int i = 0; i < 5; i++) {   // PEANUTS
         if (!(c = fork())) { execl(argv[0], argv[0], argc > 1 ? argv[1] : "/tmp", modes[i], (char *)NULL); _exit(127); }
         waitpid(c, &st, 0);
         CHECK(WIFEXITED(st) && !WEXITSTATUS(st), "the %s run passed (status %#x)", modes[i], st);

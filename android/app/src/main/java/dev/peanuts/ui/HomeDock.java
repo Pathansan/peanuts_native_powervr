@@ -68,15 +68,16 @@ final class HomeDock extends FrameLayout {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER);
         bar.setPadding(PUi.dp(c, 18), PUi.dp(c, 8), PUi.dp(c, 18), PUi.dp(c, 6));
-        bar.setBackground(PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 26), PUi.col(c, R.color.bn_card_stroke), Math.max(1, PUi.dp(c, 1))));
+        bar.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, PUi.col(c, R.color.bn_card), PUi.dp(c, 26), PUi.col(c, R.color.bn_card_stroke), Math.max(1, PUi.dp(c, 1))));
         bar.setElevation(PUi.dp(c, 6));
+        HomeBar.lines(bar, 14);   // as Home's bar at the top: one capsule, a thin line between two buttons
         addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
         field = new LinearLayout(c);
         field.setOrientation(LinearLayout.HORIZONTAL);
         field.setGravity(Gravity.CENTER_VERTICAL);
         field.setPadding(PUi.dp(c, 18), PUi.dp(c, 4), PUi.dp(c, 6), PUi.dp(c, 4));
-        field.setBackground(PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 28), PUi.col(c, R.color.bn_banana), PUi.dp(c, 2)));
+        field.setBackground(ThemeParts.surface(c, ThemeParts.Part.FIELD, PUi.col(c, R.color.bn_card), PUi.dp(c, 28), PUi.col(c, R.color.bn_banana), PUi.dp(c, 2)));
         field.setElevation(PUi.dp(c, 6));
         ImageView glass = new ImageView(c);
         glass.setImageDrawable(PUi.icon(c, R.drawable.ic_search, R.color.bn_accent));
@@ -100,7 +101,7 @@ final class HomeDock extends FrameLayout {
         x.setContentDescription("Clear");
         x.setClickable(true);
         x.setFocusable(true);
-        x.setBackground(PUi.ripple(c, PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 999), 0, 0)));
+        x.setBackground(ThemeParts.pressable(c, ThemeParts.Part.BUTTON, PUi.col(c, R.color.bn_tint), PUi.dp(c, 999), 0, 0));
         x.setOnClickListener(Haptics.on(Haptics.Word.CLICK, v -> { if (edit.getText().length() > 0) edit.setText(""); else close(); }));
         field.addView(x, new LinearLayout.LayoutParams(PUi.dp(c, 44), PUi.dp(c, 44)));
         field.setVisibility(GONE);
@@ -266,7 +267,10 @@ final class HomeDock extends FrameLayout {
     // ---- The view's name, for a moment ----
 
     /** The view's name fades in under anchor (the View button), or above the dock when it is the dock's, and out again after a little more than a second */
-    static void toast(FrameLayout frame, View anchor, CharSequence text) {
+    static void toast(FrameLayout frame, View anchor, CharSequence text) { toast(frame, anchor, text, true); }
+
+    /** The same; announce: whether TalkBack hears it too (not for a button's name: TalkBack reads the button) */
+    static void toast(FrameLayout frame, View anchor, CharSequence text, boolean announce) {
         if (frame == null || anchor == null || !anchor.isAttachedToWindow()) return;
         Context c = frame.getContext();
         View old = frame.findViewWithTag(TAG + ".toast");
@@ -294,7 +298,7 @@ final class HomeDock extends FrameLayout {
             t.animate().alpha(1f).setDuration(Motion.ENTER).setInterpolator(Motion.OUT).withEndAction(() ->
                     t.animate().alpha(0f).setStartDelay(1100).setDuration(260).setInterpolator(Motion.IN).withEndAction(() -> frame.removeView(t)));
         });
-        anchor.announceForAccessibility(text);
+        if (announce) anchor.announceForAccessibility(text);
     }
 
     private static boolean isInDock(View v) {

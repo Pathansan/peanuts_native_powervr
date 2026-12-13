@@ -1,8 +1,15 @@
 # Pikmin 4 (`0100B7C00933A000`)
 
-Update 1.1.1 (v262144) over the base game, SDK 10.4.8 (its own `sdk` build). Nintendo EPD / Eighting, Unreal Engine 4.26.2 (`Carrot4`; `SDK MW+EpicGames+UnrealEngine-4_26_2` in `main`), NVN, PhysX 3.4, Wwise (its own `AudioOut` sink, Opus through the host's software decoder), VP9 movies through Unreal's Switch media player and the SDK's movie module. Modules `main`, `subsdk0` (the movie module: the title and the opening are VP9 movies) and `sdk`. Plays on the iPhone (IPA 10.8 GB); 30 fps, as on the Switch.
+Updates 1.1.1 (v262144) and 2.0.0 (v327680) over the base game (the pack's default is 2.0.0), SDK 10.4.8 (its own `sdk` build). Nintendo EPD / Eighting, Unreal Engine 4.26.2 (`Carrot4`; `SDK MW+EpicGames+UnrealEngine-4_26_2` in `main`), NVN, PhysX 3.4, Wwise (its own `AudioOut` sink, Opus through the host's software decoder), VP9 movies through Unreal's Switch media player and the SDK's movie module. Modules `main`, `subsdk0` (the movie module: the title and the opening are VP9 movies) and `sdk`. Plays on the iPhone (IPA 10.8 GB); 30 fps, as on the Switch.
 
 Status: on the Mac, the boot, the title (a VP9 movie behind the logo), the main menu, a new game (the auto-save notice, players, creature activity level), the opening (the shadow-play story, the cutscenes with Olimar and Moss) and the Olimar prologue in play, Continue from a save; 30 fps as on the Switch, Wwise sound, about 2.6–2.8 GB resident and 1.7 GB of Metal allocations, no red line. The title is up about 25 s after launch. The prewarm list covers that route (806 lines).
+
+Android (2.0.0, v327680): plays on a Retroid Pocket Duo (Adreno 722, 8 GB RAM, Android 16) from the Olimar prologue, a pack made on the PC from the 2.0.0 `.nup` (all 25,677 shaders translated, 27,251 modules valid for `spirv-val --target-env vulkan1.3`). Turnip Duo v5.1 (Mesa 27.0.0, driver ID 18): 29.8 fps over 20 s (frames 3,814 to 4,410), GPU about 37 ms a frame, no crash in 150 s. The system driver (Qualcomm, Vulkan 1.3.284, build 061cb3b5d1): 29.3 fps over the last 20 s of a 59 s run, no crash; the first run's pipeline builds hold early frames up to 162 ms (p99, frames up to 1,200). The engine region gate takes 4.06 GB at 2.0.0's own site (`[mem] … returning to main+0x359e534`). No `[RED]` line but the replay's Mac-only `mtl_*` switches.
+
+## Versions
+
+- 1.1.1 (v262144) and 2.0.0 (v327680). 2.0.0 ships a new `main` (`1f66b8766b2e3b4b113ea2d2ef57ff26`; 1.1.1: `060f827bd2b38703e9ea11e3210d89bc`) and the same `subsdk0` (`38933ad3…`) and `sdk` (`30a1e87b…`) builds. No fixed `main` address is carried across: the engine region and FMallocBinned3 cuts are the rewriter's engine-wide rules, which find 2.0.0's sites themselves (the size store at `main+0x359e52c`, the constructor call at `main+0x359e738` → `main+0x36195c0`), and the SDK-wide cuts match the same `sdk` build at the same offsets; the Android rewrite of 2.0.0 takes the same 83 spin waits as 1.1.1.
+- 2.0.0 recompiled most of the game's shaders: its archives hold 16,242 shaders (14,726 game, 1,516 global), 15,779 distinct, of which 5,829 are 1.1.1's. The tables are the union of both versions (`shader_versions v262144 v327680`), 25,677 distinct; 1.1.1's split alone gives its earlier tables row for row.
 
 ## What it needs
 
@@ -30,8 +37,8 @@ Status: on the Mac, the boot, the title (a VP9 movie behind the logo), the main 
 ## Files and shaders
 
 - IoStore containers `Carrot4/Content/Paks/Carrot4-Switch.utoc` / `.ucas` (7.5 GB, TOC version 2; `.ucas` is the profile's `romfs_marker`) hold the cooked packages; everything else is in `Carrot4-Switch.pak` (3.5 GB, version 11 with the magic 0xcc from the end as DRAGON QUEST VII Reimagined's, 10,046 files, Zlib, index not encrypted): the configs, 1,294 Wwise `.wem` files, the WebM movies (stored) and the two shader code archives (stored).
-- The update (v262144, 0.9 GB) is a delta over the base RomFS.
-- Shaders: 15,727 distinct (16,190 in the two archives), every one an LZ4 block (`uepak.py` `lz4_shaders`), as DRAGON QUEST VII Reimagined's; all build. Every vertex shader is made to link with any pixel shader (`shader_split.py` `separable_pairs`).
+- Each update (v262144, v327680; 0.9 GB each) is a delta over the base RomFS.
+- Shaders: 25,677 distinct across 1.1.1 and 2.0.0 (1.1.1: 15,727 distinct, 16,190 in the two archives; 2.0.0: 15,779 distinct, 16,242 in them; see [Versions](#versions)), every one an LZ4 block (`uepak.py` `lz4_shaders`), as DRAGON QUEST VII Reimagined's; all build. Every vertex shader is made to link with any pixel shader (`shader_split.py` `separable_pairs`).
 
 ## Services
 
@@ -58,9 +65,9 @@ Status: on the Mac, the boot, the title (a VP9 movie behind the logo), the main 
 
 General host changes first needed here; each applies to every game:
 
-- **A network request kept on hold before it settles** (`hle_net.c`, `nn::nifm`): [Network requests stay on hold before they settle](../../../docs/reference/services.md#network-requests-stay-on-hold-before-they-settle).
-- **Rewriter:** an `adrp` re-encoded inside a copied exclusive window (`window_adrp`) and gates before a `ret` (`scratch_dead`): [`adrp` inside an exclusive window](../../../docs/reference/rewriter.md#adrp-inside-an-exclusive-window), [Observation gates on any relocatable instruction](../../../docs/reference/rewriter.md#observation-gates-on-any-relocatable-instruction) (the `scratch_dead` rule, removed on 2026-10-31). Spin waits that store (`patch_nso.py` "Spin waits"): [development.md, Power](../../../docs/development.md#power).
-- **An Unreal engine region that `-SwitchVirtualAddressSpaceSize=` cannot size**, given what the alias region has room for at its default path's store (`dm/tools/ue_region.py`; a cut in this build's `patches.py` until 2026-10-31): [Unreal's engine address region and its options](../../../docs/reference/memory.md#unreals-engine-address-region-and-its-options).
+- **A network request kept on hold before it settles** (`hle_net.c`, `nn::nifm`): [Network requests stay on hold before they settle](../../../peanuts-docs/reference/services.md#network-requests-stay-on-hold-before-they-settle).
+- **Rewriter:** an `adrp` re-encoded inside a copied exclusive window (`window_adrp`) and gates before a `ret` (`scratch_dead`): [`adrp` inside an exclusive window](../../../peanuts-docs/reference/rewriter.md#adrp-inside-an-exclusive-window), [Observation gates on any relocatable instruction](../../../peanuts-docs/reference/rewriter.md#observation-gates-on-any-relocatable-instruction) (the `scratch_dead` rule, removed on 2026-10-31). Spin waits that store (`patch_nso.py` "Spin waits"): [development.md, Power](../../../peanuts-docs/development/development.md#power).
+- **An Unreal engine region that `-SwitchVirtualAddressSpaceSize=` cannot size**, given what the alias region has room for at its default path's store (`dm/tools/ue_region.py`; a cut in this build's `patches.py` until 2026-10-31): [Unreal's engine address region and its options](../../../peanuts-docs/reference/memory.md#unreals-engine-address-region-and-its-options).
 
 ## Open
 

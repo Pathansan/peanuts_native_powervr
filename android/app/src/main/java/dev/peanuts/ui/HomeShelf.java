@@ -3,6 +3,7 @@ package dev.peanuts.ui;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.view.KeyEvent;
@@ -24,7 +25,7 @@ import java.util.List;
  * cover chooses it, a tap on the chosen one is its tap (Play, the sheet), a long press its second action. Covers move by their translation and scale only:
  * a move lays nothing out. TalkBack reads the chosen game and scrolls with its gestures.
  */
-final class HomeShelf extends ViewGroup {
+final class HomeShelf extends ViewGroup implements FocusGlide.Part {
     /** What the strip tells its owner (Library) */
     interface Listener {
         /** Another game is the chosen one; byUser: a key, a swipe or a tap (not a rebuild) */
@@ -185,6 +186,17 @@ final class HomeShelf extends ViewGroup {
     @Override public Drawable getForeground() { return frame; }
 
     @Override protected boolean verifyDrawable(Drawable who) { return who == frame || super.verifyDrawable(who); }
+
+    /** The gliding ring (a theme's parts, FocusGlide) goes round the chosen cover, as the frame below does */
+    @Override public boolean focusRect(RectF out) {
+        if (covers.isEmpty()) return false;
+        View v = covers.get(sel);
+        float s = big * v.getScaleX(), x = v.getLeft() + v.getTranslationX() + v.getPivotX() * (1 - v.getScaleX()), y = v.getTop() + v.getTranslationY() + v.getPivotY() * (1 - v.getScaleY());
+        out.set(x, y, x + s, y + s);
+        return true;
+    }
+
+    @Override public float focusRadius() { return ThemeParts.radius(getContext(), ThemeParts.Part.COVER, PUi.dp(getContext(), 16)); }
 
     /** The frame round the chosen cover, 4 dp outside it (as a grid cover's), while a controller is on the strip */
     @Override protected void dispatchDraw(Canvas c) {

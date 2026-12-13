@@ -1,59 +1,52 @@
 # The rewriter's patches of Nintendo SDK module builds (sdk), which several games can ship: dm/tools/patch_nso.py applies those of a module's NSO build ID, whatever the game.
 # A patch of a game's own module (main) goes in its profile's patches.py (dm/games/<id>/patches.py). CUTS as described in patch_nso.py ("Registered patches")
-CUTS = {
-  # Kingdom Battle 1.9.589692, SDK 4.4.0: the older VammManager reserves a
-  # full 1 GB node area (constructor +0x93dd8, occupied range +0x93e98).
-  # Snowdrop's compact 3 GB region follows its small metadata reservation;
-  # 1 GB placement alignment still cannot fit it in the iPhone guest block.
-  # Platform-limit cuts: 64 MB node area and 32 MB large-region alignment.
-  '9de92bad67c4150268943ab4843ace65': [
-    (0x93dfc, 'e9030232', '0980a052', 'VammManager node area limit: 1 GB to 64 MB'),
-    (0x93e8c, 'ea030232', '0a80a052', 'VammManager occupied node area: 1 GB to 64 MB'),
-    (0x93fe0, 'ea030232', '0a40a052', 'AllocateAddressRegion: align regions of 1 GB and more to 32 MB'),
-  ],
-  # Pokemon Brilliant Diamond 1.3.0 (SDK 11.4.3): nninitStartup (main+0x2c1d5c) gives pool - used to StandardAllocator with virtual address memory.
-  # Its first CentralHeap::Init aborts at sdk+0x2f98e4: the 1 GB node area leaves no room for the 1 GB-aligned 3.14 GB reservation in a 4.375 GB alias region.
-  # The constructor (sdk+0x34e0b8) is the same mechanism as Engage's below: the limit and the occupied length must both shrink to 62 MB.
-  # The SDK-wide alignment rule matches this build too (sdk+0x34e2c4, checked 2026-10-29); this row keeps it out until a game shipping the build is run with it.
-  '2d369d9999e3e10e665106f840ffff9b': [
-    (0x34e0c8, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
-    (0x34e164, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
-  ],
-  # PEANUTS: Fire Emblem Engage 2.0.0 (56ec2474…) uses MATCH_CUTS, as in Banana Native. A fixed row suppresses the 2 MiB alignment rule.
-  # Ace Attorney Investigations Collection 1.0.0.2 (v131072) sdk (SDK 17.5.3): the same node area cut as Engage's. Without it nninitStartup's StandardAllocator::Initialize(nullptr, pool − used)
-  # (main+0x874b6c, virtual address memory) aborts at its first CentralHeap::Init: the 1 GB-aligned region of 3.14 GB did not fit in the 4.375 GB alias region after the node area.
-  # The constructor is at sdk+0x139458 (limit = alias start + 0x3fe00000 at +0x28, a unit heap of 0x30-byte nodes, the area then registered as occupied)
-  # The SDK-wide alignment rule matches this build too (sdk+0x13965c, checked 2026-10-29); this row keeps it out until a game shipping the build is run with it.
-  '311deab1f062b504f3d646a49ddcd4e8': [
-    (0x139468, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
-    (0x1394fc, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
-  ],
-  # Brain Memory Training Academy 1.0.0 (v0) sdk (SDK 16.2.4, the same build as Unicorn Overlord 1.05's, which has no virtual address memory and never allocates an address region):
-  # the same node area cut. nninitStartup (main+0x73ad60) calls StandardAllocator::Initialize(nullptr, pool − used) with virtual address memory, which aborted at its CentralHeap::Init.
-  # The constructor is at sdk+0x134768 (limit = alias start + 0x3fe00000 at +0x28, a unit heap of 0x30-byte nodes, the area then registered as occupied at +0x13480c)
-  # The SDK-wide alignment rule matches this build too (sdk+0x13496c, checked 2026-10-29); this row keeps it out until a game shipping the build is run with it.
-  '12f161039300861f1054371f0e36b8c9': [
-    (0x134778, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
-    (0x13480c, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
-  ],
-  # Patrick's Parabox 1.0.1 (v65536) sdk (SDK 13.3.7, Unity 2020.3.30f1): the same node area cut. nninitStartup (main+0x1cd010) calls StandardAllocator::Initialize(nullptr, pool − used) with virtual
-  # address memory, which aborted at its CentralHeap::Init (sdk+0x324dec). The constructor is at sdk+0x37c3a0 (limit = alias start + 0x3fe00000 at +0x28, a unit heap of 0x30-byte nodes, the area then
-  # registered as occupied at +0x37c44c)
-  '9c73fb73f529fedc9ffefa28246711cc': [
-    (0x37c3b0, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
-    (0x37c44c, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
-  ],
-  # Hollow Knight: Silksong 1.0.30000 (v655360) sdk (SDK 20.5.8, Unity 6000.0.50f1): the same node area cut. Unity 6 takes all its memory itself through nn::os::AllocateAddressRegion and
-  # AllocateMemoryPages (no heap, no StandardAllocator in nninitStartup), and without the cut its regions start after the node area: the alias region's high-water mark was +1.00 GB at
-  # nninitStartup and +3.00 GB in the first room of play, with 1.51 GB mapped. The constructor is at sdk+0x145bec (limit = alias start + 0x3fe00000 at +0x28, a unit heap of 0x30-byte
-  # nodes, the area then registered as occupied at +0x145c68)
-  'e01950c58e17b080c90494784ea1dd29': [
-    (0x145bfc, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
-    (0x145c68, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
-  ],
-}
+# The cuts of particular builds (CUTS) and each patch's binding (BINDING) are data rows in sdk_patches.tsv beside this file, read here: adding or fixing a build's rows changes
+# no code, so the rewrite key (scripts/pack_android.py rewrite_keys, the launcher's RewriteKey) takes only the rows of the module's own builds, and a new SDK build's row does not
+# make every game's packs stale. This file keeps the code: the reader below and the SDK-wide rules (MATCH_CUTS).
+def read_table(path):
+    """CUTS {build ID: [(offset, original bytes, new bytes, reason)]} and BINDING [{key: text}] of sdk_patches.tsv (its head says the form); raises ValueError"""
+    import re
+    keys = ('what', 'now', 'goal', 'purpose', 'why', 'blocked', 'kept', 'checked')   # nso_match.py BINDING_KEYS
+    with open(path, 'rb') as f: raw = f.read()
+    cuts, binding, seen, fmt = {}, [], set(), False
+    lines = raw.decode('utf-8').split('\n')
+    if lines and lines[-1] == '': lines.pop()
+    for n, line in enumerate(lines, 1):
+        def bad(why): raise ValueError(f'{path}:{n}: {why}')
+        if '\r' in line: bad('a carriage return (LF line ends only)')
+        if not line.strip() or line.startswith('#'): continue
+        k, *c = line.split('\t')
+        if not fmt:
+            if [k] + c != ['format', '1']: bad('the first row must be format<TAB>1')
+            fmt = True; continue
+        if k == 'binding':
+            e = {}
+            for x in c:
+                key, eq, v = x.partition('=')
+                if not eq or key not in keys or key in e or not v.strip(): bad(f'binding field {x!r}: <key>=<text>, each key once, one of {", ".join(keys)}')
+                e[key] = v
+            if not e: bad('binding without fields')
+            binding.append(e); continue
+        if k not in ('cut', 'keep') or len(c) != {'cut': 5, 'keep': 2}[k]: bad(f'{k!r}: cut with 5 cells or keep with 2 after the row name')
+        if not re.fullmatch(r'[0-9a-f]{32}', c[0]): bad(f'build ID {c[0]!r}: 32 lower-case hex digits (the first 16 bytes of the module\'s)')
+        if not c[-1].strip(): bad('no reason')
+        if k == 'keep':
+            if c[0] in cuts: bad(f'keep of build {c[0]}, which has rows already')
+            cuts[c[0]] = []; seen.add((c[0], 'keep')); continue
+        if (c[0], 'keep') in seen: bad(f'cut of build {c[0]}, which a keep row registers without cuts')
+        if not re.fullmatch(r'0x[0-9a-f]+', c[1]) or f'{int(c[1], 16):#x}' != c[1]: bad(f'offset {c[1]!r}: 0x and lower-case hex digits, no leading zeros')
+        for w in c[2:4]:
+            if not re.fullmatch(r'(?:[0-9a-f]{8})+', w): bad(f'{w!r}: lower-case hex, whole 4-byte words')
+        if len(c[2]) != len(c[3]): bad('original and replacement differ in length')
+        if (c[0], c[1]) in seen: bad(f'cut row repeated: {c[0]} {c[1]}')
+        seen.add((c[0], c[1]))
+        cuts.setdefault(c[0], []).append((int(c[1], 16), c[2], c[3], c[4]))
+    if not fmt: raise ValueError(f'{path}: no format row')
+    return cuts, binding
+import os as _os
+CUTS, BINDING = read_table(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'sdk_patches.tsv'))
 
-# SDK-wide function patches (dm/tools/nso_match.py): the two fixes above that hold for any game on an iPhone's small address space, for every game's sdk of a build with no CUTS
+# SDK-wide function patches (dm/tools/nso_match.py): the two fixes of the rows in sdk_patches.tsv that hold for any game on an iPhone's small address space, for every game's sdk of a build with no CUTS
 # (patch_nso.py "Registered patches"), so a new game or a new version of one gets them without a cut for its build. The Switch's alias region is
 # 64 GB, where neither matters; the host's is about 4.4 GB:
 # - the AddressRegionManager constructor's node area: 0x3fe00000 (about 1 GB) at the start of the alias region → 0x3e00000 (62 MB, about 1.35 million 0x30-byte nodes; a few hundred
@@ -66,7 +59,7 @@ CUTS = {
 #   region and wrote at NULL + 0x3fffe0, main+0x48b770); Subnautica: Below Zero (SDK 13.3.5) 336 live regions holding 3.45 GB with 0.87 GB of gaps, ending at +4.37 GB. Nothing in the SDK
 #   or the games measured reads a region's alignment. The three constants sit at +0x64 (32 MB, w11), +0x6c (1 GB, w10) and +0x70 (4 MB, w8) in every implementation below.
 # One rule per reviewed implementation: a function size and cut offsets, with the fingerprints of every registered build that has them (the same body, other callees). Each was
-# taken from that build's CUTS above and resolves to exactly the registered cuts there; on the 36 sdk builds on the game drives each rule matched once or not at all (2026-10-28).
+# taken from that build's rows (CUTS) and resolves to exactly the registered cuts there; on the 36 sdk builds on the game drives each rule matched once or not at all (2026-10-28).
 # Older SDKs (Fire Emblem: Three Houses, Bayonetta, Donkey Kong Country: Tropical Freeze, Xenoblade Chronicles 2, Yoshi's Crafted World) have other implementations, not reviewed.
 # Builds whose registered rows these rules reproduce exactly (20, checked on the game drive, 2026-10-29, 2026-10-30), or reproduce with the 2 MB alignment more and a game run with
 # it (3, 2026-10-30), so their rows were removed: what was found on each
@@ -202,22 +195,3 @@ MATCH_CUTS = {'sdk': [
     # SDK 16.2.0 (Sea of Stars), 18.3.2 (Absolum), 18.3.5 (Super Mario Galaxy)
     align(388, ['bb9debe722dc0807c947365b7acfb1aa84f82af125e981f31b1d02b44d8032c8', '58845d068f4e828c39e03f66fbe03487387404183b0bcc14068eb45b571d2c02'], '0b40a052', '0a00a852', '0808a052'),
 ]}
-
-# How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
-# purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
-BINDING = [
-    {'what': 'node area 1 GB → 62 MB and regions of 4 MB and more aligned to 2 MB, as SDK 20: the SDK-wide rules', 'now': 'sdk', 'goal': 'sdk', 'purpose': 'address space',
-     'checked': '20 registered builds rewritten byte-identical with the rules alone, 2026-10-29 and 2026-10-30; the 2 MB alignment on every sdk build on the drive, 2026-10-30',
-     'why': 'one rule per reviewed implementation; every sdk build without CUTS gets them'},
-    {'what': 'rows the rules would add the alignment cuts to (2d369d99, 12f16103, 311deab1)', 'now': 'build', 'goal': 'sdk', 'purpose': 'address space',
-     'checked': "the rules resolved on each build's sdk, 2026-10-29 and 2026-10-30",
-     'why': 'the rules give these builds the same node area cut and the three alignment cuts more; each row keeps the alignment out',
-     'blocked': 'the games that reach them (Pokémon Brilliant Diamond, Monster Hunter Rise, 13 Sentinels: Aegis Rim; Brain Memory Training Academy; Ace Attorney Investigations Collection) have no Mac build: run one per build with the alignment cuts'},
-    # PEANUTS: Engage's SDK has been checked against both SDK-wide rules.
-    {'what': 'rows of builds not on the game drive (9c73fb73, e01950c5)', 'now': 'build', 'goal': 'sdk', 'purpose': 'address space',
-     'why': 'likely what the rules give (each names one of their implementations)',
-     'blocked': 'no copy on the drive to compare'},
-    {'what': 'VammManager node area and alignment, SDK 4.4.0 (9de92bad)', 'now': 'build', 'goal': 'sdk', 'purpose': 'address space',
-     'why': 'an older implementation no rule covers (its large regions aligned to 32 MB, not the rules\' 2 MB); a rule once a second game ships it',
-     'blocked': 'one game ships it'},
-]

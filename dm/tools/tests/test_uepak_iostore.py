@@ -151,6 +151,26 @@ class IoStore(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Game.utoc:.*encrypted.*no key'):
             self.run_job()
 
+    def test_encrypted_container_is_read_with_the_key_of_the_pak_beside_it(self):
+        # DRAGON QUEST MONSTERS: The Withered World: both shader libraries in an encrypted container beside a pak whose index the same key encrypts.
+        # The key search and AES are stand-ins (no key here); the test checks which key reaches the container's data.
+        raw, key, used = b'LSLG-encrypted-container', bytes(range(32)), []
+        container(self.romfs, 'Game.utoc', [(LIB, library([(GROUP, raw, raw)])), (GROUP, raw)], encrypted=True)
+        (self.romfs / 'Game.pak').write_bytes(b'pak')
+        def aes(k, data): used.append(k); return data
+        with patch.object(uepak, 'footer', return_value=(1, 0, 0, [], 11)), patch.object(uepak, 'find_key', return_value=key) as find, \
+                patch.object(uepak, 'aes_decrypt', side_effect=aes):
+            entries, _ = self.run_job()
+        self.assertEqual(find.call_args.args[3], str(self.romfs / 'Game.pak'))
+        self.assertEqual(self.shaders(entries[0]), [raw]); self.assertTrue(used); self.assertEqual(set(used), {key})
+
+    def test_encrypted_container_is_refused_when_no_key_opens_the_pak_beside_it(self):
+        container(self.romfs, 'Game.utoc', [(LIB, library([]))], encrypted=True)
+        (self.romfs / 'Game.pak').write_bytes(b'pak')
+        with patch.object(uepak, 'footer', return_value=(1, 0, 0, [], 11)), patch.object(uepak, 'find_key', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'Game.utoc:.*encrypted.*no key'):
+                self.run_job()
+
     def test_superseded_encrypted_library_is_not_read(self):
         raw = b'LSLG-patch'
         container(self.romfs, 'Game.utoc', [(LIB, library([]))], encrypted=True)
@@ -165,5 +185,75 @@ class IoStore(unittest.TestCase):
         self.assertEqual(uepak.io_shader_tocs(str(self.romfs)), [])
         self.assertEqual(self.run_job(), ([], 0))
 
+
+    # PEANUTS begin: streaming IoStore writes and zero-copy hardlink in finish().
+    def test_streams_each_group_before_decoding_the_next(self):
+        raw0 = b'LSLG' + b'group-zero-' * 20
+        raw1 = b'LSLG' + b'group-one--' * 20
+        s0, s1 = zlib.compress(raw0), zlib.compress(raw1)
+        container(self.romfs, 'Game.utoc', [
+            (LIB, library([(GROUP, raw0, s0), (OTHER, raw1, s1)])),
+            (GROUP, s0),
+            (OTHER, s1),
+        ])
+        toc = uepak.Toc(str(self.romfs / 'Game.utoc'))
+        import io
+        dest = io.BytesIO()
+        calls = []
+
+        def decode(data, size):
+            calls.append(size)
+            if len(calls) == 2:
+                self.assertIn(raw0, dest.getvalue())
+            return zlib.decompress(data)
+
+        n = uepak.write_io_archive(dest, toc, 0, decode)
+        self.assertEqual(n, 2)
+        self.assertEqual(len(calls), 2)
+        b = dest.getvalue()
+        a = uepak.archive(b)
+        self.assertEqual([b[a['code'] + e[0]:a['code'] + e[0] + e[1]] for e in a['shaders']], [raw0, raw1])
+
+    def test_out_of_order_shaders_across_groups_match_archive_layout(self):
+        sh0, sh1, sh2 = b'LSLG-shader-0', b'LSLG-shader-11', b'LSLG-shader-222'
+        g0_bytes = sh2 + sh1
+        g1_bytes = sh0
+        b = struct.pack('<II', 1, 1) + bytes(20) + struct.pack('<I', 3) + bytes(20 * 3)
+        b += struct.pack('<I', 2) + GROUP + OTHER
+        b += struct.pack('<III', 1, 0, 3) + struct.pack('<I', 3)
+        ents = [
+            3 | (1 << 4) | (0 << 34),
+            3 | (0 << 4) | (len(sh2) << 34),
+            3 | (0 << 4) | (0 << 34),
+        ]
+        b += b''.join(struct.pack('<Q', e) for e in ents)
+        b += struct.pack('<I', 2)
+        b += struct.pack('<IIII', 0, 2, len(g0_bytes), len(g0_bytes))
+        b += struct.pack('<IIII', 2, 1, len(g1_bytes), len(g1_bytes))
+        b += struct.pack('<I3I', 3, 1, 2, 0)
+        container(self.romfs, 'Game.utoc', [(LIB, b), (GROUP, g0_bytes), (OTHER, g1_bytes)])
+        entries, records = self.run_job()
+        self.assertEqual((len(entries), records), (1, 0))
+        self.assertEqual(entries[0]['shaders'], 3)
+        out_b = (self.work / 'archives' / entries[0]['name']).read_bytes()
+        a = uepak.archive(out_b)
+        self.assertEqual(a['indices'], [1, 2, 0])
+        self.assertEqual([out_b[a['code'] + e[0]:a['code'] + e[0] + e[1]] for e in a['shaders']], [sh0, sh1, sh2])
+
+    def test_finish_hardlinks_decoded_archive_and_falls_back_on_oserror(self):
+        raw = b'LSLG-hardlink-test'
+        container(self.romfs, 'Game.utoc', [(LIB, library([(GROUP, raw, raw)])), (GROUP, raw)])
+        entries, _ = self.run_job()
+        name = entries[0]['name']
+        src_path = self.work / 'archives' / name
+        out_link = self.root / 'finished_link'
+        self.assertEqual(uepak.finish(str(self.work), str(out_link)), [name])
+        self.assertEqual(src_path.stat().st_ino, (out_link / name).stat().st_ino)
+        out_copy = self.root / 'finished_copy'
+        with patch.object(uepak.os, 'link', side_effect=OSError('EXDEV')):
+            self.assertEqual(uepak.finish(str(self.work), str(out_copy)), [name])
+        self.assertNotEqual(src_path.stat().st_ino, (out_copy / name).stat().st_ino)
+        self.assertEqual((out_copy / name).read_bytes(), src_path.read_bytes())
+    # PEANUTS end
 
 if __name__ == '__main__': unittest.main()

@@ -132,7 +132,8 @@ class About(unittest.TestCase):
     def test_about_page(self):
         page = (UI / 'AboutPage.java').read_text(encoding='utf-8')
         self.assertIn('TABS = {"Overview", "Games", "Credits", "Licenses"}', page)
-        self.assertIn('getIdentifier("peanuts_games", "raw"', page)
+        self.assertIn('GameCatalog.all(a)', page, 'the Games tab lists the catalog')
+        self.assertIn('getIdentifier("peanuts_games", "raw"', (UI / 'GameCatalog.java').read_text(encoding='utf-8'))
         settings = (UI / 'SettingsPage.java').read_text(encoding='utf-8')
         self.assertIn('AboutPage.fill(a, col, wide || tablet, buildTag, () -> press("Check for updates"), () -> press("Questions and answers"))', settings)
         self.assertIn('if (sec.equals("about")) { buildTag = firstText(it.view); continue; }', settings, 'upstream\'s About card is left out')

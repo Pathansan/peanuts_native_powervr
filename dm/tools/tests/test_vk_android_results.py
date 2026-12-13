@@ -15,7 +15,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / 'dm/gfx/tools'
-NAMES = ('ResultCut', 'Stored', 'stored_bytes', 'result_path', 'result_file', 'result_head', 'write_result', 'read_result', 'sync_results', '_tmp_owner_gone')
+NAMES = ('ResultCut', 'Stored', 'stored_bytes', 'result_path', 'result_file', 'result_head', 'write_result', 'read_result', 'sync_results', 'run_batch', '_tmp_owner_gone')
 
 
 def vk_functions(res):
@@ -126,6 +126,25 @@ class Results(unittest.TestCase):
         body = src[src.index('def write_result('):src.index('def read_result(')]
         self.assertLess(body.index('os.fsync('), body.index('os.replace('))
 
+
+    # PEANUTS: run_batch flushes and renames once per batch via sync_results instead of an fsync per shader.
+    def test_run_batch_syncs_once_per_batch(self):
+        keys = [f'{i:016x}' for i in range(1, 5)]
+        for k in keys:
+            self.ns['STAGE_OF'][k] = 'ps'
+        self.ns['PS_INPUTS'] = {}
+        self.ns['progress'] = lambda *a, **kw: None
+        self.ns['batch_results'] = lambda b: [
+            (k, 'ok', '', ({'stage': 'ps'}, [(0, 8, b'\x03\x02\x23\x07' * 2, 0, None)]), {'in0'})
+            for k in b
+        ]
+        order = []
+        with mock.patch.object(os, 'sync', lambda: order.append('sync'), create=True), \
+                mock.patch.object(os, 'fsync', side_effect=AssertionError('per-shader fsync')), \
+                mock.patch.object(os, 'replace', side_effect=lambda a, b, _r=os.replace: (order.append('replace'), _r(a, b))):
+            self.ns['run_batch'](keys, count=False)
+        self.assertEqual(order, ['sync'] + ['replace'] * len(keys))
+        self.assertEqual(sorted(os.listdir(self.res)), [k + '.r' for k in keys])
 
 if __name__ == '__main__':
     unittest.main()

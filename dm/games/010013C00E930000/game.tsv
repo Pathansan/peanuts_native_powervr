@@ -39,11 +39,6 @@ mem_alias	0x118000000
 mem_stack	0x10000000
 app_pool	0xCD500000
 
-# ---- Rendering ----
-# PEANUTS: Qualcomm's driver before 512.800 (512.676, Adreno 740): brief lighting artefacts in play with push descriptors on, none with them off (DM_VK_PUSH_DESC=0)
-# and none on Turnip (README.md). Turnip and newer Qualcomm drivers keep push descriptors. DM_VK_PUSH_DESC still overrides it
-push_desc_qcom_old	off
-
 # ---- Shader split (shader_split.py; Unity Shader and ComputeShader objects, read by unityfs.py) ----
 # everything is under Data/: the player's serialized files and the StreamingAssets bundles
 shader_groups	/Data/=data

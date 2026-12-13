@@ -16,9 +16,10 @@ import android.view.View;
  * ({@link #popAt}; the geometry is BananaGrid): it bursts into flecks and comes back 5 s later.
  * The drift wraps by whole grid periods, so it is seamless. It animates only between {@link #setRunning} true and false (the
  * activity's onResume / onPause, so never while a game runs over it) and only while the system's animations are on; otherwise
- * it is a still picture. One banana bitmap is drawn per tile: no allocation per frame.
+ * it is a still picture. Home's two ({@link #stopWhenIdle}) also stand still 15 s after the last input and move again on the next (dev.peanuts.ui.Ambient).
+ * One banana bitmap is drawn per tile: no allocation per frame.
  */
-public final class BananaBackgroundView extends View implements Choreographer.FrameCallback {
+public final class BananaBackgroundView extends View implements Choreographer.FrameCallback, dev.peanuts.ui.Ambient.Sleeper {
     private static final long POP_MS = 260, RESPAWN_MS = 5000, GROW_MS = 380;   // a popped banana bursts, stays away 5 s, then grows back
     private static final int SHARDS = 7;                                          // peel flecks flying out of a burst
     private static final long MIN_FRAME_NS = 15_000_000L;          // at most ~60 redraws a second on 90 / 120 Hz panels
@@ -27,7 +28,7 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
     private final float density;
     private final int baseAlpha;
     private Bitmap banana;
-    private boolean wanted, attached, posted;
+    private boolean wanted, attached, posted, idleStops;
     private long lastNs;
     private double phase;   // seconds of drift so far
     private final java.util.HashMap<Long, Long> popped = new java.util.HashMap<>();   // BananaGrid.key → uptime (ms) of its pop
@@ -50,7 +51,16 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
         update();
     }
 
-    private boolean running() { return wanted && attached && ValueAnimator.areAnimatorsEnabled() && dev.peanuts.ui.Backdrop.moves(this); }   // PEANUTS: the theme's background moves or stands still, and reduced motion stops it (dev.peanuts.ui.Backdrop)
+    /** Home's backgrounds: stand still a while after the last input and move again on the next (dev.peanuts.ui.Ambient) */
+    public void stopWhenIdle() {
+        idleStops = true;
+        dev.peanuts.ui.Ambient.gate(this, SystemClock.uptimeMillis());
+        update();
+    }
+
+    @Override public void wake() { update(); }
+
+    private boolean running() { return wanted && attached && ValueAnimator.areAnimatorsEnabled() && dev.peanuts.ui.Backdrop.moves(this) && (!idleStops || dev.peanuts.ui.Ambient.awake(SystemClock.uptimeMillis())); }   // PEANUTS: the theme's background moves or stands still, and reduced motion stops it (dev.peanuts.ui.Backdrop)
 
     private void update() {
         boolean running = running();
@@ -69,7 +79,7 @@ public final class BananaBackgroundView extends View implements Choreographer.Fr
         if (!running()) return;
         if (lastNs == 0) lastNs = nowNs;
         long dt = nowNs - lastNs;
-        if (dt >= MIN_FRAME_NS) {
+        if (dt >= dev.peanuts.ui.Backdrop.frameNs(this, MIN_FRAME_NS)) {   // PEANUTS: a slow theme's background draws less often (dev.peanuts.ui.Backdrop)
             phase += Math.min(dt, 100_000_000L) / 1e9;   // a long stall does not jump
             lastNs = nowNs;
             invalidate();

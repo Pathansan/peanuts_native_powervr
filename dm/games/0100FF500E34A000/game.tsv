@@ -12,12 +12,21 @@ app_category	public.app-category.role-playing-games
 pad_layout	full
 # PEANUTS: Android: the game times its own 30 fps (33.23 ms) while presenting at interval 1, which beats against the panel (AYN Thor 117.84 Hz: 4 refreshes = 33.94 ms): 1 frame in ~7 stayed 5 refreshes (SurfaceFlinger, 2026-11-25). The limiter ticks in whole panel refreshes: 10,809 of 10,809 frames at 4 over six minutes (README)
 fps_limit	30
-# PEANUTS: Android: about one boot in four corrupted the heap 1-4 s into nnMain (README); the game takes two threads of one core never running at the same moment: 0 of 60 boots crashed with this (the first 20 s)
+# Reviewed FPSLocker Warehouse 1.1.2 (92C78BB3DCBBC3F7) 60 fps support: 30 fps by default, 60 selectable; the vsync interval (vsync_u32) and the frame time step (inverse_f32) follow the cap
+present_interval	display
+fps_limit_min	30
+fps_modes	30,60
+fpslocker	92c78bb3dcbbc3f7a3caf601d7b85f7a	vsync_u32	@0x13bfda0	1	0
+fpslocker	92c78bb3dcbbc3f7a3caf601d7b85f7a	inverse_f32	0x14016d8/0x70	1	1:1
+option	DM_VK_TU_FLUSHALL	GPU hang fix	Flushes the GPU's caches after every draw, so the game does not stop with "the GPU driver stopped responding". Turnip only. Restart the game to apply.	restart
+# PEANUTS: on an Adreno 840 with Turnip Gen8 V39-patched (driverVersion 0x06863063) the GPU stops in a late part of a normal field frame and the
+# device is lost, at 30 and at 60 fps, after 2 to 36 min (README.md, "GPU hang on the Adreno 840"); TU_DEBUG=flushall played past it at the same
+# spot. Recommended on that driver build and GPU only (gpu.device: the Adreno chip ID, 0x44050a31 = Adreno 840)
+recommend	driver.id=18,driver.version=0x06863063,gpu.vendor=0x5143,gpu.device&0xffffff00=0x44050a00	option.DM_VK_TU_FLUSHALL=on
+# The game sets NVN depth mode near = -w (gl): stated so the first launch prepares its shader parts for it (#1537; 10,681 of 10,681 built, 0 discarded, on the Odin 2)
+depth_mode	gl
+# PEANUTS: Android: about one boot in four corrupted the heap 1-4 s into nnMain (README): the game's own race between CPU(3) on core 2 and core 0's threads; this lock slows core 0 at boot, a timing guard: 0 of 60 boots crashed with it (the first 20 s)
 core_preempt	lock
-# PEANUTS: Android: the Colony 9 roads drew black, then in black and grey blocks: four shaders read the 1280x720 A2B10G10R10 targets as uint images (their raw words), which needs R32_UINT views of a packed format, and Turnip on a7xx keeps UBWC on an image whatever its view formats, so the raw view read compressed blocks (README, #640). The option makes those images uncompressed and gives the views; off, every image is made as before. AYN Thor, Turnip v27.0.0-R1
-option	DM_VK_UBWC_RAWVIEW	Road fix	Reads the packed render targets as raw words, uncompressed, so roads in Colony 9 draw right instead of black. Restart the game to apply.	restart
-# PEANUTS: recommended on every driver: the roads are black without it (README.md, Android)
-recommend	any	option.DM_VK_UBWC_RAWVIEW=on
 
 # ---- Versions ----
 build	v196608	1.1.2	main=92c78bb3dcbbc3f7a3caf601d7b85f7a	subsdk0=5a7ada8dd7447c10aa244944f64d0aff	sdk=ad3fdfbd62a5f4b082d385ffe420d440

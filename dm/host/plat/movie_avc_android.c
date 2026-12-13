@@ -21,26 +21,35 @@ struct mavc {
     int pending, eos_sent, eos_done;
     uint8_t *au; size_t aucap;
     int red, red_fmt, rgba;
-    int reorder;   // PEANUTS(upstream-candidate): the max_num_reorder_frames the decoder's SPS was given (profile avc_reorder), 0 for the stream's own
+    int reorder;   // PEANUTS(upstream-candidate): the max_num_reorder_frames the decoder's SPS was given 
     int in_order, wait_misses;   // PEANUTS(upstream-candidate): in_order: the SPS allows no reordering (avc_sps_in_order): the decoder runs in low latency and each packet waits for its picture; wait_misses: waits that ended without it
+    // The measured reorder bound (av_android.h avc_rm_*): rm_state RM_HOLD while the first pictures are held back and measured, RM_BOUND while the decoder has the measured
+    // bound and each picture is checked against it; rm_over: a picture went past it (the decoder is made again without it at the next IDR); rm_failed: that happened for this SPS
+    avc_rmeter rm; int rm_state, rm_over, rm_failed;
+    struct { uint8_t *d; size_t n; int64_t pts; int picture; } *held; int nheld, held_cap; size_t held_bytes;
+    uint8_t hsps[512], hpps[512]; int nhsps, nhpps;   // the parameter sets the held packets go with
+    char why[160];   // the reorder decision for the next open_codec's log line
 };
-#ifndef DM_GAME_AVC_LOW_LATENCY   // PEANUTS: a hand-written test profile; the profile's avc_low_latency (game.py), off unless a game.tsv turns it on
-#define DM_GAME_AVC_LOW_LATENCY 0
-#endif
-#ifndef DM_GAME_AVC_REORDER   // PEANUTS: a hand-written test profile; the profile's avc_reorder (game.py), 0 (off) unless a game.tsv sets it
-#define DM_GAME_AVC_REORDER 0
+enum { RM_NONE, RM_HOLD, RM_BOUND };
+#define HOLD_BYTES_MAX (48u << 20)   // packets held while measuring, at most: past it the stream keeps the decoder's default
+// DM_AVC_REORDER_AUTO=0: no stream is measured, the decoder gets the stream's SPS as before
+static int reorder_auto(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_AVC_REORDER_AUTO"); v = !(e && e[0] == '0'); } return v; }
+#ifndef DM_GAME_AVC_LOW_LATENCY   // PEANUTS: a hand-written test profile; the profile's avc_low_latency (game.py), on unless a game.tsv turns it off
+#define DM_GAME_AVC_LOW_LATENCY 1
 #endif
 #define WAIT_MISSES_MAX 3   // PEANUTS(upstream-candidate): a decoder that ignores low latency keeps a picture back however long a packet waits: after this many, packets stop waiting
 
 mavc *mavc_new(void) { mavc *a = calloc(1, sizeof *a); if (!a) die("movie: AVC decoder allocation failed"); return a; }
 static void close_codec(mavc *a) { if (a->c) { AMediaCodec_stop(a->c); AMediaCodec_delete(a->c); a->c = NULL; } a->pending = a->eos_sent = a->eos_done = 0; }
+static void held_free(mavc *a) { for (int i = 0; i < a->nheld; i++) free(a->held[i].d); a->nheld = 0; a->held_bytes = 0; }
 void mavc_drop(mavc *a) {
+    held_free(a); if (a->rm_state != RM_NONE) avc_rm_restart(&a->rm);   // held packets belong to the old position; the measurement goes on from the new one
     for (int i = 0; i < a->nq; i++) free(a->q[i].nv12);
     a->nq = 0;
     if (a->c && (a->pending || a->eos_sent)) AMediaCodec_flush(a->c);   // the decoder's own pictures belong to the old position too; csd given at configure is sent again by MediaCodec
     a->pending = a->eos_sent = a->eos_done = 0;
 }
-void mavc_free(mavc *a) { if (!a) return; mavc_drop(a); close_codec(a); free(a->au); free(a); }
+void mavc_free(mavc *a) { if (!a) return; mavc_drop(a); close_codec(a); free(a->held); free(a->au); free(a); }
 int mavc_queued(const mavc *a) { return a->nq; }
 void mavc_set_rgba(mavc *a) { if (a) a->rgba = 1; }   // converted at mavc_take: the decoder stays as it is
 int mavc_colour(const mavc *a, int *bt709, int *full) { return a && a->nsps && h264_sps_colour(a->sps, (size_t)a->nsps, bt709, full); }   // PEANUTS(upstream-candidate): hle_movie.c's nv12-colorspace, from the SPS as the SDK's decoder reads it (movie_vui.h), not MediaCodec's default by size
@@ -50,6 +59,7 @@ static void keep_ps(mavc *a, const uint8_t *nal, size_t n) {
     if (n > sizeof a->sps) { if (!a->red++) LOG("[RED] movie: AVC parameter set of %zu bytes, too long", n); return; }
     if ((size_t)*dn == n && !memcmp(dst, nal, n)) return;
     memcpy(dst, nal, n); *dn = (int)n; a->dirty = 1;
+    if (t == 7) a->rm_failed = 0;   // another SPS: measured again
 }
 // NAL units of p: Annex B start codes, or else 4-byte lengths (as hle_movie_avc.c's each_nal)
 static size_t next_sc(const uint8_t *p, size_t n, size_t i) { for (; i + 3 <= n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) return i; return n; }
@@ -79,19 +89,19 @@ void mavc_avcc(mavc *a, const uint8_t *p, size_t n) {
     }
 }
 
-static int open_codec(mavc *a) {
+static int open_codec(mavc *a, int bound) {   // bound: the measured reorder bound, or -1 (the stream's SPS)
     close_codec(a);
     if (!a->nsps || !a->npps) { if (!a->red++) LOG("[RED] movie: AVC has no SPS / PPS, no pictures"); return 0; }
     int w = 1920, h = 1080; if (!avc_sps_size(a->sps, (size_t)a->nsps, &w, &h) && !a->red++) LOG("[RED] movie: AVC SPS size not readable, configuring 1920×1080");
     a->c = AMediaCodec_createDecoderByType("video/avc");
     if (!a->c) { if (!a->red++) LOG("[RED] movie: the phone has no H.264 decoder (video/avc), no pictures"); return 0; }
-    uint8_t csd[2][4 + 600]; static const uint8_t sc[4] = {0, 0, 0, 1}; size_t nsps = (size_t)a->nsps;   // PEANUTS(upstream-candidate): room for the SPS with its reorder bound (avc_reorder)
+    uint8_t csd[2][4 + 600]; static const uint8_t sc[4] = {0, 0, 0, 1}; size_t nsps = (size_t)a->nsps;   // PEANUTS(upstream-candidate): room for the SPS with its reorder bound
     memcpy(csd[0], sc, 4); memcpy(csd[0] + 4, a->sps, (size_t)a->nsps); memcpy(csd[1], sc, 4); memcpy(csd[1] + 4, a->pps, (size_t)a->npps);
-    // PEANUTS begin (upstream-candidate): the profile's avc_reorder: an SPS without VUI bitstream_restriction lets the decoder keep the level's whole DPB before its first
-    // picture (av_android.h avc_sps_with_reorder); the decoder gets the SPS with max_num_reorder_frames set to the profile's value. Only the csd: the stream's own SPS copies
-    // never reach MediaCodec (au_add keeps them out of the packets)
+    // PEANUTS begin (upstream-candidate): an SPS without VUI bitstream_restriction lets the decoder keep the level's whole DPB before its first picture (av_android.h
+    // avc_sps_with_bound); a measured bound is set in the decoder's SPS. Only the csd: the stream's own SPS copies never reach MediaCodec (au_add keeps them out of the packets)
     a->reorder = 0;
-    if (DM_GAME_AVC_REORDER > 0) { size_t m = avc_sps_with_reorder(a->sps, (size_t)a->nsps, (unsigned)DM_GAME_AVC_REORDER, csd[0] + 4, 600); if (m) { nsps = m; a->reorder = DM_GAME_AVC_REORDER; } }
+    if (bound >= 0) { size_t m = avc_sps_with_bound(a->sps, (size_t)a->nsps, (unsigned)bound, avc_rm_decbuf(&a->rm, bound), csd[0] + 4, 600); if (m) nsps = m; else { bound = -1; snprintf(a->why, sizeof a->why, "as the stream's SPS gives it: the SPS could not take the measured bound"); } }
+    a->rm_state = bound >= 0 ? RM_BOUND : RM_NONE; a->rm_over = 0; if (bound >= 0) a->reorder = bound;
     // PEANUTS end
     AMediaFormat *f = AMediaFormat_new();
     AMediaFormat_setString(f, AMEDIAFORMAT_KEY_MIME, "video/avc");
@@ -101,7 +111,8 @@ static int open_codec(mavc *a) {
     AMediaFormat_setBuffer(f, "csd-0", csd[0], 4 + nsps); AMediaFormat_setBuffer(f, "csd-1", csd[1], 4 + (size_t)a->npps);
     // PEANUTS(upstream-candidate): a stream whose output order is its decode order: MediaCodec's low latency (KEY_LOW_LATENCY, Android 11) hands each picture out as soon as it is decoded,
     // as the Switch's decoder and VideoToolbox (depth 0) do; without it c2.qti.avc.decoder kept the last 2 pictures until end of stream (avc_sps_in_order)
-    // Only for a game whose profile has avc_low_latency on (Donkey Kong Country Returns HD: GI.mp4 waited on its last frame): every other game keeps the decoder as it was
+    // On for every game (the profile's avc_low_latency, default on; DM_AVC_LOW_LATENCY=0 for one run, profile_rt_env_overrides): found on Donkey Kong Country Returns HD, whose
+    // GI.mp4 waited on its last frame. A stream that can reorder (avc_sps_in_order 0) keeps the decoder as it was
     a->in_order = DM_GAME_AVC_LOW_LATENCY && avc_sps_in_order(a->sps, (size_t)a->nsps); a->wait_misses = 0;
     if (a->in_order) AMediaFormat_setInt32(f, "low-latency", 1);
     media_status_t st = AMediaCodec_configure(a->c, f, NULL, NULL, 0);
@@ -111,9 +122,9 @@ static int open_codec(mavc *a) {
     char *name = NULL; AMediaCodec_getName(a->c, &name); snprintf(a->name, sizeof a->name, "%s", name ? name : "AMediaCodec"); if (name) AMediaCodec_releaseName(a->c, name);
     a->cw = w; a->chh = h;
     a->L = (nx_yuv_layout){NXYUV_NV12, w, h, 0, 0, w, h}; a->bt709 = h >= 720; a->full = 0;
-    LOG("[movie] AVC: %s decoding %d×%d, profile %d%s", a->name, w, h, a->nsps > 1 ? a->sps[1] : 0, a->in_order ? ", output order = decode order: low latency" : "");   // PEANUTS(upstream-candidate)
-    if (DM_GAME_AVC_REORDER > 0) LOG("[movie] AVC: reorder bound %d (profile avc_reorder)%s", DM_GAME_AVC_REORDER, a->reorder ? "" : ": not set, the SPS has HRD parameters or a bitstream_restriction, or is not readable");   // PEANUTS(upstream-candidate)
-    a->dirty = 0; return 1;
+    LOG("[movie] AVC: %s decoding %d×%d, profile %d%s", a->name, w, h, a->nsps > 1 ? a->sps[1] : 0, a->in_order ? ", output order = decode order: low latency" : avc_sps_in_order(a->sps, (size_t)a->nsps) ? ", output order = decode order: low latency off (avc_low_latency)" : "");   // PEANUTS(upstream-candidate)
+    LOG("[movie] AVC: reorder %s", a->rm_state == RM_BOUND ? a->why : a->why[0] ? a->why : "as the stream's SPS gives it");
+    a->why[0] = 0; a->dirty = 0; return 1;
 }
 static void out_format(mavc *a) {
     AMediaFormat *f = AMediaCodec_getOutputFormat(a->c); int32_t v, w = a->cw, h = a->chh, stride, slice, cf = 21;
@@ -166,30 +177,98 @@ static ssize_t input_slot(mavc *a) {   // an input buffer, taking pictures out m
     }
     return -1;
 }
-typedef struct { mavc *a; size_t len; int picture; } au_ctx;
+typedef struct { mavc *a; size_t len; int picture; size_t vcl, nvcl; } au_ctx;   // vcl / nvcl: the access unit's first slice NAL unit in a->au
 static void au_add(void *ctx, const uint8_t *nal, size_t n) {   // the access unit in Annex B, without parameter sets (they are in the decoder's csd)
     au_ctx *c = ctx; mavc *a = c->a; int t = nal[0] & 31;
     if (t == 7 || t == 8) { keep_ps(a, nal, n); return; }
     if (t == 9) return;
-    if (t >= 1 && t <= 5) c->picture = 1;
+    if (t >= 1 && t <= 5 && !c->picture) { c->picture = 1; c->vcl = c->len + 4; c->nvcl = n; }
     if (c->len + 4 + n > a->aucap) { a->aucap = (c->len + 4 + n) * 2; a->au = realloc(a->au, a->aucap); if (!a->au) die("movie: AVC buffer allocation failed"); }
     uint8_t *o = a->au + c->len; o[0] = o[1] = o[2] = 0; o[3] = 1; memcpy(o + 4, nal, n); c->len += 4 + n;
 }
+static int send_au(mavc *a, const uint8_t *au, size_t len, int64_t pts_us, int picture);
+static void drain_all(mavc *a);
+// The reorder decision for a stream about to be configured: 1 when its first pictures are to be held and measured (RM_HOLD), 0 when it is configured now; a->why says why
+static int start_measure(mavc *a) {
+    int r = avc_rm_start(&a->rm, a->sps, (size_t)a->nsps, a->pps, (size_t)a->npps);
+    if (r == AVC_RM_MEASURE && !reorder_auto()) { snprintf(a->why, sizeof a->why, "as the stream's SPS gives it: not measured (DM_AVC_REORDER_AUTO=0)"); return 0; }
+    if (r == AVC_RM_MEASURE && a->rm_failed) { snprintf(a->why, sizeof a->why, "as the stream's SPS gives it: a picture went past the measured bound"); return 0; }
+    static const char *const reason[] = {"", "none: output order = decode order (POC type 2 or Baseline)", "as the stream's SPS gives it: SPS / PPS not readable for measuring",
+        "as the stream's SPS gives it: the SPS has HRD parameters", "", "as the stream's SPS gives it: POC type 1 is not measured", "as the stream's SPS gives it: field pictures are not measured"};
+    if (r == AVC_RM_OWN_BOUND) { snprintf(a->why, sizeof a->why, "the stream's own: bitstream_restriction max_num_reorder_frames %u", a->rm.s.own_reorder); return 0; }
+    if (r != AVC_RM_MEASURE) { snprintf(a->why, sizeof a->why, "%s", reason[r]); return 0; }
+    memcpy(a->hsps, a->sps, (size_t)a->nsps); a->nhsps = a->nsps; memcpy(a->hpps, a->pps, (size_t)a->npps); a->nhpps = a->npps;
+    close_codec(a); a->rm_state = RM_HOLD; a->dirty = 0;
+    return 1;
+}
+// The held packets go to a decoder made for them: with the measured bound when there is one (whole: the stream ended, so every picture of it was measured)
+static int finish_measure(mavc *a, int whole, const char *cut) {
+    int bound = cut ? -1 : avc_rm_bound(&a->rm), d = avc_rm_depth(&a->rm), r = 0;
+    if (cut) snprintf(a->why, sizeof a->why, "as the stream's SPS gives it: %s", cut);
+    else if (bound >= 0) snprintf(a->why, sizeof a->why, "bound %d, measured over %d pictures%s (POC %d, packet times %d; the level's DPB %u)", bound, a->rm.pictures, whole ? ", the whole stream" : "", a->rm.depth_poc, a->rm.depth_pts, a->rm.dpb);
+    else if (a->rm.bad) snprintf(a->why, sizeof a->why, "as the stream's SPS gives it: a slice header not readable for measuring");
+    else snprintf(a->why, sizeof a->why, "as the stream's SPS gives it: measured depth %d over %d pictures, not below the level's DPB %u", d, a->rm.pictures, a->rm.dpb);
+    a->rm_state = RM_NONE;
+    if (a->nheld) {
+        int changed = a->nsps != a->nhsps || a->npps != a->nhpps || memcmp(a->sps, a->hsps, (size_t)a->nsps) || memcmp(a->pps, a->hpps, (size_t)a->npps);
+        uint8_t sps[512], pps[512]; int ns = a->nsps, np = a->npps;
+        if (changed) { memcpy(sps, a->sps, (size_t)ns); memcpy(pps, a->pps, (size_t)np); memcpy(a->sps, a->hsps, (size_t)a->nhsps); a->nsps = a->nhsps; memcpy(a->pps, a->hpps, (size_t)a->nhpps); a->npps = a->nhpps; }
+        if (!open_codec(a, bound)) r = -1;
+        for (int i = 0; i < a->nheld && !r; i++) if (send_au(a, a->held[i].d, a->held[i].n, a->held[i].pts, a->held[i].picture) < 0) r = -1;
+        if (changed) { memcpy(a->sps, sps, (size_t)ns); a->nsps = ns; memcpy(a->pps, pps, (size_t)np); a->npps = np; a->dirty = 1; }
+    } else a->dirty = 1;   // nothing held (a seek dropped it): the next packet configures the decoder
+    held_free(a);
+    return r;
+}
+static int hold_au(mavc *a, const au_ctx *c, int64_t pts_us) {
+    if (a->dirty) return finish_measure(a, 0, "the parameter sets changed while measuring") < 0 ? -1 : 1;   // this packet then goes the usual way
+    if (c->picture) avc_rm_picture(&a->rm, a->au + c->vcl, c->nvcl, pts_us);
+    if (a->nheld == a->held_cap) { int k = a->held_cap ? a->held_cap * 2 : 16; void *q = realloc(a->held, (size_t)k * sizeof *a->held); if (!q) die("movie: AVC buffer allocation failed"); a->held = q; a->held_cap = k; }
+    uint8_t *d = malloc(c->len); if (!d) die("movie: AVC buffer allocation failed");
+    memcpy(d, a->au, c->len); a->held[a->nheld].d = d; a->held[a->nheld].n = c->len; a->held[a->nheld].pts = pts_us; a->held[a->nheld].picture = c->picture; a->nheld++; a->held_bytes += c->len;
+    if (a->held_bytes > HOLD_BYTES_MAX) return finish_measure(a, 0, "too many bytes to hold while measuring");
+    if (a->rm.bad || a->rm.pictures >= avc_rm_window(&a->rm)) return finish_measure(a, 0, NULL);
+    return 0;
+}
+// A picture under the measured bound: one that goes past it (or cannot be read) gives the bound up at the next IDR, after every picture of the decoder is out
+static void check_bound(mavc *a, const au_ctx *c, int64_t pts_us) {
+    const uint8_t *v = a->au + c->vcl; int idr = (v[0] & 31) == 5;
+    if (a->rm_over && idr) {
+        drain_all(a); close_codec(a);
+        a->rm_state = RM_NONE; a->rm_failed = 1; a->dirty = 1;
+        snprintf(a->why, sizeof a->why, "as the stream's SPS gives it: the measured bound %d was given up at an IDR", a->reorder);
+        return;
+    }
+    int d = avc_rm_picture(&a->rm, v, c->nvcl, pts_us);
+    if (!a->rm_over && (d < 0 || d > a->reorder)) {
+        a->rm_over = 1;
+        if (d < 0) LOG("[movie] AVC: a slice header not readable under the measured reorder bound %d: given up at the next IDR", a->reorder);
+        else LOG("[RED] movie: AVC picture reordered by %d, past the measured bound %d: pictures may be out of order until the next IDR, where the bound is given up", d, a->reorder);
+    }
+}
 int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t pts_us) {
-    au_ctx c = {a, 0, 0}; each_nal(p, (size_t)n, au_add, &c);
+    au_ctx c = {a, 0, 0, 0, 0}; each_nal(p, (size_t)n, au_add, &c);
     if (!c.len) return 0;
-    if ((a->dirty || !a->c) && !open_codec(a)) return -1;
+    if (a->rm_state == RM_HOLD) { int h = hold_au(a, &c, pts_us); if (h <= 0) return h; }
+    if (a->rm_state == RM_BOUND && c.picture && !a->dirty) check_bound(a, &c, pts_us);
+    if (a->dirty || !a->c) {
+        if (start_measure(a)) return hold_au(a, &c, pts_us) < 0 ? -1 : 0;
+        if (!open_codec(a, -1)) return -1;
+    }
+    return send_au(a, a->au, c.len, pts_us, c.picture);
+}
+static int send_au(mavc *a, const uint8_t *au, size_t len, int64_t pts_us, int picture) {
     if (a->eos_sent) { AMediaCodec_flush(a->c); a->pending = a->eos_sent = a->eos_done = 0; }   // packets after the end of a stream without a seek: a new stream
     ssize_t i = input_slot(a);
     if (i < 0) { if (!a->red++) LOG("[RED] movie: %s takes no input (first case): a packet is dropped", a->name); return -1; }
     size_t cap = 0; uint8_t *b = AMediaCodec_getInputBuffer(a->c, (size_t)i, &cap);
-    if (!b || c.len > cap) { AMediaCodec_queueInputBuffer(a->c, (size_t)i, 0, 0, 0, 0); if (!a->red++) LOG("[RED] movie: AVC access unit of %zu bytes, the input buffer has %zu", c.len, cap); return -1; }
-    memcpy(b, a->au, c.len);
-    if (AMediaCodec_queueInputBuffer(a->c, (size_t)i, 0, c.len, (uint64_t)(pts_us < 0 ? 0 : pts_us), 0) != AMEDIA_OK) { if (!a->red++) LOG("[RED] movie: AVC packet not queued (first case)"); return -1; }
-    if (c.picture) a->pending++;
+    if (!b || len > cap) { AMediaCodec_queueInputBuffer(a->c, (size_t)i, 0, 0, 0, 0); if (!a->red++) LOG("[RED] movie: AVC access unit of %zu bytes, the input buffer has %zu", len, cap); return -1; }
+    memcpy(b, au, len);
+    if (AMediaCodec_queueInputBuffer(a->c, (size_t)i, 0, len, (uint64_t)(pts_us < 0 ? 0 : pts_us), 0) != AMEDIA_OK) { if (!a->red++) LOG("[RED] movie: AVC packet not queued (first case)"); return -1; }
+    if (picture) a->pending++;
     drain(a, a->nq ? 0 : 8000);
     for (int k = 0; k < 10 && a->pending > PENDING_MAX && !a->nq; k++) drain(a, 20000);
-    if (a->in_order && a->wait_misses < WAIT_MISSES_MAX && c.picture) {   // PEANUTS(upstream-candidate): this packet's picture before returning: the last packet's picture reaches the player too
+    if (a->in_order && a->wait_misses < WAIT_MISSES_MAX && picture) {   // PEANUTS(upstream-candidate): this packet's picture before returning: the last packet's picture reaches the player too
         for (int k = 0; k < 4 && a->pending > 0; k++) drain(a, 10000);
         if (a->pending > 0 && ++a->wait_misses == WAIT_MISSES_MAX) LOG("[movie] AVC: %s keeps pictures back in low latency too: packets no longer wait for theirs", a->name);
         else if (!a->pending) a->wait_misses = 0;
@@ -204,7 +283,13 @@ static void end_of_stream(mavc *a) {   // flush: every picture still inside the 
     }
     for (int k = 0; k < 50 && !a->eos_done && !a->nq; k++) drain(a, 20000);
 }
+static void drain_all(mavc *a) {   // every picture of the decoder into the queue, as far as it has room (giving the measured bound up)
+    if (!a->c || a->eos_done) return;
+    if (!a->eos_sent) { ssize_t i = input_slot(a); if (i < 0) return; AMediaCodec_queueInputBuffer(a->c, (size_t)i, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM); a->eos_sent = 1; }
+    for (int k = 0; k < 50 && !a->eos_done && a->nq < QMAX; k++) drain(a, 20000);
+}
 int mavc_take(mavc *a, int flush, uint8_t *dst, int w, int h, int64_t *pts_us) {
+    if (flush && a->rm_state == RM_HOLD) finish_measure(a, 1, NULL);   // the stream ended inside the window: every picture of it was measured
     if (a->c) drain(a, 0);
     if (!a->nq && flush) end_of_stream(a);
     if (!a->nq) return 0;

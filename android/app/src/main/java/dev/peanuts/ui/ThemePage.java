@@ -25,6 +25,7 @@ import android.widget.Toast;
 
 import dev.nxnative.android.BananaBackgroundView;
 import dev.nxnative.android.R;
+import dev.peanuts.PeanutsPrefs;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -38,8 +39,10 @@ import java.util.List;
  */
 public final class ThemePage extends Activity {
     public static final int REQUEST = 87;
-    private static final int REQ_PICTURE = 90, REQ_IMPORT = 91, REQ_EXPORT = 92;
-    private static final String TAG = "PeanutsThemes", CHANGED = "changed";
+    private static final int REQ_PICTURE = 90, REQ_IMPORT = 91, REQ_EXPORT = 92, REQ_CUSTOM = 93;
+    private static final String TAG = "PeanutsThemes", CHANGED = "changed", MODE = "mode", MODE_CUSTOM = "custom", OPEN_CUSTOM = "open_custom";
+    /** This page shows Custom's own settings (opened from its card), not the cards */
+    private boolean customPage;
 
     public static void open(Activity a) { a.startActivityForResult(new Intent(a, ThemePage.class), REQUEST); }
 
@@ -56,8 +59,15 @@ public final class ThemePage extends Activity {
         LinearLayout content = PUi.page(this, frame, 900);
         ((View) content.getParent()).setFocusable(false);
         String now = Themes.current(this);
-        boolean custom = Themes.CUSTOM.equals(now);
-        content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Theme", "The background and the colours. Games never change.", files(custom)));
+        customPage = MODE_CUSTOM.equals(getIntent().getStringExtra(MODE));
+        if (customPage) {   // Custom's page: its settings alone, nothing pushed under the cards
+            content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Custom", "Your own background, colours and parts.", files(true)));
+            customSettings(content);
+            watchFocus();
+            return;
+        }
+        content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Theme", "The background, the colours and the look of every part. Games never change.", files(false)));
+        PUi.add(content, glassRow(now), 12);
         boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(wide ? 4 : 1);   // a phone held upright: one theme a row, its picture beside its words; more themes are more rows
@@ -72,10 +82,18 @@ public final class ThemePage extends Activity {
             if (k.equals(now)) first = card;
         }
         PUi.add(content, grid, 12);
-        if (custom) customSettings(content);
-        TextView hint = PUi.small(this, "A tap uses the theme at once. Classic is the app's own look.");
+        TextView hint = PUi.small(this, "A tap uses the theme at once; Custom opens its own page. Classic is the app's own look.");
         PUi.add(content, hint, 12);
         if (first != null) first.setFocusedByDefault(true);
+        watchFocus();
+        if (getIntent().getBooleanExtra(OPEN_CUSTOM, false)) {   // Custom was just chosen: its page comes up over this one, in its look
+            getIntent().removeExtra(OPEN_CUSTOM);
+            openCustom();
+        }
+    }
+
+    /** A controller: Settings' focus frame (PadFocus, package-private) */
+    private void watchFocus() {
         try {   // a controller: Settings' focus frame (PadFocus, package-private)
             java.lang.reflect.Method m = Class.forName("dev.nxnative.android.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
             m.setAccessible(true);
@@ -91,11 +109,7 @@ public final class ThemePage extends Activity {
         Context c = this;
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(across ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(PUi.dp(c, 16));
-        bg.setColor(PUi.col(c, R.color.bn_card));
-        bg.setStroke(PUi.dp(c, 1), PUi.col(c, R.color.bn_card_stroke));
-        card.setBackground(bg);
+        card.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, PUi.col(c, R.color.bn_card), PUi.dp(c, 16), PUi.col(c, R.color.bn_card_stroke), PUi.dp(c, 1)));
         card.setClipToOutline(true);
         card.setFocusable(true);
         card.setClickable(true);
@@ -157,17 +171,45 @@ public final class ThemePage extends Activity {
         return v;
     }
 
-    /** Uses a theme: chosen for the app, then this page again in it, with a fade (Settings learns of it through the result) */
+    /** Uses a theme: chosen for the app, then this page again in it, with a fade (Settings learns of it through the result). Custom opens its own page,
+     *  also when it is the theme in use */
     private void use(String k) {
-        if (k.equals(Themes.current(this))) return;
+        boolean inUse = k.equals(Themes.current(this));
+        if (Themes.CUSTOM.equals(k)) { if (inUse) openCustom(); else again(k, true); return; }
+        if (inUse) return;
         again(k);
     }
 
+    private void openCustom() { startActivityForResult(new Intent(this, ThemePage.class).putExtra(MODE, MODE_CUSTOM), REQ_CUSTOM); }
+
+    /** The Theme page's Glass switch: the panels of every theme with a background as clear glass (ThemeParts); off for Classic and Black */
+    private View glassRow(String now) {
+        Context c = this;
+        LinearLayout card = PUi.listCard(c);
+        boolean can = Themes.bends(now);
+        PUi.Setting row = new PUi.Setting(c, "", "Glass", null).toggle(c, can && PeanutsPrefs.glassPanels(c), (b, on) -> {
+            PeanutsPrefs.glassPanels(c, on);
+            again(Themes.current(c));
+        });
+        row.value(!can ? Themes.name(now) + " has no background for glass to bend."
+                : "Panels of clear glass that bend your theme's background, a gliding focus ring and soft springs.");
+        if (!can) {
+            row.toggle.setEnabled(false);
+            row.view.setAlpha(0.6f);
+        }
+        Icons.tile((TextView) row.view.getChildAt(0), "glass");
+        card.addView(row.view);
+        return card;
+    }
+
     /** The theme put on again (a new one, or Custom's ground or accent changed) and this page made again in it */
-    private void again(String k) {
+    private void again(String k) { again(k, false); }
+
+    /** The same; openCustom: Custom's page comes up over the new page */
+    private void again(String k, boolean openCustom) {
         Themes.choose(this, k);
         BottomScreen.restyle();
-        Intent again = new Intent(getIntent()).putExtra(CHANGED, true).addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT);
+        Intent again = new Intent(getIntent()).putExtra(CHANGED, true).putExtra(OPEN_CUSTOM, openCustom).addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT);
         startActivity(again);
         finish();
         int in = Themes.id(this, "peanuts_fade_in", "anim"), out = Themes.id(this, "peanuts_fade_out", "anim");
@@ -176,7 +218,7 @@ public final class ThemePage extends Activity {
 
     // ---- Custom ----
 
-    /** Export (while Custom is in use) and import, small icons without words at the header's end. Import also takes a file that unlocks a limited theme */
+    /** Export (Custom's page) and import, small icons without words at the header's end. Import also takes a file that unlocks a limited theme */
     private View files(boolean custom) {
         LinearLayout r = PUi.row(this);
         int out = Themes.id(this, "pi_pack_out", "drawable"), in = Themes.id(this, "pi_pack_in", "drawable");
@@ -204,16 +246,14 @@ public final class ThemePage extends Activity {
 
     private void pick(Intent i, int request) {
         try { startActivityForResult(i, request); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "No app on this device can pick a file.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { Toasts.makeText(this, "No app on this device can pick a file.", Toast.LENGTH_LONG).show(); }
     }
 
     /** Custom's settings under the cards (only while Custom is in use) */
     private void customSettings(LinearLayout content) {
         Context c = this;
         boolean picture = CustomTheme.PICTURE.equals(CustomTheme.kind(c));
-        PUi.add(content, PUi.section(c, "Custom"), PUi.SECTION_GAP);
-
-        LinearLayout card = PUi.add(content, PUi.listCard(c), 6);
+        LinearLayout card = PUi.add(content, PUi.listCard(c), 12);
         card.setPadding(PUi.dp(c, 14), PUi.dp(c, 12), PUi.dp(c, 14), PUi.dp(c, 14));
         card.addView(label(c, "Background"));
         PUi.Segmented[] kind = new PUi.Segmented[1];
@@ -281,6 +321,18 @@ public final class ThemePage extends Activity {
         String[] names = {"Charcoal", "Midnight", "Forest", "Light"};
         int g = java.util.Arrays.asList(CustomTheme.GROUNDS).indexOf(CustomTheme.ground(c));
         PUi.add(card, new PUi.Segmented(c, names, g, i -> { CustomTheme.ground(c, CustomTheme.GROUNDS[i]); again(Themes.CUSTOM); }), 8);
+
+        // its parts (ThemeParts): what the panels are made of, their corners, and how the controller's place shows
+        card.addView(label(c, "Panels"), topGap(c, 16));
+        PUi.add(card, PUi.small(c, "Frosted and glass panels also round the buttons and move with a soft spring. Glass shows your background through them; the Theme page's Glass switch gives it to Custom too."), 4);
+        PUi.add(card, new PUi.Segmented(c, new String[] {"Solid", "Frosted", "Glass"}, java.util.Arrays.asList(CustomTheme.PANELS).indexOf(CustomTheme.panels(c)),
+                i -> { CustomTheme.panels(c, CustomTheme.PANELS[i]); again(Themes.CUSTOM); }), 8);
+        card.addView(label(c, "Corners"), topGap(c, 16));
+        PUi.add(card, new PUi.Segmented(c, new String[] {"Standard", "Round", "Square"}, java.util.Arrays.asList(CustomTheme.CORNERS).indexOf(CustomTheme.corners(c)),
+                i -> { CustomTheme.corners(c, CustomTheme.CORNERS[i]); again(Themes.CUSTOM); }), 8);
+        card.addView(label(c, "Controller focus"), topGap(c, 16));
+        PUi.add(card, new PUi.Segmented(c, new String[] {"Frame", "Gliding ring"}, java.util.Arrays.asList(CustomTheme.FOCUSES).indexOf(CustomTheme.focus(c)),
+                i -> { CustomTheme.focus(c, CustomTheme.FOCUSES[i]); again(Themes.CUSTOM); }), 8);
     }
 
     private void pickAccent(String a) {
@@ -335,6 +387,7 @@ public final class ThemePage extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == REQ_CUSTOM) { if (result == RESULT_OK && !isFinishing()) again(Themes.current(this)); return; }   // Custom changed: this page in its look
         if (request != REQ_PICTURE && request != REQ_IMPORT && request != REQ_EXPORT) return;
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
         if (uri == null) return;
@@ -373,7 +426,7 @@ public final class ThemePage extends Activity {
             boolean changed = ok && request != REQ_EXPORT;
             String say = done, now = unlocked != null ? unlocked : Themes.CUSTOM;
             runOnUiThread(() -> {
-                if (say != null) Toast.makeText(app, say, Toast.LENGTH_LONG).show();
+                if (say != null) Toasts.makeText(app, say, Toast.LENGTH_LONG).show();
                 if (changed && !isFinishing()) again(now);
             });
         }, "peanuts-custom").start();
@@ -385,6 +438,7 @@ public final class ThemePage extends Activity {
         private final int bg, tint, text, accent, banana;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Drawable peanut;
+        private final boolean glass;
 
         Preview(Context c, String k) {
             super(c);
@@ -399,6 +453,7 @@ public final class ThemePage extends Activity {
             accent = r.getColor(R.color.bn_accent, th);
             banana = r.getColor(R.color.bn_banana, th);
             peanut = Themes.CLASSIC.equals(k) ? c.getDrawable(R.drawable.ic_banana) : null;
+            glass = ThemeParts.lookOf(c, k).of(ThemeParts.Part.CARD) == ThemeParts.Material.GLASS;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             Backdrop.watch(this);   // Game art's picture arrives after the first draw
         }
@@ -423,8 +478,15 @@ public final class ThemePage extends Activity {
             c.drawRoundRect(new RectF(10 * u, 21 * u, 26 * u, 23 * u), u, u, p);
             for (int i = 0; i < 3; i++) {
                 RectF r = new RectF((10 + i * 40) * u, 32 * u, (44 + i * 40) * u, 66 * u);
-                p.setColor(tint);
+                p.setColor(glass ? 0x33FFFFFF : tint);   // glass: the field shows through, a lit rim round it
                 c.drawRoundRect(r, 7 * u, 7 * u, p);
+                if (glass) {
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(u);
+                    p.setColor(0x99FFFFFF);
+                    c.drawRoundRect(r, 7 * u, 7 * u, p);
+                    p.setStyle(Paint.Style.FILL);
+                }
                 if (i == 0) {
                     p.setStyle(Paint.Style.STROKE);
                     p.setStrokeWidth(2 * u);

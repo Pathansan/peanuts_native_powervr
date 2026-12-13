@@ -34,6 +34,17 @@ static void flip(const char *p, uint64_t at) {   // one byte of a file inverted 
     size_t n; uint8_t *b = slurp(p, &n); if (!b || at >= n) abort(); b[at] ^= 0xFF; fx_write(p, b, n); free(b);
 }
 static void cut(const char *p, size_t drop) { size_t n; uint8_t *b = slurp(p, &n); if (!b || drop >= n) abort(); fx_write(p, b, n - drop); free(b); }
+// PEANUTS (#1408): a PFS0's entry named *suffix: its table row (offset @0, size @8) → the row's place in the file; *at, where its bytes start
+static size_t pfs0_row(const uint8_t *f, size_t n, const char *suffix, uint64_t *at) {
+    uint32_t ne, ss; memcpy(&ne, f + 4, 4); memcpy(&ss, f + 8, 4);
+    size_t names = 0x10 + 0x18 * (size_t)ne, data = names + ss;
+    for (uint32_t i = 0; i < ne && data <= n; i++) {
+        size_t row = 0x10 + 0x18 * (size_t)i; uint32_t no; uint64_t off; memcpy(&no, f + row + 0x10, 4); memcpy(&off, f + row, 8);
+        const char *nm = (const char *)f + names + no; size_t l = strlen(nm), sl = strlen(suffix);
+        if (l >= sl && !strcmp(nm + l - sl, suffix)) { *at = data + off; return row; }
+    }
+    abort();
+}
 static int rm_tree(const char *p) {
     DIR *d = opendir(p); if (!d) return unlink(p);
     struct dirent *e; char q[1200];
@@ -151,6 +162,18 @@ int main(void) {
     copy_file(g.upd, up);
     { size_t n; uint8_t *f = slurp(up, &n); uint64_t s; memcpy(&s, f + 0x18, 8); s -= 0x200; memcpy(f + 0x18, &s, 8); fx_write(up, f, n); free(f); }
     { const char *e[] = { what_upd, "its title's metadata says", NULL }; refused("an update whose container entry is shorter than its NCA", in, 2, TID, e); }
+    // PEANUTS (#1408): the meta NCA's entry longer than the NCA, past the file's end (a US DLC's, 10816 bytes past it): the NCA's own header gives its size,
+    // and its bytes hash to its name, so the import goes through. With a byte of it changed it cannot be shown whole, and is a cut-off file as before
+    copy_file(g.upd, up);
+    { size_t n; uint8_t *f = slurp(up, &n); uint64_t at, s; size_t row = pfs0_row(f, n, ".cnmt.nca", &at); s = n - at + 0x2A40; memcpy(f + row + 8, &s, 8); fx_write(up, f, n); free(f); }
+    good("an update whose meta NCA's container entry runs past the file's end, the NCA whole", in, 2, TID);
+    { size_t n; uint8_t *f = slurp(up, &n); uint64_t at, hs; pfs0_row(f, n, ".cnmt.nca", &at); free(f);
+      NxContainer mc; NxTitle *mt = NULL; int k = 0; NxNca m; NxEntry me; memset(&me, 0, sizeof me);
+      if (nx_container_open(&mc, up) || nx_container_titles(&mc, &mt, &k) || !k) abort();
+      me = *mt[0].meta; if (nx_nca_open(&m, &mc, &me)) abort(); hs = m.size; nx_nca_close(&m); free(mt); nx_container_close(&mc);
+      CHECK(hs < me.size && at + hs <= n, "  its NCA is taken at its own size (%llu bytes, the entry says %llu)", (unsigned long long)hs, (unsigned long long)me.size);
+      flip(up, at + hs - 1); }
+    { const char *e[] = { "update.nsp: ", " lies outside its file (", "the file is cut off", NULL }; refused("  the same with a byte of its meta NCA changed", in, 2, TID, e); }
     // a byte of a base file the update keeps as it was: read through the update's patch, and named as the base's
     int kept = -1; for (int i = 11; i < g.nbf; i++) if (i % 4 >= 2 && g.bf[i].size > 4096) { kept = i; break; }
     if (kept < 0) abort();

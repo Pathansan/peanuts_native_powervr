@@ -52,14 +52,14 @@ Build with `scripts/build_ipa_from_nsp.py <dump folder> --platform mac`; its fin
 
 ## Found on this game
 
-- SDK 11.4.3's instance of [the SDK's address-region node area](../../../docs/reference/memory.md#the-sdks-address-region-node-area), with the cut keyed by the shared SDK build ID.
-- Legacy kernels held directly in [Unity ComputeShader objects](../../../docs/reference/shaders.md#unity-computeshader-objects).
-- [VP8 decoding through libvpx](../../../docs/reference/movies.md#vp8-uses-the-same-libvpx-worker-and-output-paths).
-- [Zero initialization of depth and stencil textures](../../../docs/reference/rendering.md#new-textures-start-as-zero).
-- [AudioOut stop releases pending buffers](../../../docs/reference/audio.md#stopping-an-audioout-releases-its-pending-buffers), reported on 1.0.0 in PR #190.
-- [Unity's integer target frame rate](../../../docs/reference/frame-rate.md#unitys-integer-target-frame-rate).
+- SDK 11.4.3's instance of [the SDK's address-region node area](../../../peanuts-docs/reference/memory.md#the-sdks-address-region-node-area), with the cut keyed by the shared SDK build ID.
+- Legacy kernels held directly in [Unity ComputeShader objects](../../../peanuts-docs/reference/shaders.md#unity-computeshader-objects).
+- [VP8 decoding through libvpx](../../../peanuts-docs/reference/movies.md#vp8-uses-the-same-libvpx-worker-and-output-paths).
+- [Zero initialization of depth and stencil textures](../../../peanuts-docs/reference/rendering.md#new-textures-start-as-zero).
+- [AudioOut stop releases pending buffers](../../../peanuts-docs/reference/audio.md#stopping-an-audioout-releases-its-pending-buffers), reported on 1.0.0 in PR #190.
+- [Unity's integer target frame rate](../../../peanuts-docs/reference/frame-rate.md#unitys-integer-target-frame-rate).
 
-- [Reviewed community FPS timing plans on Android](../../../docs/reference/frame-rate.md#reviewed-community-fps-timing-plans-on-android): exact-build clock and activity corrections, including Game owned and supported target bounds.
+- [Reviewed community FPS timing plans on Android](../../../peanuts-docs/reference/frame-rate.md#reviewed-community-fps-timing-plans-on-android): exact-build clock and activity corrections, including Game owned and supported target bounds.
 
 ## Open
 
@@ -83,8 +83,15 @@ Source: [Fl4sh9174 Switch emulator mods](https://github.com/Fl4sh9174/Switch-Emu
 <!-- PEANUTS begin: picture shapes -->
 ## Picture shapes (Android)
 
-**Untested.** Game settings › Display offers **Fill the screen** on 1.3.0 through 1 `aspect_plan` row that nobody has seen on a device (`aspect_plan_untested 1`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
+**Untested.** Game settings › Display offers **Fill the screen** on 1.3.0 through 1 `aspect_plan` row that nobody has seen on a device (the game is not in `peanuts/aspect-tested.tsv`, and the Fill choice says so). They are every place this build's main has the packed 1920x1080 sizes in code and the 16/9 float words, from a scan of the code on 2026-11-21 with each expected word read on the pack; no community patch stands behind them. With Fill the 3D view may follow the screen, the HUD and menus may not, or the game may draw wrongly or not start. Fit and Stretch are unchanged. Open: every screen, at any shape.
 
 <!-- PEANUTS end -->
 
-- <!-- PEANUTS --> The [targeted shader split](../../../android/SHADERS.md#targeted-split) uses [12 observed RomFS files](shader_files.tsv) out of 18,022 on 1.3.0. A full split took 12.9 s and the targeted one 2.8 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.
+- <!-- PEANUTS --> The [targeted shader split](../../../peanuts-docs/development/android/SHADERS.md#targeted-split) uses [12 observed RomFS files](shader_files.tsv) out of 18,022 on 1.3.0. A full split took 12.9 s and the targeted one 2.8 s on a PC; the targeted tables match the full scan's and the profile's byte for byte.
+
+## Engine frame-limit row (`fps_lock`)
+
+`fps_lock 94ceae325c205c4b9d6f7235552f28fd fps_i32 @0x4afc868` (1.3.0; until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): Unity's `Application.targetFrameRate`. Its icall
+registration (`main+0xe34e60`) resolves to `main+0xdc8e70` → `+0x5fa640`, which stores w0 at `main+0x4afc868`; the getter at `+0x5fa630` reads the same int32. The game sets 30 when
+entering the field; display pacing alone does not remove that cap. The reviewed `fps_memory` row writes the same field at the frame limit when the launcher passes it (`DM_FPSLOCKER`); the
+host then applies those rows, not this one, which still tells presentation and the launcher that the engine follows the cap.

@@ -2,11 +2,11 @@
 
 <!-- PEANUTS: a Peanuts Native profile and note (Banana Native has none for this title). -->
 
-Base game (`v0`, 1.0.0), SDK 17.5.6. BlueTwelve Studio's **Unreal Engine 4** game on **NVN**, with Bink 2 (`subsdk0`, `NintendoSDK_movie`). Modules `main`, `subsdk0` and `sdk`. `ue_malloc.py` and `ue_region.py` handle Unreal Engine 4's allocator and virtual address region automatically; [`patches.py`](patches.py) and `fps_target 60` in [`game.tsv`](game.tsv) unlock 60 fps.
+Base game (`v0`, 1.0.0), SDK 17.5.6. BlueTwelve Studio's **Unreal Engine 4** game on **NVN**, with Bink 2 (`subsdk0`, `NintendoSDK_movie`). Modules `main`, `subsdk0` and `sdk`. `ue_malloc.py` and `ue_region.py` handle Unreal Engine 4's allocator and virtual address region automatically; [`patches.tsv`](patches.tsv) and `fps_target 60` in [`game.tsv`](game.tsv) unlock 60 fps.
 
 ## Frame rate
 
-- **Current:** 60 fps (30 on the Switch). The game caps itself at 30 twice: `DefaultEngine.ini` sets `bUseFixedFrameRate=True` and `FixedFrameRate=30.0`, and `BaseSwitchDeviceProfiles.ini` sets `rhi.syncinterval=2`. [`patches.py`](patches.py) renames the `bUseFixedFrameRate` INI lookup key in `main` so `bUseFixedFrameRate` stays at its `false` default, and `fps_target 60` (`hle_fpslock.c`) writes `60` into `t.MaxFPS` and `1` into `rhi.SyncInterval`.
+- **Current:** 60 fps (30 on the Switch). The game caps itself at 30 twice: `DefaultEngine.ini` sets `bUseFixedFrameRate=True` and `FixedFrameRate=30.0`, and `BaseSwitchDeviceProfiles.ini` sets `rhi.syncinterval=2`. [`patches.tsv`](patches.tsv) renames the `bUseFixedFrameRate` INI lookup key in `main` so `bUseFixedFrameRate` stays at its `false` default, and `fps_target 60` (`hle_fpslock.c`) writes `60` into `t.MaxFPS` and `1` into `rhi.SyncInterval`.
 
 ## Android bring-up (`2026-11-22`)
 

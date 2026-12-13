@@ -1,6 +1,7 @@
 """A game with several registered builds (Mario Kart World 1.0.0 and 1.8.0: the same game, another module set and another RomFS) packs from a dump of either:
 scripts/pack_android.py dump_modules takes the modules of the build row a dump matches, and optional_keys reads a profile's shader_optional.tsv, the shader keys only some builds have."""
 import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,8 @@ REPO = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location('pack_android', REPO / 'scripts/pack_android.py')
 assert spec is not None and spec.loader is not None   # PEANUTS(upstream-candidate): required fixture loader.
 pa: Any = importlib.util.module_from_spec(spec); spec.loader.exec_module(pa)
+sys.path.insert(0, str(REPO / 'dm/tools'))
+import nso_match   # noqa: E402
 
 A, B, C, D = ('%032x' % n for n in (1, 2, 3, 4))   # build IDs
 
@@ -283,11 +286,7 @@ class SparkingZeroBuilds(unittest.TestCase):
             self.assertEqual(pa.unregistered(g, ids), {})
         self.assertEqual(set(pa.unregistered(g, {'main': D})), {'main'})
 
-        patch_spec = importlib.util.spec_from_file_location('sparking_zero_patches', g.table('patches.py'))
-        assert patch_spec is not None and patch_spec.loader is not None
-        patches = importlib.util.module_from_spec(patch_spec)
-        patch_spec.loader.exec_module(patches)
-        self.assertEqual(set(patches.CUTS), {builds['v0']['main']})
+        self.assertEqual(set(nso_match.read_patch_table(str(g.table('patches.tsv')))['CUTS']), {builds['v0']['main']})   # its cuts, as data rows
 
     def test_each_version_only_omits_the_other_versions_keys(self):
         g = pa.game.load('010035F022078000')

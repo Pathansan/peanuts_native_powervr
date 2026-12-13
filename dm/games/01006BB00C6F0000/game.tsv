@@ -13,6 +13,8 @@ program_id	01006BB00C6F0000
 name	The Legend of Zelda: Link's Awakening
 ipa	ZeldaLinksAwakening.ipa
 app_category	public.app-category.adventure-games
+# Console mode: handheld by default although the game starts docked: its 1920x1080 frame took the AYN Thor GPU 15 ms at the 90th percentile and play dipped to 50 fps; handheld holds 60
+screen_mode	always	Docked is 1080p and dips below 60 fps on some devices.
 
 # ---- Versions ----
 # only the merged 1.1.0 copy is extracted; the base game's own build IDs are added when needed
@@ -37,18 +39,18 @@ shader_groups	/region_common/shader/=shader /region_common/effect/=effect /ui/=l
 shader_note	Link's Awakening shaders
 # the NVN depth mode the game sets (nvnDeviceSetDepthMode near = 0): the pipeline archive made offline holds the main0_z vertex entries (dm/gfx/tools/pso_offline.py)
 depth_mode	zero
-# PEANUTS: hold the frame controller at 60 (hle_fpslock.c EXTRA_VSYNCS_U8 row)
+# PEANUTS: hold the frame controller at 60 (the fps_lock row below)
 fps_target	60
+# fps_lock <main build> <kind> <place> <copies> <scale> <name>: an engine frame limit the host sets to the frame rate cap (hle_fpslock.c; README.md, Engine frame-limit row)
+fps_lock	909e904af78ac1b8deefe97ab2ccdb51	extra_vsyncs_u8	0x1c97188/0x4e2	1	0	Grezzo frame controller extra vsyncs
 
 # PEANUTS: keep the original timing; the experimental 120 fps mode was broken in gameplay.
 fps_limit	60
-fps_limit_max	60
 fps_modes	30,60
 # PEANUTS begin: picture shapes, untested candidates (aspect_plan, dm/host/aspect_plan.h): Game settings > Display > Fill
 # NOT SEEN ON A DEVICE. Every place the 1.1.0 pack's main has the packed 1920x1080 sizes in code and the 16/9 float words (a scan of the code on 2026-11-21, no community patch behind them):
 # the 3D view may follow the screen, the 2D layer may not, or the game may draw wrongly or not start with Fill. Fit is unchanged. Take out the
-# rows that prove wrong, and aspect_plan_untested once a device has shown the rest right (the note says what was seen).
-aspect_plan_untested	1
+# rows that prove wrong, and list the game in peanuts/aspect-tested.tsv once a device has shown the rest right (the note says what was seen).
 aspect_plan	909e904af78ac1b8deefe97ab2ccdb51	width_movz	m0x1019820	08f080d2
 aspect_plan	909e904af78ac1b8deefe97ab2ccdb51	width_movz	m0x101dbe0	08f080d2
 aspect_plan	909e904af78ac1b8deefe97ab2ccdb51	ratio_f32	m0x16afba4	398ee33f

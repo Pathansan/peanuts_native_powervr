@@ -1,4 +1,4 @@
-// Image memory: small images share 64 MiB blocks instead of a VkDeviceMemory each (android/PORTING.md, NVN → Vulkan replay, Textures).
+// Image memory: small images share 64 MiB blocks instead of a VkDeviceMemory each (peanuts-docs/development/android/PORTING.md, NVN → Vulkan replay, Textures).
 // Every image had a dedicated allocation of its own. Beside the placed pool segments (vka_mem.c) that runs into the device's maxMemoryAllocationCount: Mario Kart World's
 // image allocations all failed from about 2,300 images on (beside 1,732 segments, "-2; 262 MiB in images", small images too), and Donkey Kong Bananza keeps about 7,200.
 // The count problem is thousands of small images, so only an image under VKA_IMEM_MAX (4 MiB) whose memory requirements neither require nor prefer a dedicated allocation
@@ -14,6 +14,7 @@
 #include "vka.h"
 #include "vka_extents.h"
 #include "vka_zshare.h"
+#include "vka_imgfam.h"   // image families (vka_imem_bind_fam)
 #include <stdlib.h>
 
 #define UNIT 256ull
@@ -115,13 +116,79 @@ VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequiremen
     m->dm = dm; m->size = mr->size; m->z = 1;
     return VK_SUCCESS;
 }
-uint64_t vka_imem_zbytes(void) { uint64_t b; pthread_mutex_lock(&g_imu); vkz_stats(&Z, NULL, NULL, &b, NULL); pthread_mutex_unlock(&g_imu); return b; }
-uint64_t vka_imem_zbytes_nolock(void) { uint64_t b = 0; for (int i = 0; i < Z.n; i++) b += Z.e[i].size; return b; }   // (a log line's value, read without the lock)
+// Image families (vka_imgfam.h; vka_tex.c img_create_, DM_VK_IMG_FAMILY): the image is bound at offset 0 of an allocation of its family key that holds mr->size bytes,
+// or of a new one of cap bytes (cap >= mr->size: the family's largest declared description). *fresh: 1 when this call made it; *grew: the bytes this call allocated (the
+// caller's vka_mem_grew). The allocation is zeroed whole at the first use of any of its images (vka_imem_fam_use), through a buffer over it made here.
+// VK_SUCCESS, or the Vulkan error with nothing bound (the caller binds the image as before). An image the driver requires a dedicated allocation for is refused, as for
+// zero-shared memory, and so is one whose key has no room in the table (decided before anything is allocated)
+static vkif_heaps F;
+static uint64_t g_fam_images, g_fam_saved, g_fam_zeroed, g_fam_own;   // (under g_imu) images bound to a family allocation they did not make and the bytes they would have taken; allocations zeroed whole; images cleared over their own extent
+VkResult vka_imem_bind_fam(VkImage img, uint32_t type, const VkMemoryRequirements *mr, uint64_t cap, const void *key, uint32_t klen, vka_imem *m, int *fresh, uint64_t *grew) {
+    memset(m, 0, sizeof *m); *fresh = 0; *grew = 0;
+    if (klen > VKIF_KEY) return VK_ERROR_FEATURE_NOT_PRESENT;
+    if (vk.vkGetImageMemoryRequirements2) {
+        VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+        VkMemoryRequirements2 r2 = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dr};
+        VkImageMemoryRequirementsInfo2 ri = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, NULL, img};
+        vk.vkGetImageMemoryRequirements2(V.dev, &ri, &r2);
+        if (dr.requiresDedicatedAllocation) return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    pthread_mutex_lock(&g_imu);
+    int i; uint64_t size; int plan = vkif_bind_plan(&F, key, klen, mr->size, cap, &i, &size);
+    VkDeviceMemory dm = plan == VKIF_JOIN ? (VkDeviceMemory)(uintptr_t)F.e[i].h : VK_NULL_HANDLE;
+    pthread_mutex_unlock(&g_imu);
+    if (plan == VKIF_FULL) return VK_ERROR_FEATURE_NOT_PRESENT;   // (the image's own memory, as before)
+    VkResult r;
+    if (plan == VKIF_NEW) {   // the family's first image, or larger than its allocations (callers hold vka_tex.c's table lock, so no other image of the key comes meanwhile)
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = size, .memoryTypeIndex = type};
+        if ((r = vk.vkAllocateMemory(V.dev, &ai, NULL, &dm))) return r;
+        if ((r = vk.vkBindImageMemory(V.dev, img, dm, 0))) { vk.vkFreeMemory(V.dev, dm, NULL); return r; }
+        // the buffer the allocation is zeroed through at its first use (none: each image is cleared over its own extent where it reaches past the bytes cleared)
+        VkBuffer zb = VK_NULL_HANDLE;
+        VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size & ~3ull, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+        if (bi.size && !vk.vkCreateBuffer(V.dev, &bi, NULL, &zb)) {
+            VkMemoryRequirements br; vk.vkGetBufferMemoryRequirements(V.dev, zb, &br);
+            if (!(br.memoryTypeBits >> type & 1) || br.size > size || vk.vkBindBufferMemory(V.dev, zb, dm, 0)) { vk.vkDestroyBuffer(V.dev, zb, NULL); zb = VK_NULL_HANDLE; }
+        } else zb = VK_NULL_HANDLE;
+        pthread_mutex_lock(&g_imu); int k = vkif_heap_add(&F, key, klen, (uint64_t)(uintptr_t)dm, size); if (k >= 0) F.e[k].zb = (uint64_t)(uintptr_t)zb;
+        if (k < 0) { S.ded++; S.ded_bytes += size; }   // (cannot happen: the plan saw room) the allocation is this image's own, counted as dedicated
+        pthread_mutex_unlock(&g_imu);
+        *grew = size;
+        if (k < 0) { if (zb) vk.vkDestroyBuffer(V.dev, zb, NULL); m->dm = dm; m->size = size; return VK_SUCCESS; }
+        *fresh = 1;
+    } else if ((r = vk.vkBindImageMemory(V.dev, img, dm, 0))) {
+        pthread_mutex_lock(&g_imu); vkif_bind_fail(&F, (uint64_t)(uintptr_t)dm); pthread_mutex_unlock(&g_imu);
+        return r;
+    } else { pthread_mutex_lock(&g_imu); g_fam_images++; g_fam_saved += mr->size; pthread_mutex_unlock(&g_imu); }
+    m->dm = dm; m->size = mr->size; m->fam = 1;
+    return VK_SUCCESS;
+}
+// A family image's first use (vka_tex.c img_first_use): VKIF_USE_ALL with the buffer and bytes to zero (the whole allocation), VKIF_USE_OWN or VKIF_USE_KEEP
+int vka_imem_fam_use(const vka_imem *m, VkBuffer *zb, uint64_t *zn) {
+    *zb = VK_NULL_HANDLE; *zn = 0;
+    pthread_mutex_lock(&g_imu);
+    int i = vkif_heap_at(&F, (uint64_t)(uintptr_t)m->dm), u;
+    uint64_t b = i >= 0 ? F.e[i].zb : 0;
+    u = vkif_heap_use(&F, (uint64_t)(uintptr_t)m->dm, m->size, b != 0);
+    if (u == VKIF_USE_ALL) { *zb = (VkBuffer)(uintptr_t)b; *zn = F.e[i].size & ~3ull; g_fam_zeroed++; }
+    else if (u == VKIF_USE_OWN) g_fam_own++;
+    pthread_mutex_unlock(&g_imu);
+    return u;
+}
+// bytes of the zero-shared and family allocations (each counted once, not by its images)
+uint64_t vka_imem_zbytes(void) { uint64_t b; pthread_mutex_lock(&g_imu); vkz_stats(&Z, NULL, NULL, &b, NULL); b += F.bytes; pthread_mutex_unlock(&g_imu); return b; }
+uint64_t vka_imem_zbytes_nolock(void) { uint64_t b = F.bytes; for (int i = 0; i < Z.n; i++) b += Z.e[i].size; return b; }   // (a log line's value, read without the lock)
 void vka_imem_zowned(void) { pthread_mutex_lock(&g_imu); vkz_note_own(&Z); pthread_mutex_unlock(&g_imu); }
 
 // The memory back (after vkDestroyImage of the image bound to it, once the GPU is done with it)
 void vka_imem_free(vka_imem *m) {
     if (!m->dm) return;
+    if (m->fam) {   // a family allocation (vka_imem_bind_fam): freed with its last image
+        uint64_t zb; pthread_mutex_lock(&g_imu); int last = vkif_heap_unref(&F, (uint64_t)(uintptr_t)m->dm, &zb); pthread_mutex_unlock(&g_imu);
+        if (last < 0) VRED_ONCE("family image memory given back twice or never taken (left as it is)");
+        if (last == 1) { if (zb) vk.vkDestroyBuffer(V.dev, (VkBuffer)(uintptr_t)zb, NULL); vk.vkFreeMemory(V.dev, m->dm, NULL); }
+        memset(m, 0, sizeof *m); return;
+    }
     if (m->z) {   // a zero-shared allocation: freed with its last image
         pthread_mutex_lock(&g_imu); int last = vkz_unref(&Z, (uint64_t)(uintptr_t)m->dm); pthread_mutex_unlock(&g_imu);
         if (last < 0) VRED_ONCE("zero-shared image memory given back twice or never taken (left as it is)");
@@ -160,7 +227,10 @@ void vka_imem_stats(char *o, size_t n) {
     if (S.fail) { size_t l = strlen(o); snprintf(o + l, n - l, "; %llu block allocations failed (those images dedicated)", (unsigned long long)S.fail); }
     if (Z.made) { uint64_t zi, za, zb, zs; vkz_stats(&Z, &zi, &za, &zb, &zs); size_t l = strlen(o);
         snprintf(o + l, n - l, "; zero-shared: %llu images in %llu allocations (%.0f MiB, %.0f MiB saved), %llu made their own", (unsigned long long)zi, (unsigned long long)za, zb / 1048576.0, zs / 1048576.0, (unsigned long long)Z.owned); }
+    if (F.n || g_fam_images) { size_t l = strlen(o);   // image families (DM_VK_IMG_FAMILY): the A/B's figures
+        snprintf(o + l, n - l, "; image families: %d allocations (%.0f MiB), %llu images bound to one they did not make (%.0f MiB they would have taken), %llu allocations zeroed whole, %llu images cleared over their own extent", F.n, F.bytes / 1048576.0,
+                 (unsigned long long)g_fam_images, g_fam_saved / 1048576.0, (unsigned long long)g_fam_zeroed, (unsigned long long)g_fam_own); }
     pthread_mutex_unlock(&g_imu);
 }
-uint64_t vka_imem_allocations(void) { pthread_mutex_lock(&g_imu); uint64_t c = S.blocks + S.ded + (uint64_t)Z.n; pthread_mutex_unlock(&g_imu); return c; }
+uint64_t vka_imem_allocations(void) { pthread_mutex_lock(&g_imu); uint64_t c = S.blocks + S.ded + (uint64_t)Z.n + (uint64_t)F.n; pthread_mutex_unlock(&g_imu); return c; }
 #endif

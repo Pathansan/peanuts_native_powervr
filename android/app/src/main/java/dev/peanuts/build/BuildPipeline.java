@@ -456,9 +456,77 @@ public final class BuildPipeline {
         release(c);
     }
 
+    /**
+     * The title IDs of the other programs of a game this app has profiles for ("" for none): SONIC X SHADOW GENERATIONS' Sonic Generations is its program 1.
+     * Such a game is never played from its NSP/XCI directly, which reads program 0 only: its build imports one .nup for all of them (BuildService.directTakes, #2603)
+     */
+    public static String otherPrograms(String titleId) { return Upstream.otherPrograms(titleId); }
+
     /** Whether a built game's pack fits this app as it is, as its build would find (Build all that need it); off the main thread: it reads the pack and the game's code */
     public static boolean upToDate(Context c, File game, String titleId, File packDir) {
         return new Prepare(c).upToDate(packDir, game, titleId);
+    }
+
+    private static PackFits fits;
+
+    private static synchronized PackFits fits(Context c) {
+        if (fits == null) fits = new PackFits(new File(c.getApplicationContext().getFilesDir(), "pack-fits.tsv"));
+        return fits;
+    }
+
+    /**
+     * What {@link #upToDate} reads, by path, size and time (PackFits): this APK (version, install time, commit, rewriter and shader chain), the pack folder's
+     * files, the game file, the game's build job (and the packer's last job when it is of this pack), the game's build kit and whether a newer one asks for a
+     * build (Kits.fix). null when it cannot be told: nothing is kept then
+     */
+    static String fitsStamp(Context c, File game, String titleId, File packDir) {
+        try {
+            android.content.pm.PackageInfo i = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            List<String> parts = new java.util.ArrayList<>();
+            parts.add("app " + i.versionName + " " + i.getLongVersionCode() + " " + i.lastUpdateTime + " " + dev.nxnative.android.BuildConfig.NX_COMMIT + " "
+                    + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + " " + dev.nxnative.android.BuildConfig.NX_REWRITER);
+            parts.add(titleId + " " + packDir.getAbsolutePath());
+            String pack = PackFits.tree(packDir, 3, 20000, java.util.Collections.emptySet()), g = PackFits.game(game);
+            if (pack == null || g == null) return null;
+            parts.add(pack);
+            parts.add(g);
+            parts.add(PackFits.file(Upstream.jobFileOf(Upstream.workOf(game, titleId))));
+            File rem = Upstream.jobRemembered(c);   // PackCheck.rewriting looks at it too: only when it is of this pack
+            boolean mine;
+            try { mine = rem != null && rem.isFile() && packDir.getAbsolutePath().equals(Upstream.jobPack(Upstream.jobRead(rem)).getAbsolutePath()); }
+            catch (ReflectiveOperationException | RuntimeException e) { mine = false; }   // a job that does not read rewrites nothing (PackCheck.rewriting)
+            if (mine) parts.add("job " + PackFits.file(rem));
+            parts.add("kits " + Kits.remote() + " " + Kits.fix(c, titleId, packDir) + " " + PackFits.file(Kits.kit(c, titleId)));
+            return PackFits.digest(parts);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** {@link #upToDate}'s answer kept from an earlier check (this or an earlier start) for the pack as it is now, null when none (only file times are read) */
+    public static Boolean fitsKnown(Context c, File game, String titleId, File packDir) {
+        return fits(c).get(packDir.getPath(), fitsStamp(c, game, titleId, packDir));
+    }
+
+    /**
+     * {@link #upToDate}, kept across starts (PackFits): a pack, game, kit and APK as they were at the last check are not read again. Off the main thread.
+     * The answer is kept only when nothing changed while it was read
+     */
+    public static boolean upToDateKept(Context c, File game, String titleId, File packDir) {
+        String st = fitsStamp(c, game, titleId, packDir);
+        Boolean k = fits(c).get(packDir.getPath(), st);
+        if (k != null) return k;
+        boolean r = upToDate(c, game, titleId, packDir);
+        if (st != null && st.equals(fitsStamp(c, game, titleId, packDir))) fits(c).put(packDir.getPath(), st, r);
+        return r;
+    }
+
+    /** Forgets the kept answers of these packs (their build began or ended); off the main thread when one was kept */
+    public static void forgetFits(Context c, java.util.Collection<String> packDirs) {
+        if (packDirs.isEmpty()) return;
+        List<String> ds = new java.util.ArrayList<>(packDirs);
+        PackFits f = fits(c);
+        new Thread(() -> { for (String d : ds) f.forget(d); }, "peanuts-pack-fits").start();
     }
 
     /** Whether the queue is paused (it keeps its games and starts none until Resume) */

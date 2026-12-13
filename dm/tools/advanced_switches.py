@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The player-facing side of every switch: docs/advanced_settings.tsv, one row for each row of docs/env_switches.tsv (the launcher's Settings > Advanced page and each game's
+"""The player-facing side of every switch: peanuts-docs/reference/advanced_settings.tsv, one row for each row of peanuts-docs/reference/env_switches.tsv (the launcher's Settings > Advanced page and each game's
 Advanced section read it from the APK's assets; build.gradle copies it).
   advanced_switches.py           write the table: a new switch gets a row with tier `developer` (`internal` for a test or numbered family) that whoever adds the switch corrects; a
                                  switch that env_switches.tsv no longer lists loses its row
@@ -7,7 +7,7 @@ Advanced section read it from the APK's assets; build.gradle copies it).
 
 Columns (tab separated, '#' lines and empty lines skipped, the first other line is the header):
   name       the switch, as in env_switches.tsv
-  tier       friendly (main groups, named in wiki/Settings-Advanced.md) | advanced (shown, collapsed) | developer (raw name and env_switches.tsv's meaning, behind "Show developer
+  tier       friendly (main groups, named in peanuts-docs/players/Settings-Advanced.md) | advanced (shown, collapsed) | developer (raw name and env_switches.tsv's meaning, behind "Show developer
              options") | internal (never shown; `reason` says why)
   area       Graphics | Performance | Memory | Input | Audio | Packing | Game | Diagnostics
   label      the plain name (<= 32 chars, ASCII); required for friendly and advanced
@@ -28,15 +28,15 @@ import re
 import sys
 
 REPO = Path(__file__).resolve().parents[2]
-ENV = REPO / 'docs/env_switches.tsv'
-TABLE = REPO / 'docs/advanced_settings.tsv'
+ENV = REPO / 'peanuts-docs/reference/env_switches.tsv'
+TABLE = REPO / 'peanuts-docs/reference/advanced_settings.tsv'
 COLS = ['name', 'tier', 'area', 'label', 'try_if', 'type', 'choices', 'default', 'scope', 'warn', 'owner', 'profile_key', 'games', 'fixes', 'reason']
 TIERS = ('friendly', 'advanced', 'developer', 'internal')
 AREAS = ('Graphics', 'Performance', 'Memory', 'Input', 'Audio', 'Packing', 'Game', 'Diagnostics')
 TYPES = ('toggle', 'choice', 'number', 'text')
 SCOPES = ('global', 'game', 'both')
 HEAD = '\t'.join(COLS) + '\n'
-HEADER_NOTE = ('# One row for each row of docs/env_switches.tsv (dm/tools/advanced_switches.py writes and checks it; the columns are described there). The launcher shows the\n'
+HEADER_NOTE = ('# One row for each row of peanuts-docs/reference/env_switches.tsv (dm/tools/advanced_switches.py writes and checks it; the columns are described there). The launcher shows the\n'
                '# friendly and advanced rows in Settings > Advanced and on each game\'s page; developer rows are behind "Show developer options"; internal rows are never shown.\n')
 
 AREA_RULES = (   # first match wins, for a seeded row of class switch or player
@@ -50,11 +50,11 @@ AREA_RULES = (   # first match wins, for a seeded row of class switch or player
 
 
 def read_env():
-    """{name: (class, meaning)} from docs/env_switches.tsv"""
+    """{name: (class, meaning)} from peanuts-docs/reference/env_switches.tsv"""
     out = {}
-    for l in ENV.read_text().split('\n')[1:]:
+    for l in ENV.read_text(encoding='utf-8').split('\n')[1:]:
         f = l.split('\t')
-        if len(f) == 3 and f[0]: out[f[0]] = (f[1], f[2])
+        if len(f) in (3, 6) and f[0]: out[f[0]] = (f[1], f[2])   # a default gate's row has epoch, old_default and retire_by after its meaning
     return out
 
 
@@ -76,7 +76,7 @@ def load():
     rows = []
     if TABLE.exists():
         header = False
-        for l in TABLE.read_text().split('\n'):
+        for l in TABLE.read_text(encoding='utf-8').split('\n'):
             if not l or l.startswith('#'): continue
             f = l.split('\t')
             if not header: header = True; continue
@@ -99,14 +99,14 @@ def profile_keys():
     keys, ids = set(), set()
     for p in (REPO / 'dm/games').glob('*/game.tsv'):
         ids.add(p.parent.name)
-        for l in p.read_text().split('\n'):
+        for l in p.read_text(encoding='utf-8').split('\n'):
             if l and not l.startswith('#'): keys.add(l.split('\t')[0])
     return keys, ids
 
 
 def java_strings():
     out = []
-    for p in (REPO / 'android/app/src/main/java').rglob('*.java'): out.append(p.read_text(errors='replace'))
+    for p in (REPO / 'android/app/src/main/java').rglob('*.java'): out.append(p.read_text(encoding='utf-8', errors='replace'))
     return '\n'.join(out)
 
 
@@ -127,8 +127,8 @@ def problems(rows, env, keys=None, ids=None, java=None, wiki=None):
     checked only when given"""
     bad = []
     names = [r['name'] for r in rows]
-    for n in sorted(set(env) - set(names)): bad.append(f'{n}: no row in docs/advanced_settings.tsv (run dm/tools/advanced_switches.py, then give it a tier)')
-    for n in sorted(set(names) - set(env)): bad.append(f'{n}: row for a switch docs/env_switches.tsv does not list')
+    for n in sorted(set(env) - set(names)): bad.append(f'{n}: no row in peanuts-docs/reference/advanced_settings.tsv (run dm/tools/advanced_switches.py, then give it a tier)')
+    for n in sorted(set(names) - set(env)): bad.append(f'{n}: row for a switch peanuts-docs/reference/env_switches.tsv does not list')
     if len(names) != len(set(names)): bad.append('a switch has two rows')
     for r in rows:
         n, t = r['name'], r.get('tier', '')
@@ -173,7 +173,7 @@ def problems(rows, env, keys=None, ids=None, java=None, wiki=None):
         if r['games'] and ids is not None:
             for g in r['games'].split(','):
                 if g not in ids: no(f'games names {g}, which is no dm/games folder')
-        if t == 'friendly' and wiki is not None and r['label'].lower() not in wiki.lower(): no(f'friendly label {r["label"]!r} is not named in wiki/Settings-Advanced.md')
+        if t == 'friendly' and wiki is not None and r['label'].lower() not in wiki.lower(): no(f'friendly label {r["label"]!r} is not named in peanuts-docs/players/Settings-Advanced.md')
     return bad
 
 
@@ -182,10 +182,10 @@ if __name__ == '__main__':
     rows = merged()
     if sys.argv[1:] == ['--check']:
         keys, ids = profile_keys()
-        wp = REPO / 'wiki/Settings-Advanced.md'
-        bad = problems(load(), env, keys, ids, java_strings(), wp.read_text() if wp.exists() else '')
-        if not TABLE.exists() or TABLE.read_text() != text(load()): bad.append('docs/advanced_settings.tsv is not in the canonical form (run dm/tools/advanced_switches.py)')
+        wp = REPO / 'peanuts-docs/players/Settings-Advanced.md'
+        bad = problems(load(), env, keys, ids, java_strings(), wp.read_text(encoding='utf-8') if wp.exists() else '')
+        if not TABLE.exists() or TABLE.read_text(encoding='utf-8') != text(load()): bad.append('peanuts-docs/reference/advanced_settings.tsv is not in the canonical form (run dm/tools/advanced_switches.py)')
         print('\n'.join(bad))
         sys.exit(1 if bad else 0)
-    TABLE.write_text(text(rows))
+    TABLE.write_text(text(rows), encoding='utf-8', newline='\n')   # LF on Windows too: the file is kept byte for byte (.gitattributes: -text)
     print(f'{TABLE.relative_to(REPO)}: {len(rows)} rows, ' + ', '.join(f'{t} {sum(1 for r in rows if r["tier"] == t)}' for t in TIERS))

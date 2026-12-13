@@ -2,9 +2,15 @@
 
 <!-- PEANUTS: a Peanuts Native profile and note (Banana Native has none for this title). -->
 
-Update v655360 over the base game (the dump carries no display version). SDK 18.3.5. Unity 2020.3 IL2CPP with CRIWARE and FMOD, NVN graphics. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`. The NPDM declares 16 MB of system resource: the game maps its own memory and sets no heap.
+Update 1.5.0 (v655360) over the base game. SDK 18.3.5. Unity 2020.3 IL2CPP with CRIWARE and FMOD, NVN graphics. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`. The NPDM declares 16 MB of system resource: the game maps its own memory and sets no heap.
 
-**Status (current): boots and reaches character creation on Android.** On an AYN Thor (Adreno 740, Turnip 27.0.0 R2, 2026-11-18) it boots, passes the title and new game, and shows the Choose Look screen with its 3D character at 30 fps; 128 draws a frame, every pipeline made, no crash. Not run on Qualcomm's system driver yet, nor further into the game. The profile is the survey's guess (`dm/games/profile_guess.py`) plus a measured `mem_used`.
+**Status (current):** The 1.5.0 update reaches playable bazaar sales on Android, past character creation and the name check. The Thor run stocked the counter, set out three products, attracted customers with the bell, and completed sales.
+
+## Tested on
+
+AYN Thor, Snapdragon 8 Gen 2 (Adreno 740), 12 GB, Android 13. Turnip 27.0.0-R2 (Mesa 27.0.0-devel, `git-2648b2059f`, Vulkan 1.4.367). Measured at the existing 60 fps display cap. No frame-rate change is needed for this route. Across four interactive stall windows (656.97 s sampled), median frame time was 16.675 ms, p99 was 16.683 ms, the slowest was 33.359 ms, and peak sampled PSS was 3411 MiB.
+
+Qualcomm system Vulkan 1.3.128 (driver build `69e13475cb`) loaded the same autosave back into the bazaar and accepted the stall stock controls. This was a spot check, not a second ten-minute run.
 
 ## Builds
 
@@ -40,11 +46,11 @@ The rewritten modules take 186 MB, more than the default 64 MB of used memory, s
 ## Found on this game
 
 <!-- PEANUTS: the name entry (issue 292) -->
-- Resolved (on the Thor with Turnip 27.0.0 R2, 2026-11-22: "Zald" reaches the game's "Is "Zald" okay?" question; the system driver not run): every character name was refused ("That name cannot be used", issue 292). The game's name check reads the profanity filter's word list version 0, the host's old answer, as "no filter" and refuses the name: [`ngc::ProfanityFilter::GetContentVersion` reports a word list](../../../docs/reference/services.md#ngcprofanityfiltergetcontentversion-reports-a-word-list).
-- Found while looking for that: the name entry registers a `swkbd::SetTextCheckCallback` callback, which the host never called (it is called now and accepts the name), and SDK 18.3.5 moved the keyboard's work buffer to `+0x518`: [The software keyboard's text check and the argument layout of later SDKs](../../../docs/reference/services.md#the-software-keyboards-text-check-and-the-argument-layout-of-later-sdks).
+- Resolved (on the Thor with Turnip 27.0.0 R2, 2026-11-22: "Zald" reaches the game's "Is "Zald" okay?" question; the system driver not run): every character name was refused ("That name cannot be used", issue 292). The game's name check reads the profanity filter's word list version 0, the host's old answer, as "no filter" and refuses the name: [`ngc::ProfanityFilter::GetContentVersion` reports a word list](../../../peanuts-docs/reference/services.md#ngcprofanityfiltergetcontentversion-reports-a-word-list).
+- Found while looking for that: the name entry registers a `swkbd::SetTextCheckCallback` callback, which the host never called (it is called now and accepts the name), and SDK 18.3.5 moved the keyboard's work buffer to `+0x518`: [The software keyboard's text check and the argument layout of later SDKs](../../../peanuts-docs/reference/services.md#the-software-keyboards-text-check-and-the-argument-layout-of-later-sdks).
 
 - `[RED] NVN unimplemented function called: nvnCommandBufferSetSubpixelPrecisionBias` and `…SetConservativeRasterDilate`, about 30 times each up to character creation, every call with zero arguments (the defaults); nothing on screen depends on them so far.
 
 ## Open
 
-- Boot it on the Thor (system driver and Turnip) and replace the guessed memory layout with measured values.
+- Later farming days, other frame-rate caps and comparative game-clock timing remain untested. The memory layout is still the survey guess.

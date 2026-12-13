@@ -1,4 +1,4 @@
-"""Exercise the launch and pack-service profile cache across a same-version APK update, with the pairs made from tools.zip (ProfilePairs)."""
+"""Exercise the launch and pack-service profile cache across a same-version APK update, with the pairs and recorded programs made from tools.zip (ProfilePairs, ProfileManifest)."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -67,7 +67,7 @@ public class AssetFileDescriptor implements Closeable {
     public void close() {}
 }''',
             'dev/nxnative/android/BuildConfig.java': '''package dev.nxnative.android;
-public class BuildConfig { public static boolean NX_GENERIC_HOST = true; public static String NX_KITS = "bundled", VERSION_NAME = "0.1.10", NX_KITS_KEY = ""; public static boolean NX_MOD_KITS = true; }''',
+public class BuildConfig { public static boolean NX_GENERIC_HOST = true; public static String NX_KITS = "bundled", VERSION_NAME = "0.1.10", NX_KITS_KEY = "", NX_PROFILES = "", NX_DMSH_VK_CHAIN = ""; public static boolean NX_MOD_KITS = true; }''',
             'Check.java': '''import android.content.Context;
 import dev.peanuts.build.GenericProfile;
 import dev.nxnative.android.BuildConfig;
@@ -86,10 +86,12 @@ public class Check {
         assert Files.readAllBytes(file(initial.get(1)))[0] == 2;
         assert Arrays.equals(Files.readAllBytes(file(initial.get(2))), pairs) && initial.get(2).startsWith("DM_PROFILE_PAIRS=");
         assert Files.readAllBytes(file(initial.get(3)))[0] == 7 && initial.get(3).startsWith("DM_PROFILE_PROGRAMS=");
-        // the pairs are made once per installed APK, as the assets are copied once
-        assert GenericProfile.envLines(c, "title").equals(initial) && c.opens == 3 && c.fds == 1;
-        // a game whose profile has no pairs: an empty file, so no list
-        assert GenericProfile.envLines(c, "other").get(2).equals("DM_PROFILE_PAIRS=");
+        assert Arrays.equals(Files.readAllBytes(file(initial.get(4))), Files.readAllBytes(Path.of("expected.manifest"))) && initial.get(4).startsWith("DM_PROFILE_MANIFEST=");
+        // the pairs and the recorded programs are made once per installed APK, as the assets are copied once
+        assert GenericProfile.envLines(c, "title").equals(initial) && c.opens == 3 && c.fds == 2;
+        // a game whose profile has no pairs and no manifest: empty files, so no lists
+        List<String> other = GenericProfile.envLines(c, "other");
+        assert other.get(2).equals("DM_PROFILE_PAIRS=") && other.get(4).equals("DM_PROFILE_MANIFEST=") : other;
 
         c.pm.lastUpdateTime++;
         c.profile[0] = 3;
@@ -101,9 +103,11 @@ public class Check {
         assert updated.get(1).equals("DM_PROFILE_SEED=");
         assert Arrays.equals(Files.readAllBytes(file(updated.get(2))), pairs);
         assert updated.get(3).equals("DM_PROFILE_PROGRAMS=");
+        assert Arrays.equals(Files.readAllBytes(file(updated.get(4))), Files.readAllBytes(Path.of("expected.manifest")));
         c.pm.lastUpdateTime++;
         c.tools = null;   // an APK without the packer's tools (-PnxPackEngine=fake): no list
-        assert GenericProfile.envLines(c, "title").get(2).equals("DM_PROFILE_PAIRS=");
+        List<String> fake = GenericProfile.envLines(c, "title");
+        assert fake.get(2).equals("DM_PROFILE_PAIRS=") && fake.get(4).equals("DM_PROFILE_MANIFEST=") : fake;
         c.tools = Files.readAllBytes(Path.of("tools.zip"));
         c.stored = true;
 
@@ -144,6 +148,21 @@ public class Check {
         List<String> moved = GenericProfile.envLines(c, "title", before.toFile());
         assert Arrays.equals(Files.readAllBytes(file(moved.get(0))), later) && Arrays.equals(Files.readAllBytes(file(moved.get(2))), pairs) : moved;
         assert GenericProfile.envLines(c, "never", before.toFile()).get(2).equals("DM_PROFILE_PAIRS=");   // never started there: no list, and it starts
+        // C4: a game a build kit added has no play files in the APK: before its pack keeps them, the kit's (the packer's steps, PackService)
+        Path kits = Files.createDirectories(Path.of("private/peanuts/kits"));
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(Files.newOutputStream(kits.resolve("unchecked-added.zip")))) {
+            z.putNextEntry(new java.util.zip.ZipEntry("profiles/added.profile.bin")); z.write(new byte[]{'P', 'N', 'R', 'P', 1, 0, 0, 0, 42}); z.closeEntry();
+            z.putNextEntry(new java.util.zip.ZipEntry("profiles/added.seed")); z.write(new byte[]{43}); z.closeEntry();
+        }
+        byte[] apkProfile = c.profile;
+        c.profile = null;
+        List<String> added = GenericProfile.envLines(c, "added");
+        assert Files.readAllBytes(file(added.get(0)))[8] == 42 && Files.readAllBytes(file(added.get(1)))[0] == 43 && added.get(3).equals("DM_PROFILE_PROGRAMS=") : added;
+        boolean refused = false;
+        try { GenericProfile.envLines(c, "nokit"); } catch (java.io.IOException e) { refused = e.getMessage().contains("missing a file"); }
+        assert refused : "a game the APK lacks without its kit: the missing file, as before";
+        c.profile = apkProfile;   // a game the APK has: its own files, as before, whatever kit is on the phone
+        assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "added").get(0))), apkProfile);
         BuildConfig.NX_KITS = "bundled";
         BuildConfig.NX_GENERIC_HOST = false;
         assert GenericProfile.envLines(c, "title", pack.toFile()).isEmpty();
@@ -161,8 +180,12 @@ public class Check {
                 z.writestr('dm/games/title/game.tsv', 'name\tA game\n')
                 z.writestr('dm/games/title/pso_pairs.tsv', '00000000000000bb\t00000000000000aa\n')
                 z.writestr('dm/games/title/shader_pairs.tsv', '# vertex\tpixel\n00000000000000aa\t00000000000000bb\n')
+                # a recorded program (pso_manifest.tsv R row, a pso_skey of 440 bytes): vertex 00000000000000aa, pixel 00000000000000cc, single-sampled
+                skey = bytearray(440); skey[0:18] = b'00000000000000aa_b'; skey[24:42] = b'00000000000000cc_b'; skey[49] = 1; skey[88 + 56] = 1
+                z.writestr('dm/games/title/pso_manifest.tsv', '# seed list\nS\t00000000000000aa_b\t0\nR\t' + skey.hex() + '\n')
+            (work / 'expected.manifest').write_bytes(bytes.fromhex('00000000000000aa' '00000000000000cc') + bytes(32) + bytes([2, 0, 0, 0, 1, 0, 0, 0]) + bytes(8))
             (work / 'expected.pairs').write_bytes(bytes.fromhex('00000000000000aa00000000000000bb' '00000000000000bb00000000000000aa'))
             build = ROOT / 'android/app/src/main/java/dev/peanuts/build'
-            subprocess.run(['javac', '-d', '.', *sources, *(build / n for n in ('GenericProfile.java', 'ProfilePairs.java', 'Kits.java', 'ModKits.java', 'KitNotes.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java')),
+            subprocess.run(['javac', '-d', '.', *sources, *(build / n for n in ('GenericProfile.java', 'ProfilePairs.java', 'ProfileManifest.java', 'Kits.java', 'ModKits.java', 'KitNotes.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java')),
                             *(build.parent / 'mods' / n for n in ('ModPort.java', 'PortInstall.java', 'ModStore.java', 'Bflan.java', 'Bflyt.java', 'Bntx.java', 'Msbt.java', 'Sarc.java'))], cwd=work, check=True)
             subprocess.run(['java', '-ea', 'Check'], cwd=work, check=True)

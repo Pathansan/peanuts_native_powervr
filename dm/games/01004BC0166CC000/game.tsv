@@ -33,3 +33,10 @@ sys_resource	0x5000000
 # the decoded shader code archives: the engine's global shaders and the game's material shaders
 shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
 shader_note	CRISIS CORE –FINAL FANTASY VII– REUNION shaders (provisional profile)
+
+# ---- Graphics ----
+# PEANUTS begin: objects vanishing for one frame on Turnip (README.md, Android). On a Galaxy Z Fold 8 (Adreno 840, Turnip Gen8 V39-patched) the Behemoth's body left the
+# picture for one frame while its mane and its shadow stayed, with no draw skipped by the replay: the engine culled it. About 23 of the 77 samples-passed reports a frame
+# read 0 samples on Turnip, the case of Batman: Arkham Knight's blinking decals (docs/reference/rendering.md). With every report written 1 nothing is culled by them
+option	DM_VK_NO_OCCLUSION	Object flicker fix	Counts every object as visible so characters and enemies do not vanish for a frame. Restart the game to apply.	restart
+# PEANUTS end

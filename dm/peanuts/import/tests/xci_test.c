@@ -3,7 +3,9 @@
 // cards) or logo (newer ones) hold a second meta NCA and the icon NCA under the secure partition's names. The importer takes the game from the secure
 // partition only, so a copy outside it that does not read as an NCA (here: made-up bytes under the meta NCA's name) fails nothing, in either order of the
 // partitions, in the library's probe as in the import. Without a secure partition every partition but update is read, as before. Each .nup must be the
-// one the fixture's secure-only card gives, byte for byte. No game data: made-up keys and files.
+// one the fixture's secure-only card gives, byte for byte. PEANUTS (#1697, #1745, #1750): a meta NCA that does not read as an
+// NCA, in an NSP or a card, gets a message that says why: a damaged file, a decrypted header, keys that read none of its NCAs, or a cut-off file. No game
+// data: made-up keys and files.
 #define _GNU_SOURCE
 #include "nximport.h"
 #include "nsp_fixture.h"
@@ -90,6 +92,24 @@ static void reads(const char *what, const char *xci, const char *upd, const char
     CHECK(!rc && same_file(out, ref), "%s: the .nup is the secure-only card's byte for byte%s%s", what, rc ? ": " : "", rc ? nximport_last_error() : "");
 }
 
+// ---- PEANUTS (#1697, #1745, #1750): the meta NCA of a PFS0 (hfs 0) or HFS0 (hfs 1) image at b: where its bytes lie in b, and how many
+static int meta_at(const uint8_t *b, int hfs, size_t *off, size_t *size) {
+    uint32_t n = r32(b + 4), ss = r32(b + 8); size_t es = hfs ? 0x40 : 0x18, data = 0x10 + es * n + ss;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t *e = b + 0x10 + es * i; const char *name = (const char *)b + 0x10 + es * n + r32(e + 0x10); size_t l = strlen(name);
+        if (l > 9 && !strcmp(name + l - 9, ".cnmt.nca")) { *off = data + (size_t)r64(e); *size = (size_t)r64(e + 8); return 0; }
+    }
+    return -1;
+}
+// The probe's error for a file ("" when it reads), and the import's for it with an update
+static char probe_why[600], import_why[600];
+static void why_not(const char *file, const char *upd) {
+    NxImportInfo info[8]; int count = 0; char out[700]; const char *in[] = { file, upd };
+    snprintf(probe_why, sizeof probe_why, "%s", nximport_probe(file, info, 8, &count) ? nximport_last_error() : "");
+    snprintf(out, sizeof out, "%s/case.nup", dir);
+    snprintf(import_why, sizeof import_why, "%s", run(out, in, 2) ? nximport_last_error() : "");
+}
+
 static int rm_tree(const char *p) {   // the test's folder
     DIR *d = opendir(p); if (!d) return unlink(p);
     struct dirent *e; char q[1200];
@@ -127,6 +147,33 @@ int main(void) {
     printf("3 no secure partition: every partition but update, as before\n");
     { Part p[] = { { "update", &update }, { "normal", &secure } };
       snprintf(path, sizeof path, "%s/no-secure.xci", dir); card(path, p, 2); reads("the game in normal, the update partition left out", path, g.upd, ref); }
+
+    printf("4 a meta NCA that does not read as an NCA: the message says why (#1697, #1745, #1750)\n");
+    { FxGame nsp; size_t n, mo, ms; fx_game(&k, dir, "nsp", TID, 0, 0, &nsp);
+      uint8_t *orig = slurp(nsp.base, &n), *b = orig ? malloc(n) : NULL; if (!b || meta_at(orig, 0, &mo, &ms) || ms <= 0x400) abort();
+      memcpy(b, orig, n); fx_fill(b + mo, 0x400); snprintf(path, sizeof path, "%s/damaged.nsp", dir); fx_write(path, b, n); why_not(path, nsp.upd);
+      CHECK(!strncmp(probe_why, "damaged.nsp: ", 13) && strstr(probe_why, "does not read as an NCA, while the file's other NCAs read with the same keys: the file is damaged"),
+            "an NSP whose meta NCA's header is damaged, its other NCAs whole: the probe names the file and says it is damaged (%s)", probe_why);
+      CHECK(!strcmp(import_why, probe_why), "and the import says the same (%s)", import_why);
+      fx_write(path, b, mo + 0x400); why_not(path, nsp.upd);   // the same file cut off in its meta NCA: the entry lies past the end
+      CHECK(strstr(probe_why, "lies outside its file") && strstr(import_why, "lies outside its file"), "the same, cut off in that NCA: it stays a cut-off file (%s)", probe_why);
+      memcpy(b, orig, n); { NxAes a1, a2; nx_aes_init(&a1, k.header); nx_aes_init(&a2, k.header + 16); nx_aes_xts_decrypt(&a1, &a2, 0, 0x200, b + mo, b + mo, 0x400); }
+      snprintf(path, sizeof path, "%s/decrypted.nsp", dir); fx_write(path, b, n); why_not(path, nsp.upd);
+      CHECK(!strncmp(probe_why, "decrypted.nsp: ", 15) && strstr(probe_why, "its header is not encrypted") && !strcmp(import_why, probe_why),
+            "an NSP whose meta NCA's header is in the clear: it says so (%s)", probe_why);
+      { FxKeys kw; char wrong[600]; snprintf(wrong, sizeof wrong, "%s/other.keys", dir); fx_keys_make(&kw, wrong);
+        CHECK(!nximport_keys(wrong), "another console's keys load"); why_not(nsp.base, nsp.upd);
+        CHECK(!strncmp(probe_why, "nsp-base.nsp: ", 14) && strstr(probe_why, "does not read as an NCA, nor does the file's other NCA (wrong header key, or not a dump?)") && !strcmp(import_why, probe_why),
+              "with them no NCA of the whole NSP reads: the keys or the file (%s)", probe_why);
+        CHECK(!nximport_keys(keys), "the fixture's keys load again"); why_not(nsp.base, nsp.upd);
+        CHECK(!probe_why[0] && !import_why[0], "and the whole NSP reads again (%s)", probe_why[0] ? probe_why : import_why); }
+      free(b); free(orig); }
+    { FxBuf sec = {0}; size_t mo, ms; fx_put(&sec, secure.p, secure.n); if (meta_at(sec.p, 1, &mo, &ms)) abort();
+      fx_fill(sec.p + mo, 0x400);
+      Part p[] = { { "update", &update }, { "secure", &sec } }; snprintf(path, sizeof path, "%s/damaged.xci", dir); card(path, p, 2); why_not(path, g.upd);
+      CHECK(!strncmp(probe_why, "damaged.xci: ", 13) && strstr(probe_why, "while the file's other NCAs read with the same keys: the file is damaged") && !strcmp(import_why, probe_why),
+            "a card whose meta NCA in secure is damaged: the same (%s)", probe_why);
+      free(sec.p); }
 
     free(update.p); free(normal.p); free(logo.p); free(secure.p);
     rm_tree(dir);

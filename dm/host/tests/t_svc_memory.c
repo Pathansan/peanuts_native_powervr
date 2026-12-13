@@ -109,6 +109,9 @@ static _Noreturn void memory_abort(void) {
     _exit(77);
 }
 enum { P = 0x1000, BAD = 0xd401, OOM = 0xd001, LIMIT = 0x10801 };
+// The pool the map limit counts against (map_limit.h): the larger of the profile's and the Switch's (DM_SWITCH_APP_POOL; the profile's in the test profile, 24 MB in
+// t_svc_memory_switchpool)
+#define T_LIMIT_POOL (DM_SWITCH_APP_POOL > DM_GAME_APP_POOL ? DM_SWITCH_APP_POOL : DM_GAME_APP_POOL)
 static uintptr_t alias, stack, heap;
 static uint64_t call(unsigned svc, uint64_t x0, uint64_t x1, uint64_t x2) {
     uint64_t r[31] = {x0, x1, x2}; svc_dispatch(svc, r, 0); return r[0];
@@ -304,7 +307,7 @@ static void concurrency(void) {
     for (unsigned i = 0; i < 40; ++i) {
         task h = {.svc=1, .b=8 * 1024 * 1024}, p = {.svc=0x2c, .a=alias, .b=8 * 1024 * 1024};
         race(&h, &p);
-        if (DM_GAME_MEM_MAP_LIMIT) assert((!h.result && p.result == LIMIT) || (h.result == LIMIT && !p.result));
+        if (DM_GAME_MEM_MAP_LIMIT && h.b + p.b + DM_GAME_MEM_USED > T_LIMIT_POOL) assert((!h.result && p.result == LIMIT) || (h.result == LIMIT && !p.result));
         else assert(!h.result && !p.result);
         assert(info(I_UsedMem) == DM_GAME_MEM_USED + g_heap_cur + (DM_GAME_MEM_MAP_LIMIT ? g_alias_mapped : 0));
         assert(!pages(0, alias, p.b) && !resize(0));
@@ -625,18 +628,37 @@ static void read_mapped_race(void) {
     memset(buf, 1, sizeof buf); assert(dm_guest_read_mapped(buf, a, 8 * P) == 8);
     for (size_t i = 0; i < 8 * P; ++i) assert(buf[i] == 0);
 }
-// A reported total below the pool (hle_svc.c reported_total: low_ram_app_pool_mb, DM_APP_POOL_MB): GetInfo's totals report it, the map limit stays the pool's, so a map past
+// A reported total below the pool (hle_svc.c reported_total: DM_APP_POOL_MB): GetInfo's totals report it, the map limit stays the pool's, so a map past
 // it succeeds; a memory read whose used memory, reported as is, comes within 64 MiB of it lifts it to the pool for the session. The profile's pool is small here, so any read lifts
 static void reported_lower(void) {
     const size_t half = DM_GAME_APP_POOL / 2, past = half - DM_GAME_MEM_USED + P;
-    assert(reported_total() == DM_GAME_APP_POOL);                                 // no key, no switch: the pool
+    assert(reported_total() == DM_GAME_APP_POOL);                                 // no switch: the pool
     g_rep_total = half;
     assert(!pages(1, alias, past));                                              // past the reported total: not refused
     assert(g_rep_total == half);
     uint64_t used = info(I_UsedNonSys);                                          // the read past the total: lifted
-    assert(used == half + P && g_rep_total == DM_GAME_APP_POOL);
+    assert(used == half + P && g_rep_total == DM_GAME_APP_POOL);                // to the profile's pool, also under a larger limit (map_limit_lift)
     assert(info(I_TotalMem) == DM_GAME_APP_POOL && info(I_TotalNonSys) == DM_GAME_APP_POOL && info(I_UsedMem) == used);
     assert(!pages(0, alias, g_alias_cap) && !g_alias_mapped);
+}
+// A profile pool below the Switch's (map_limit.h): GetInfo reports the profile's pool, the limit is the Switch's, so a game that maps past the reported pool (Unity 2022:
+// Cult of the Lamb, Castlevania: Belmont's Curse) is not refused there, and a map past the Switch's pool still is
+static void switch_pool(void) {
+    if (T_LIMIT_POOL == DM_GAME_APP_POOL) return;
+    g_rep_total = 0;
+    assert(g_ml == ML_SWITCH && g_ml_pool == DM_SWITCH_APP_POOL);
+    assert(info(I_TotalMem) == DM_GAME_APP_POOL);                                // the game is told the profile's pool
+    // a heap sized as total - used (Pokémon Brilliant Diamond, Fire Emblem Engage): used memory reaches the reported total, which stays the profile's pool
+    assert(!resize(DM_GAME_APP_POOL - DM_GAME_MEM_USED) && info(I_UsedMem) == DM_GAME_APP_POOL);
+    assert(info(I_TotalMem) == DM_GAME_APP_POOL && info(I_TotalNonSys) == DM_GAME_APP_POOL);   // (0.1.11 before the fix: lifted to the Switch's pool here)
+    assert(resize(DM_GAME_APP_POOL + 2 * 1024 * 1024) == LIMIT);               // SetHeapSize refuses past the profile's pool, as before
+    assert(!resize(0) && g_rep_total == DM_GAME_APP_POOL);
+    size_t past = DM_GAME_APP_POOL - DM_GAME_MEM_USED + 4 * P;                  // 16 KB past it
+    assert(!pages(1, alias, past));                                              // not refused (before 0.1.11: LIMIT here)
+    assert(pages(1, alias + past, DM_SWITCH_APP_POOL - DM_GAME_APP_POOL) == LIMIT);   // past the Switch's pool: refused
+    assert(info(I_TotalMem) == DM_SWITCH_APP_POOL);                              // used past the reported total: lifted to the limit's pool
+    assert(!pages(0, alias, g_alias_cap) && !g_alias_mapped);
+    g_rep_total = 0;
 }
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--heap-probe")) {
@@ -653,7 +675,7 @@ int main(int argc, char **argv) {
     lazy_commit(); alias_lifecycle(); ownership(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
     guest_helper(); read_mapped_race(); hook_run();   // PEANUTS: hook_run
     if (!DM_GAME_MEM_MAP_LIMIT) metadata_limit();
-    else reported_lower();
+    else { reported_lower(); switch_pool(); }
 #ifdef TEST_REAL_DIRTY
     dirty_integration();
 #endif

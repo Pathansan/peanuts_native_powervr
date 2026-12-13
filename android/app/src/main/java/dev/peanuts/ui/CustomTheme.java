@@ -34,8 +34,9 @@ import java.util.zip.ZipOutputStream;
  * Custom (Settings › App › Look › Theme): the player's own theme. A picture (copied into the app at screen size; the original may go) or a colour as the
  * background, dimmed toward the ground at least as far as quiet text needs; a ground (three dark ones and Light) and an accent (ten). Android reads a
  * theme's colours from styles, which cannot be made at run time, so ground and accent are styles of the Peanuts overlay (PeanutsGround.*,
- * PeanutsAccent.*; Themes.colours puts on both). Everything stays on the device: export writes one small file (the settings and the picture) through
- * Android's file picker, import reads one back.
+ * PeanutsAccent.*; Themes.colours puts on both). Its parts (ThemeParts) are the player's too: the panels (solid, frosted or glass), the corners and the
+ * controller's focus (a frame, or the gliding ring); frosted and glass panels bring capsule buttons and the spring with them. Everything stays on the device:
+ * export writes one small file (the settings and the picture) through Android's file picker, import reads one back.
  */
 final class CustomTheme {
     private CustomTheme() {}
@@ -47,6 +48,9 @@ final class CustomTheme {
     static final String[] ACCENTS = {"yellow", "orange", "coral", "pink", "violet", "blue", "cyan", "green", "lime", "silver"};
     /** Each accent's colour on the dark grounds (PeanutsAccent.*Dark), in ACCENTS' order: the swatches, and what a picture's colours are matched to */
     static final int[] ACCENT_COLOURS = {0xFFFFD43B, 0xFFFF9F5A, 0xFFFF8A7A, 0xFFFF8FC8, 0xFFB9A4FF, 0xFF8DB8FF, 0xFF6FD8E8, 0xFF8EDDB0, 0xFFCBE36A, 0xFFE4E0D8};
+    /** The panels' materials (ThemeParts.Material SOLID, FROST, GLASS), the corners (their scale in CORNER_SCALES) and the focus styles, in the order shown */
+    static final String[] PANELS = {"solid", "frost", "glass"}, CORNERS = {"standard", "round", "square"}, FOCUSES = {"frame", "glide"};
+    static final float[] CORNER_SCALES = {1f, 1.45f, 0.4f};
     /** The background colours offered when the background is a colour */
     static final int[] COLOURS = {0xFF2B3A55, 0xFF1F4E5F, 0xFF2F5D3A, 0xFF5C4A1E, 0xFF6B2E2E, 0xFF5A2D5E, 0xFF3B3355, 0xFF3A3A3A,
             0xFFC9D6E8, 0xFFE8D9C4, 0xFFD5E8D4, 0xFFF0D3DC};
@@ -67,12 +71,28 @@ final class CustomTheme {
     /** One picture over both screens (the field), or the same picture on each */
     static boolean both(Context c) { return p(c).getBoolean("both", true); }
     static boolean light(Context c) { return "light".equals(ground(c)); }
+    static String panels(Context c) { return known(p(c).getString("panels", PANELS[0]), PANELS); }
+    static String corners(Context c) { return known(p(c).getString("corners", CORNERS[0]), CORNERS); }
+    static String focus(Context c) { return known(p(c).getString("focus", FOCUSES[0]), FOCUSES); }
 
     static void ground(Context c, String g) { p(c).edit().putString("ground", known(g, GROUNDS)).apply(); }
     static void accent(Context c, String a) { p(c).edit().putString("accent", known(a, ACCENTS)).apply(); }
     static void kind(Context c, String k) { p(c).edit().putString("kind", PICTURE.equals(k) ? PICTURE : COLOUR).apply(); changed(); }
     static void colour(Context c, int colour) { p(c).edit().putInt("colour", colour).putString("kind", COLOUR).apply(); changed(); }
     static void both(Context c, boolean on) { p(c).edit().putBoolean("both", on).apply(); changed(); }
+    static void panels(Context c, String v) { p(c).edit().putString("panels", known(v, PANELS)).apply(); ThemeParts.changed(); }
+    static void corners(Context c, String v) { p(c).edit().putString("corners", known(v, CORNERS)).apply(); ThemeParts.changed(); }
+    static void focus(Context c, String v) { p(c).edit().putString("focus", known(v, FOCUSES)).apply(); ThemeParts.changed(); }
+
+    /** Custom's parts: its panels' material (glass: the Theme page's Glass switch is on), corners and focus; frosted and glass panels with capsule buttons
+     *  and the spring, solid ones as built */
+    static ThemeParts.Look look(Context c, boolean glass) {
+        ThemeParts.Material m = glass || "glass".equals(panels(c)) ? ThemeParts.Material.GLASS : "frost".equals(panels(c)) ? ThemeParts.Material.FROST : ThemeParts.Material.SOLID;
+        float corners = CORNER_SCALES[java.util.Arrays.asList(CORNERS).indexOf(corners(c))];
+        ThemeParts.Focus f = "glide".equals(focus(c)) ? ThemeParts.Focus.GLIDE : ThemeParts.Focus.FRAME;
+        boolean see = m != ThemeParts.Material.SOLID;
+        return ThemeParts.Look.of(m, corners, f, see ? ThemeParts.Feel.SPRING : ThemeParts.Feel.EASED, see);
+    }
 
     /** The style name's part for a ground or an accent key ("midnight": "Midnight") */
     static String style(String key) { return key.substring(0, 1).toUpperCase(Locale.ROOT) + key.substring(1); }
@@ -240,7 +260,7 @@ final class CustomTheme {
         p(c).edit().putBoolean("missing_told", true).apply();
         Log.w(TAG, "Custom's picture is gone: " + pictureFile(c));
         Context app = c.getApplicationContext();
-        UI.post(() -> Toast.makeText(app, "Custom's picture is no longer here. Choose it again in Settings › App › Look › Theme.", Toast.LENGTH_LONG).show());
+        UI.post(() -> Toasts.makeText(app, "Custom's picture is no longer here. Choose it again in Settings › App › Look › Theme.", Toast.LENGTH_LONG).show());
     }
 
     /** Every view that shows the background draws again (a setting changed that needs no new colours) */
@@ -251,8 +271,9 @@ final class CustomTheme {
     static void export(Context c, OutputStream os) throws IOException {
         JSONObject j = new JSONObject();
         try {
-            j.put("version", 1).put("ground", ground(c)).put("accent", accent(c)).put("kind", kind(c))
-                    .put("colour", String.format(Locale.ROOT, "#%06X", colour(c) & 0xFFFFFF)).put("both", both(c)).put("dim", (double) p(c).getFloat("dim", 0));
+            j.put("version", 2).put("ground", ground(c)).put("accent", accent(c)).put("kind", kind(c))
+                    .put("colour", String.format(Locale.ROOT, "#%06X", colour(c) & 0xFFFFFF)).put("both", both(c)).put("dim", (double) p(c).getFloat("dim", 0))
+                    .put("panels", panels(c)).put("corners", corners(c)).put("focus", focus(c));
         } catch (JSONException e) { throw new IOException(e); }
         try (ZipOutputStream z = new ZipOutputStream(os)) {
             z.putNextEntry(new ZipEntry(FILE));
@@ -281,13 +302,18 @@ final class CustomTheme {
         if (j == null) return false;
         String ground = j.optString("ground"), accent = j.optString("accent"), kind = j.optString("kind");
         if (!known(ground, GROUNDS).equals(ground) || !known(accent, ACCENTS).equals(accent) || !(PICTURE.equals(kind) || COLOUR.equals(kind))) return false;
+        // the parts came with version 2: a file without them (version 1) keeps them as built; one with a value this app does not know is refused
+        String panels = j.optString("panels", PANELS[0]), corners = j.optString("corners", CORNERS[0]), focus = j.optString("focus", FOCUSES[0]);
+        if (!known(panels, PANELS).equals(panels) || !known(corners, CORNERS).equals(corners) || !known(focus, FOCUSES).equals(focus)) return false;
         int colour;
         try { colour = Color.parseColor(j.optString("colour", "#2B3A55")) | 0xFF000000; } catch (IllegalArgumentException e) { return false; }
         double dim = j.optDouble("dim", 0);
         if (Double.isNaN(dim) || dim < 0 || dim > 0.95) return false;
         if (PICTURE.equals(kind) && (image == null || !setPicture(c, new java.io.ByteArrayInputStream(image)))) return false;
         p(c).edit().putString("ground", ground).putString("accent", accent).putString("kind", kind).putInt("colour", colour)
-                .putBoolean("both", j.optBoolean("both", true)).putFloat("dim", (float) dim).apply();
+                .putBoolean("both", j.optBoolean("both", true)).putFloat("dim", (float) dim)
+                .putString("panels", panels).putString("corners", corners).putString("focus", focus).apply();
+        ThemeParts.changed();
         changed();
         return true;
     }

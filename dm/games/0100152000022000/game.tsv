@@ -16,8 +16,6 @@ program_id	0100152000022000
 name	Mario Kart 8 Deluxe
 ipa	MarioKart8Deluxe.ipa
 app_category	public.app-category.racing-games
-# the race records SetRenderEnableConditional as a course loads: evaluated at replay, as on the GPU (drawn anyway, the same race route at the same frames looked the same; evaluated is NVN's behaviour)
-render_cond	on
 
 # ---- Versions ----
 # both merged update copies are extracted; the base game's own build IDs are added when needed
@@ -49,8 +47,7 @@ shader_note	Mario Kart 8 Deluxe shaders
 # PEANUTS begin: picture shapes, untested candidates (aspect_plan, dm/host/aspect_plan.h): Game settings > Display > Fill
 # NOT SEEN ON A DEVICE. Every place the 4.0.0 pack's main has the width,height pairs in data (a scan of the code on 2026-11-21, no community patch behind them):
 # the 3D view may follow the screen, the 2D layer may not, or the game may draw wrongly or not start with Fill. Fit is unchanged. Take out the
-# rows that prove wrong, and aspect_plan_untested once a device has shown the rest right (the note says what was seen).
-aspect_plan_untested	1
+# rows that prove wrong, and list the game in peanuts/aspect-tested.tsv once a device has shown the rest right (the note says what was seen).
 aspect_plan	2c336a9bcf79c3040ce506cdd391b578	area_width_u32	m0xf74514	00050000
 aspect_plan	2c336a9bcf79c3040ce506cdd391b578	area_height_u32	m0xf74518	d0020000
 # PEANUTS end
@@ -58,3 +55,6 @@ aspect_plan	2c336a9bcf79c3040ce506cdd391b578	area_height_u32	m0xf74518	d0020000
 # (2026-11-29). The play hints: the game's short name, its local mode, where the player's name shows
 local_play	tested	Mario Kart|Wireless Play|race
 # PEANUTS end
+# Online play on Nextendo Network (dev.peanuts.online.Nextendo): offered, not tested yet with Peanuts' own online host. The version
+# Nextendo plays comes from its signed game catalog
+online_play	nextendo

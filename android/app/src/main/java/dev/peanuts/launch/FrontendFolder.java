@@ -237,10 +237,10 @@ public final class FrontendFolder {
         return out;
     }
 
-    /** Title ID → name of every game this APK runs (BuildConfig.NX_PROFILES: a line per game, title ID then name, tab-separated) */
+    /** Title ID → name of every game this APK runs (BuildConfig.NX_PROFILES: a line per game, title ID then name, tab-separated), and every game a build kit added (Kits.index) */
     private static Map<String, String> profiles() {
         Map<String, String> out = new HashMap<>();
-        for (String line : BuildConfig.NX_PROFILES.split("\n")) {
+        for (String line : dev.peanuts.build.Kits.index(BuildConfig.NX_PROFILES).split("\n")) {
             String[] col = line.split("\t");
             if (col.length >= 1 && col[0].matches("[0-9A-F]{16}")) out.put(col[0], col.length > 1 && !col[1].isEmpty() ? col[1] : col[0]);
         }
