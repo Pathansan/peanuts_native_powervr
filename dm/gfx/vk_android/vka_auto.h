@@ -55,6 +55,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(p, "DM_VK_PVR_FF_FIX", 2, NULL);                                                            // vka_shader.c pvr_invert_frontfacing (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_BC_FIX", 1, NULL);                                                            // vka_shader.c pvr_bitcast_roundtrip (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_UNORM_TRUNC", 1, NULL);                                                       // vka_shader.c pvr_unorm_trunc (PEANUTS)
+    VKA_AUTO_ADD(p, "DM_VK_UBWC", 0, NULL);                                                                  // vka_tex.c, vka_tbuf.c disable PowerVR FBCDC tile pops under GENERAL layout (PEANUTS)
     VKA_AUTO_ADD(q && in->prof_one_lane, "DM_VK_ONE_LANE", 1, "the profile's subgroup_one_lane");            // vka_shader.c one_lane_env
     VKA_AUTO_ADD(q, "DM_VK_GS_FILL", 1, NULL);                                                               // vka_shader.c gs_fill
     VKA_AUTO_ADD(q, "DM_VK_IMG_DECL", 0, NULL);                                                              // vka_shader.c, vka_imgdecl.h (PEANUTS)
