@@ -809,7 +809,7 @@ DM_VK_SYNCLOG	developer	Diagnostics			text			both
 DM_VK_TABLE_POOL	developer	Memory			text			both						
 DM_VK_TABLE_PREMAKE	developer	Graphics			text			both						
 DM_VK_TBDR_BARRIER	developer	Performance			text			both						
-DM_VK_TBDR_LOAD_DC	developer	Performance			text		1 with PowerVR's driver, 0 elsewhere	both						
+DM_VK_TBDR_LOAD_DC	developer	Performance			text			both						
 DM_VK_TBDR_LOG	developer	Diagnostics			text			both						
 DM_VK_TBDR_STORE_DC	developer	Performance			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_TBUF	developer	Graphics			text			both						

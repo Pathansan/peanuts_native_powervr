@@ -50,7 +50,6 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(p, "DM_VK_SUBMIT_TH", 1, NULL);                                                             // vka_dev.c async submit thread (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_CHUNK", 50, NULL);                                                                // vka_exec.c small chunks feed GPU early and prevent Tensor G5 396 MHz idle drops (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_CHUNK_PASS", 0, NULL);                                                            // vka_exec.c avoid mid-pass TBDR tile store+reload on PowerVR (PEANUTS)
-    VKA_AUTO_ADD(p, "DM_VK_TBDR_LOAD_DC", 1, NULL);                                                          // vka_draw.c fullscreen LOAD_OP_DONT_CARE on PowerVR TBDR (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_TBDR_STORE_DC", 1, NULL);                                                         // vka_draw.c lookahead STORE_OP_DONT_CARE on PowerVR TBDR (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_OCCLUSION", 0, NULL);                                                             // vka_exec.c avoid PowerVR KickEmptyTileRenderWithOcclusionQuery stall in vkQueueSubmit (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_FF_FIX", 2, NULL);                                                            // vka_shader.c pvr_invert_frontfacing (PEANUTS)

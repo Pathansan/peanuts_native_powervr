@@ -929,7 +929,9 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (sp) { load_dc |= 1u << 9; store_dc |= 1u << 9; }
     } else {
         int tbdr_log = VKA_ENV("DM_VK_TBDR_LOG", 0);
-        if (VKA_ENV("DM_VK_TBDR_LOAD_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY)) {
+        // PEANUTS: opt-in (default 0): full_prim checks vertex count 3..6 without proving NDC [-1,1] coverage,
+        // so 4-vertex sub-tile quads into persistent atlases (e.g. BOTW terrain heightmap/albedo) wipe the layer.
+        if (VKA_ENV("DM_VK_TBDR_LOAD_DC", 0)) {
             int any_load = (dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) || (sp && sa.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
             for (int i = 0; !any_load && i < n; i++) if (ca[i].imageView && ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) any_load = 1;
             if (!any_load) { /* already cleared */ }
