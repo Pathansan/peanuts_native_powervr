@@ -680,7 +680,7 @@ static void chunk(void) {
     g_cb = next; vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
-    if (g_chunk_pvr_adapt) g_chunk_draws = 800;   // PEANUTS: GPU already awake from part 1; use 800-draw chunks to minimize PowerVR submit boundaries
+    if (g_chunk_pvr_adapt) g_chunk_draws = 200;   // PEANUTS: GPU already awake from part 1; 200-draw chunks keep PowerVR fed without stalling
 }
 // PEANUTS: DM_VK_CHUNK_PASS's default, on its own line to change after a wider comparison: 150 since 2026-11-21 (was 600), measured only on Breath of the Wild with
 // Turnip (see DM_VK_CHUNK above). Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler, in every game
