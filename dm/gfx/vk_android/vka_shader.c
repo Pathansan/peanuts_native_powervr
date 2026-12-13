@@ -525,6 +525,106 @@ static void pvr_bitcast_roundtrip(uint64_t key, uint32_t **words, size_t *bytes)
     free(int_rt);
 }
 
+// PEANUTS: PowerVR D-Series (26.1@6967606) TPU unpacks 8-bit UNORM/SRGB texels at reduced (~FP16)
+// precision, so 131/256 byte values (including all powers of two: 1, 2, 4, 8, 16, 32, 64, 128)
+// multiply by 255.0f to slightly below the exact integer (e.g. 64/255 -> 0.2509765625 * 255 =
+// 63.99902344). Translated Switch shaders (e.g. BOTW deferred cel lighting) unpack bitfields via
+// Trunc(texel * 255.0f) assuming exact FP32 (where 0/256 values underflow), turning 64 (0b01000000)
+// into 63 (0b00111111) and flipping all 6 low flag bits on. Rewrite GLSL.std.450 Trunc(3) in place
+// to RoundEven(2) when its operand is texel * 255.0f (or * 65535.0f) — exact for all 256/65536 values.
+static void pvr_unorm_trunc(uint64_t key, uint32_t **words, size_t *bytes) {
+    (void)key;
+    if (!VKA_ENV("DM_VK_PVR_UNORM_TRUNC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY)) return;
+    uint32_t *w = *words; size_t nw = *bytes / 4;
+    if (nw < 5 || w[0] != 0x07230203u) return;
+    uint32_t bound = w[3], glsl = 0, f32_ty = 0;
+    if (!bound || bound > (1u << 22)) return;
+    size_t fn_start = nw;
+    for (size_t i = 5; i < nw;) {
+        uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
+        if (!ln || ln > nw - i) return;
+        if (op == 11u && ln >= 6u && !memcmp(w + i + 2, "GLSL.std.450", 13)) glsl = w[i + 1];
+        else if (op == 22u && ln >= 3u && w[i + 2] == 32u) f32_ty = w[i + 1];
+        else if (op == 54u) { fn_start = i; break; } // OpFunction
+        i += ln;
+    }
+    if (!glsl || !f32_ty || fn_start == nw) return;
+    uint8_t *is_scale = calloc(bound, 1);
+    uint8_t *texel = calloc(bound, 1);
+    uint8_t *mul_sc = calloc(bound, 1);
+    uint32_t *ptr_base = calloc(bound, sizeof *ptr_base);
+    if (!is_scale || !texel || !mul_sc || !ptr_base) {
+        free(is_scale); free(texel); free(mul_sc); free(ptr_base); return;
+    }
+    int has_scale = 0;
+    for (size_t i = 5; i < fn_start;) {
+        uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
+        if (!ln || ln > fn_start - i) break;
+        if (op == 43u && ln == 4u && w[i + 1] == f32_ty && w[i + 2] < bound &&
+            (w[i + 3] == 0x437f0000u || w[i + 3] == 0x477fff00u)) { // 255.0f or 65535.0f
+            is_scale[w[i + 2]] = 1;
+            has_scale = 1;
+        }
+        i += ln;
+    }
+    if (!has_scale) { free(is_scale); free(texel); free(mul_sc); free(ptr_base); return; }
+    // Two passes over function bodies so OpStore->OpLoad across CFG blocks and OpPhi are caught.
+    for (int pass = 0; pass < 2; pass++) {
+        for (size_t i = fn_start; i < nw;) {
+            uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
+            if (!ln || ln > nw - i) break;
+            if (op >= 87u && op <= 98u && ln >= 3u && w[i + 2] < bound) {
+                texel[w[i + 2]] = 1; // OpImageSample*, OpImageFetch, OpImageGather, OpImageRead
+            } else if (op == 79u && ln >= 5u && w[i + 2] < bound) { // OpVectorShuffle
+                if ((w[i + 3] < bound && texel[w[i + 3]]) || (w[i + 4] < bound && texel[w[i + 4]])) texel[w[i + 2]] = 1;
+            } else if (op == 80u && ln >= 4u && w[i + 2] < bound) { // OpCompositeConstruct
+                for (uint32_t k = 3; k < ln; k++) if (w[i + k] < bound && texel[w[i + k]]) { texel[w[i + 2]] = 1; break; }
+            } else if ((op == 81u || op == 83u) && ln >= 4u && w[i + 2] < bound) { // OpCompositeExtract / OpCopyObject
+                if (w[i + 3] < bound && texel[w[i + 3]]) texel[w[i + 2]] = 1;
+            } else if (op == 82u && ln >= 5u && w[i + 2] < bound) { // OpCompositeInsert
+                if ((w[i + 3] < bound && texel[w[i + 3]]) || (w[i + 4] < bound && texel[w[i + 4]])) texel[w[i + 2]] = 1;
+            } else if (op == 169u && ln == 6u && w[i + 2] < bound) { // OpSelect
+                if ((w[i + 4] < bound && texel[w[i + 4]]) || (w[i + 5] < bound && texel[w[i + 5]])) texel[w[i + 2]] = 1;
+            } else if (op == 245u && ln >= 5u && w[i + 2] < bound) { // OpPhi
+                for (uint32_t k = 3; k + 1 < ln; k += 2) if (w[i + k] < bound && texel[w[i + k]]) { texel[w[i + 2]] = 1; break; }
+            } else if (op == 12u && ln >= 6u && w[i + 2] < bound && w[i + 3] == glsl) { // GLSL min/max/clamp
+                uint32_t eo = w[i + 4];
+                if (eo == 37u || eo == 38u || eo == 40u || eo == 41u || eo == 43u || eo == 44u || eo == 79u || eo == 80u || eo == 81u) {
+                    for (uint32_t k = 5; k < ln; k++) if (w[i + k] < bound && texel[w[i + k]]) { texel[w[i + 2]] = 1; break; }
+                }
+            } else if ((op == 65u || op == 66u) && ln >= 4u && w[i + 2] < bound && w[i + 3] < bound) { // OpAccessChain
+                uint32_t root = ptr_base[w[i + 3]] ? ptr_base[w[i + 3]] : w[i + 3];
+                ptr_base[w[i + 2]] = root;
+                if (texel[root]) texel[w[i + 2]] = 1;
+            } else if (op == 62u && ln >= 3u && w[i + 1] < bound && w[i + 2] < bound) { // OpStore
+                if (texel[w[i + 2]]) {
+                    texel[w[i + 1]] = 1;
+                    if (ptr_base[w[i + 1]]) texel[ptr_base[w[i + 1]]] = 1;
+                }
+            } else if (op == 61u && ln >= 4u && w[i + 2] < bound && w[i + 3] < bound) { // OpLoad
+                uint32_t p = w[i + 3];
+                if (texel[p] || (ptr_base[p] && texel[ptr_base[p]])) texel[w[i + 2]] = 1;
+            }
+            i += ln;
+        }
+    }
+    for (size_t i = fn_start; i < nw;) {
+        uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
+        if (!ln || ln > nw - i) break;
+        if (op == 133u && ln == 5u && w[i + 1] == f32_ty && w[i + 2] < bound && w[i + 3] < bound && w[i + 4] < bound) { // OpFMul
+            uint32_t a = w[i + 3], b = w[i + 4];
+            if ((is_scale[a] && texel[b]) || (is_scale[b] && texel[a])) mul_sc[w[i + 2]] = 1;
+        } else if (op == 83u && ln == 4u && w[i + 2] < bound && w[i + 3] < bound && mul_sc[w[i + 3]]) {
+            mul_sc[w[i + 2]] = 1;
+        } else if (op == 12u && ln == 6u && w[i + 1] == f32_ty && w[i + 3] == glsl && w[i + 4] == 3u &&
+                   w[i + 5] < bound && mul_sc[w[i + 5]]) { // GLSLstd450Trunc -> GLSLstd450RoundEven
+            w[i + 4] = 2u;
+        }
+        i += ln;
+    }
+    free(is_scale); free(texel); free(mul_sc); free(ptr_base);
+}
+
 // PEANUTS: PowerVR D-Series gets 2x ALU throughput and lower register pressure from FP16 (RelaxedPrecision).
 // Decorate fragment float32/vec arithmetic ops with RelaxedPrecision (0) when DM_VK_PVR_FP16 is set
 // (1 = all FS, 2 = deferred lighting/post shaders only).
@@ -595,6 +695,7 @@ static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_
     gs_fill(key, e->stage, w, nb);
     vka_tf_prep(key, w, nb);   // PEANUTS: a transform feedback capture variant's words get their capture (vka_tf.c; a key of no variant, every library key among them: untouched)
     pvr_bitcast_roundtrip(key, w, nb);
+    pvr_unorm_trunc(key, w, nb);
     if (e->stage == DMSH_VK_STAGE_FS) pvr_invert_frontfacing(key, w, nb);
     if (e->stage == DMSH_VK_STAGE_FS) pvr_relaxed_precision(key, w, nb);
 }

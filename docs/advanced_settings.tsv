@@ -744,6 +744,7 @@ DM_VK_PUSH_DESC	developer	Diagnostics			text		Per profile: 0 (off) with Qualcomm
 DM_VK_PVR_BC_FIX	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_PVR_FF_FIX	developer	Graphics			text		2 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_PVR_FP16	advanced	Performance	PowerVR FP16 precision	fragment ALU is bottlenecked on PowerVR GPUs	choice	Off=0;All fragment shaders=1;Deferred lighting only=2	Off	both	May cause precision artifacts in some shaders.					
+DM_VK_PVR_UNORM_TRUNC	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_QS_TRACE	developer	Diagnostics			text			both						
 DM_VK_QUAD_SHFL	developer	Graphics			text		1 with Turnip, 0 with other drivers	both						
 DM_VK_RANGE_WATCH	developer	Diagnostics			text			both						
