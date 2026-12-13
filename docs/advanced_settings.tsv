@@ -743,7 +743,7 @@ DM_VK_PUSH_DELTA	developer	Diagnostics			text		1 on Turnip, Qualcomm, and PowerV
 DM_VK_PUSH_DESC	developer	Diagnostics			text		Per profile: 0 (off) with Qualcomm's driver before 512.800 when the game profile asks for it, 1 (on) otherwise	both						
 DM_VK_PVR_BC_FIX	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_PVR_FF_FIX	developer	Graphics			text		2 with PowerVR's driver, 0 elsewhere	both						
-DM_VK_PVR_FP16	advanced	Performance	PowerVR FP16 precision	fragment ALU is bottlenecked on PowerVR GPUs	choice	Off=0;All fragment shaders=1;Deferred lighting only=2	Off	both	May cause precision artifacts in some shaders.					
+DM_VK_PVR_FP16	advanced	Performance	PowerVR FP16 precision	fragment ALU is bottlenecked on PowerVR GPUs	choice	Off=0;All fragment shaders=1;Deferred lighting only=2;Safe taint-verified FP16=3	Safe taint-verified FP16 on PowerVR, Off elsewhere	both	Modes 1-2 may cause precision artifacts; mode 3 restricts FP16 to pure linear color math.					
 DM_VK_PVR_UNORM_TRUNC	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_QS_TRACE	developer	Diagnostics			text			both						
 DM_VK_QUAD_SHFL	developer	Graphics			text		1 with Turnip, 0 with other drivers	both						
@@ -810,7 +810,7 @@ DM_VK_SYNCLOG	developer	Diagnostics			text			both
 DM_VK_TABLE_POOL	developer	Memory			text			both						
 DM_VK_TABLE_PREMAKE	developer	Graphics			text			both						
 DM_VK_TBDR_BARRIER	developer	Performance			text			both						
-DM_VK_TBDR_LOAD_DC	developer	Performance			text			both						
+DM_VK_TBDR_LOAD_DC	developer	Performance			text		2 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_TBDR_LOG	developer	Diagnostics			text			both						
 DM_VK_TBDR_STORE_DC	developer	Performance			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_TBUF	developer	Graphics			text			both						

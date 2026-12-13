@@ -27,6 +27,7 @@ enum { NCHUNK = 32 };
 static struct { VkCommandBuffer cb; uint64_t fence; VkCommandBuffer x[NCHUNK]; VkFence vf; int vf_on; } g_slot[NSLOT];   // vf: set when its commit had no timeline signal (vf_on)   // x: the command buffers a submission goes on in once it hands its first part to the queue (chunk)
 static unsigned g_slot_i;
 static int g_chunk_draws = -1, g_nx; static uint64_t g_chunk_d0;   // chunk(): draws a part, parts this submission, draws at its part's start
+static uint64_t g_prev_sub_draws; static int g_chunk_pvr_adapt;   // PEANUTS: adaptive PowerVR chunking for high-draw games (e.g. BOTW)
 static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
@@ -604,7 +605,11 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     // little worse than 150 (2026-11-21)
     // PEANUTS: PowerVR (driver_id=7) with DM_VK_SUBMIT_TH=1 benefits from smaller chunks (50 draws) so the GPU starts work
     // early instead of sitting idle >20 ms (which causes Tensor G5's precise_ondemand governor to drop to 396 MHz).
+    // When DM_VK_CHUNK is unset on high-draw games (>=1500 draws, e.g. BOTW), wake up at 50 draws then scale to 200 draws
+    // for subsequent parts to cut vkQueueSubmit driver overhead roughly in half without losing the fast wakeup.
+    int chunk_set = VKA_ENV("DM_VK_CHUNK", -1) >= 0;
     g_chunk_draws = VKA_ENV("DM_VK_CHUNK", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 50 : 150);   // live: from the next submission
+    g_chunk_pvr_adapt = !chunk_set && V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY && g_prev_sub_draws >= 1500;
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
@@ -675,6 +680,7 @@ static void chunk(void) {
     g_cb = next; vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
+    if (g_chunk_pvr_adapt) g_chunk_draws = 200;   // PEANUTS: GPU already awake from part 1; use 200-draw chunks for the rest of the frame
 }
 // PEANUTS: DM_VK_CHUNK_PASS's default, on its own line to change after a wider comparison: 150 since 2026-11-21 (was 600), measured only on Breath of the Wild with
 // Turnip (see DM_VK_CHUNK above). Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler, in every game
@@ -767,7 +773,8 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     vka_gp_commit(g_cb, fence);
     VkResult r = vk.vkEndCommandBuffer(g_cb);
     g_rec_ns += now_ns() - g_sub_t0;
-    g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
+    g_prev_sub_draws = g_stat_draws - g_sub_draws0;
+    g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_prev_sub_draws, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
     vka_tex_gw_commit(fence);
     vka_floor_commit(tail);
     tc0 = now_ns();

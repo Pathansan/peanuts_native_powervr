@@ -929,13 +929,15 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (sp) { load_dc |= 1u << 9; store_dc |= 1u << 9; }
     } else {
         int tbdr_log = VKA_ENV("DM_VK_TBDR_LOG", 0);
-        // PEANUTS: opt-in (default 0): full_prim checks vertex count 3..6 without proving NDC [-1,1] coverage,
-        // so 4-vertex sub-tile quads into persistent atlases (e.g. BOTW terrain heightmap/albedo) wipe the layer.
-        if (VKA_ENV("DM_VK_TBDR_LOAD_DC", 0)) {
+        // PEANUTS: mode 2 (default on PowerVR) only enables LOAD_OP_DONT_CARE when the vertex shader is
+        // mathematically proven to cover full NDC [-1,1] (3-vertex gl_VertexIndex triangle, zero vertex inputs),
+        // preventing sub-tile atlas corruption (e.g. BOTW terrain heightmap/albedo). Mode 1 = heuristic 3..6 verts.
+        int load_dc_mode = VKA_ENV("DM_VK_TBDR_LOAD_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 2 : 0);
+        if (load_dc_mode) {
             int any_load = (dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) || (sp && sa.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
             for (int i = 0; !any_load && i < n; i++) if (ca[i].imageView && ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) any_load = 1;
             if (!any_load) { /* already cleared */ }
-            else if (R.layers > 1 || !full_prim || !fs || d->poly.mode != NVN_POLYGON_MODE_FILL || d->poly.cull != NVN_FACE_NONE || d->ms.a2c) { if (tbdr_log) g_tbdr.r_prim++; }
+            else if (R.layers > 1 || full_prim < (load_dc_mode == 2 ? 2 : 1) || !fs || d->poly.mode != NVN_POLYGON_MODE_FILL || d->poly.cull != NVN_FACE_NONE || d->ms.a2c) { if (tbdr_log) g_tbdr.r_prim++; }
             else if (!fs->no_kill) { if (tbdr_log) { if (fs->e->flags & DMSH_VK_F_ALPHA_TEST) g_tbdr.r_ez_at++; else g_tbdr.r_ez++; } }
             else if ((fs->no_kill == 2 || (fs->e->flags & DMSH_VK_F_ALPHA_TEST)) && d->color.alpha_func && d->color.alpha_func != NVN_ALPHA_FUNC_ALWAYS) { if (tbdr_log) g_tbdr.r_at++; }
             else if (!d->has_vp) { if (tbdr_log) g_tbdr.r_vpsc++; }
@@ -1364,8 +1366,17 @@ static int texstats_table(const vka_bstate *s, uint64_t fs, const vka_res *r, in
 }
 int vka_mesh_on(void) { return V.mesh && !V.memu; }
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
+uint64_t vka_mem_gen(void);
+typedef struct { uint64_t addr, size, gen; VkDescriptorBufferInfo bi; int valid; } ubo_cache_ent;
+static ubo_cache_ent g_uboc[32];
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
+    uint64_t gen = 0;
+    if (!UB.q.n) {
+        gen = vka_mem_gen();
+        ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 31u];
+        if (ce->valid && ce->addr == addr && ce->size == size && ce->gen == gen) { *bi = ce->bi; return 1; }
+    }
     VkBuffer b; VkDeviceSize o;
     uint64_t run = vka_gpu_addr_run(addr, size, &b, &o);   // PEANUTS: resolve virtual pool UBOs
     if (UB.q.n && ub_overlaps(addr, run ? run : size)) {   // PEANUTS
@@ -1379,7 +1390,14 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         mi = vka_ub_memo_put(&UB.q, addr, sz, oth); UB.m_span[mi] = s;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
-    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
+    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) {
+        *bi = (VkDescriptorBufferInfo){b, o, run};
+        if (!UB.q.n) {
+            ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 31u];
+            ce->addr = addr; ce->size = size; ce->gen = gen; ce->bi = *bi; ce->valid = 1;
+        }
+        return 1;
+    }
     vka_span s; if (!vka_scratch(size, V.ub_align, &s)) return 0;
     if (!cpu_read(addr, s.ptr, size)) { memset(s.ptr, 0, size); VRED_ONCE("uniform buffer at %#llx is not readable: it reads zeros", (unsigned long long)addr); }
     else if (run) VRED_ONCE("uniform buffer at %#llx is not %llu-byte aligned: bound as a copy of the CPU's bytes", (unsigned long long)addr, (unsigned long long)V.ub_align);
@@ -2047,7 +2065,7 @@ static int csa_find(uint16_t binding, uint16_t elem, VkImageView *v, VkFormat *f
 }
 // PEANUTS end
 static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const vka_res *r, int n, int pool, c0_at *c0) {
-    int tbuf_gw = vka_tex_gw_tbuf_pending(0, UINT64_MAX);   // PEANUTS(upstream-candidate)
+    int tbuf_gw = -1;   // PEANUTS(upstream-candidate): lazy check only if a buffer texture is bound
     for (int i = 0; i < n; i++) {
         if (g_w.n == VKA_DESC_MAX) { VRED_ONCE("more than %d descriptors in one draw", (int)VKA_DESC_MAX); return 0; }   // PEANUTS: VKA_DESC_MAX
         uint32_t k = g_w.n;
@@ -2116,7 +2134,10 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 // texture through an image see, and not into the texture's memory, which is said once
                 if (tid && storage && vka_tex_id_is_buffer(tid)) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)
                     VRED("shader %016llx binding %u: buffer texture ID %d bound as a storage image: its stores go into its image of rows, not into the texture's memory (a read of that memory, or through a texel buffer, does not see them)", (unsigned long long)sh->key, r[i].binding, tid); }
-                if (tid && !storage && tbuf_gw && vka_tex_id_is_buffer(tid) && tbuf_img_gpu(tid, r[i].dim) && vktb_memo_bind_gpu(&g_tig, tid, r[i].dim) && (v = vka_tbuf_image_view(tid, r[i].dim, &fmt))) tid = 0;   // PEANUTS: sampler chosen by the view format
+                if (tid && !storage && vka_tex_id_is_buffer(tid)) {
+                    if (tbuf_gw < 0) tbuf_gw = vka_tex_gw_tbuf_pending(0, UINT64_MAX);
+                    if (tbuf_gw && tbuf_img_gpu(tid, r[i].dim) && vktb_memo_bind_gpu(&g_tig, tid, r[i].dim) && (v = vka_tbuf_image_view(tid, r[i].dim, &fmt))) tid = 0;   // PEANUTS: sampler chosen by the view format
+                }
                 // PEANUTS end
                 // PEANUTS begin: cross-format compute storage image alias copy (#982): the dispatch's copy when one was made for this binding, ahead of the
                 // declared-format view (#1094), which would read the aliased original
@@ -3485,6 +3506,8 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     int full_prim = !mesh && !sh[2] && !sh[3] && !sh[4] && prim_fill &&
                     ((dw && !dw->mdi_cnt && !dw->ind && dw->count >= 3 && dw->count <= 6) ||
                      (di && !di->mdi_cnt && !di->ind && di->count >= 3 && di->count <= 6));
+    if (full_prim && sh[0] && sh[0]->full_ndc &&
+        ((dw && dw->count == 3) || (di && di->count == 3))) full_prim = 2;
     // PEANUTS: flush deferred pass-end attachment writes to pre-fragment stages only when a draw reads textures/memory in VS/TCS/TES/GS/MS or uses indirect args
     if (g_pbar_vs_src) {
         int need_pre = (dw && (dw->ind || dw->mdi_cnt)) || (di && (di->ind || di->mdi_cnt));

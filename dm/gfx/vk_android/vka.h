@@ -577,6 +577,7 @@ typedef struct vka_shader {
     vkid_tab idecl;                     // PEANUTS: its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)
     uint8_t rs_fetch;                   // PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on
     uint8_t no_kill;                    // PEANUTS: FS kill kind (1=none, 2=alpha-test epilogue only, 0=shader kill; TBDR LOAD_OP_DONT_CARE)
+    uint8_t full_ndc;                   // PEANUTS: VS mathematically proven to cover full [-1,1]x[-1,1] NDC for 3-vertex draw
     uint8_t reads_tex_or_mem;           // PEANUTS: stage reads textures, images, storage buffers, or gmem (TBDR barrier scoping)
 } vka_shader;
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform

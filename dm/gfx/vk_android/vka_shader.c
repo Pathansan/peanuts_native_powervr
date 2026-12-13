@@ -626,35 +626,102 @@ static void pvr_unorm_trunc(uint64_t key, uint32_t **words, size_t *bytes) {
 }
 
 // PEANUTS: PowerVR D-Series gets 2x ALU throughput and lower register pressure from FP16 (RelaxedPrecision).
-// Decorate fragment float32/vec arithmetic ops with RelaxedPrecision (0) when DM_VK_PVR_FP16 is set
-// (1 = all FS, 2 = deferred lighting/post shaders only).
+// DM_VK_PVR_FP16: 0 = off; 1 = all FS (unsafe on UVs/coords); 2 = Arceus deferred only;
+// 3 = taint-verified safe FP16 on pure linear color math only (default on PowerVR: keeps UVs, depths,
+// normals, bitcasts, comparisons, divisions, and transcendentals in full FP32).
 static void pvr_relaxed_precision(uint64_t key, uint32_t **words, size_t *bytes) {
-    int mode = VKA_ENV("DM_VK_PVR_FP16", 0);
+    int mode = VKA_ENV("DM_VK_PVR_FP16", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 3 : 0);
     if (!mode) return;
     if (mode == 2 && key != 0x3be95ee5087724c5ULL && key != 0xfa3842a1714385d7ULL &&
         key != 0x73f1192ee209ab42ULL && key != 0x65ef28e5be8fae46ULL) return;
-    if (mode == 3 && key != 0xd3a4873b6eca74e9ULL && key != 0x1b7a33a867bfa797ULL) return;
     if (mode == 4 && key != 0x1deaa6bf3c98f1f3ULL && key != 0x2b8863c5e8ac8c3aULL && key != 0xa6ca40d3f19c4b34ULL) return;
     uint32_t *w = *words; size_t nw = *bytes / 4;
-    if (nw < 5) return;
-    uint32_t f32_ty = 0, fvec[4] = {0}; int nfv = 0;
-    size_t decor_end = 5;
+    if (nw < 5 || w[0] != 0x07230203u) return;
+    uint32_t bound = w[3];
+    if (!bound || bound > (1u << 22)) return;
+    uint32_t glsl = 0, f32_ty = 0, fvec[4] = {0}; int nfv = 0;
+    size_t decor_end = 5, fn_start = nw;
+    uint8_t *unsafe = (mode == 3) ? calloc(bound, 1) : NULL;
+    if (mode == 3 && !unsafe) return;
     for (size_t i = 5; i < nw;) {
         uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
-        if (!ln || ln > nw - i) return;
-        if (op == 22u && ln >= 3u && w[i + 2] == 32u) f32_ty = w[i + 1];
+        if (!ln || ln > nw - i) { free(unsafe); return; }
+        if (op == 11u && ln >= 6u && !memcmp(w + i + 2, "GLSL.std.450", 13)) glsl = w[i + 1];
+        else if (op == 22u && ln >= 3u && w[i + 2] == 32u) f32_ty = w[i + 1];
         else if (op == 23u && ln >= 4u && f32_ty && w[i + 2] == f32_ty && nfv < 4) fvec[nfv++] = w[i + 1];
-        else if (op == 71u || op == 72u || op == 73u || op == 74u || op == 75u) decor_end = i + ln;
-        else if (op == 248u) break;
+        else if (op == 71u || op == 72u || op == 73u || op == 74u || op == 75u) {
+            decor_end = i + ln;
+            if (unsafe && op == 71u && ln >= 3u && w[i + 1] < bound && (w[i + 2] == 42u || w[i + 2] == 11u)) unsafe[w[i + 1]] = 1; // NoContraction or BuiltIn
+        } else if (op == 59u && ln >= 4u && unsafe && w[i + 2] < bound && w[i + 3] == 1u) {
+            unsafe[w[i + 2]] = 1; // Input variable (UVs, ray vectors, interpolants)
+        } else if (op == 248u || op == 54u) { fn_start = i; break; }
         if ((op >= 19u && op <= 23u) && decor_end == 5) decor_end = i;
         i += ln;
     }
-    if (!f32_ty) return;
+    if (!f32_ty) { free(unsafe); return; }
+    if (unsafe && fn_start < nw) {
+        for (int pass = 0; pass < 3; pass++) {
+            for (size_t i = fn_start; i < nw;) {
+                uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
+                if (!ln || ln > nw - i) break;
+                if (op == 65u && ln >= 4u && w[i + 2] < bound && w[i + 3] < bound && unsafe[w[i + 3]]) {
+                    unsafe[w[i + 2]] = 1; // OpAccessChain from unsafe ptr
+                } else if (op == 61u && ln >= 4u && w[i + 2] < bound && w[i + 3] < bound && unsafe[w[i + 3]]) {
+                    unsafe[w[i + 2]] = 1; // OpLoad from Input / BuiltIn / unsafe ptr
+                } else if (op == 62u && ln >= 3u && w[i + 1] < bound && w[i + 2] < bound && unsafe[w[i + 1]]) {
+                    unsafe[w[i + 2]] = 1; // OpStore to BuiltIn (e.g. gl_FragDepth)
+                } else if ((op >= 87u && op <= 98u) && ln >= 5u) {
+                    // Texture coords / LOD / gather are always precision-sensitive
+                    for (uint32_t k = 4; k < ln; k++) if (w[i + k] < bound) unsafe[w[i + k]] = 1;
+                    if (op == 96u || op == 97u || op == 95u) { if (w[i + 2] < bound) unsafe[w[i + 2]] = 1; }
+                } else if (op == 99u && ln >= 4u) { // OpImageWrite
+                    for (uint32_t k = 2; k < ln; k++) if (w[i + k] < bound) unsafe[w[i + k]] = 1;
+                } else if (op == 124u || op == 109u || op == 110u || op == 111u || op == 112u ||
+                           op == 136u || op == 140u || op == 141u || op == 156u || op == 157u ||
+                           (op >= 180u && op <= 191u)) {
+                    for (uint32_t k = 2; k < ln; k++) if (w[i + k] < bound) unsafe[w[i + k]] = 1;
+                } else if (op == 12u && ln >= 6u && w[i + 3] == glsl) {
+                    uint32_t eo = w[i + 4];
+                    // Keep rounding/trunc, transcendentals, sqrt/invsqrt, normalize/length/dot in FP32
+                    if (eo != 50u && eo != 79u && eo != 80u && eo != 81u && eo != 46u) {
+                        if (w[i + 2] < bound) unsafe[w[i + 2]] = 1;
+                        for (uint32_t k = 5; k < ln; k++) if (w[i + k] < bound) unsafe[w[i + k]] = 1;
+                    }
+                } else if (op == 169u && ln >= 4u && w[i + 3] < bound) { // OpSelect cond
+                    unsafe[w[i + 3]] = 1;
+                } else if (op == 250u && ln >= 2u && w[i + 1] < bound) { // OpBranchConditional cond
+                    unsafe[w[i + 1]] = 1;
+                }
+                i += ln;
+            }
+            // Backward propagation: if result is unsafe, taint operands of linear/composite ops
+            for (size_t i = fn_start; i < nw;) {
+                uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
+                if (!ln || ln > nw - i) break;
+                if ((op == 127u || op == 129u || op == 131u || op == 133u || op == 79u || op == 80u || op == 81u || op == 82u || op == 83u || op == 169u) &&
+                    ln >= 4u && w[i + 2] < bound && unsafe[w[i + 2]]) {
+                    uint32_t s = (op == 169u) ? 4u : 3u;
+                    for (uint32_t k = s; k < ln; k++) if (w[i + k] < bound) unsafe[w[i + k]] = 1;
+                } else if (op == 12u && ln >= 6u && w[i + 3] == glsl && w[i + 2] < bound && unsafe[w[i + 2]]) {
+                    for (uint32_t k = 5; k < ln; k++) if (w[i + k] < bound) unsafe[w[i + k]] = 1;
+                }
+                i += ln;
+            }
+        }
+    }
+    #define FP16_OP_MATCH(op_, ln_, i_) ( \
+        (mode == 3) ? \
+        ((op_ == 127u || op_ == 129u || op_ == 131u || op_ == 133u || \
+          (op_ == 12u && ln_ >= 6u && w[i_ + 3] == glsl && (w[i_ + 4] == 50u || w[i_ + 4] == 79u || w[i_ + 4] == 80u || w[i_ + 4] == 81u || w[i_ + 4] == 46u))) && \
+         ln_ >= 4u && w[i_ + 2] < bound && !unsafe[w[i_ + 2]] && \
+         ({ int ok_ = 1; uint32_t s_ = (op_ == 12u) ? 5u : 3u; for (uint32_t k_ = s_; k_ < ln_; k_++) if (w[i_ + k_] < bound && unsafe[w[i_ + k_]]) ok_ = 0; ok_; })) : \
+        ((op_ == 12u || op_ == 127u || op_ == 129u || op_ == 131u || op_ == 133u || op_ == 136u || op_ == 142u || op_ == 144u || op_ == 146u) && ln_ >= 3u) \
+    )
     size_t ndec = 0;
     for (size_t i = decor_end; i < nw;) {
         uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
-        if (!ln || ln > nw - i) return;
-        if ((op == 12u || op == 127u || op == 129u || op == 131u || op == 133u || op == 136u || op == 142u || op == 144u || op == 146u) && ln >= 3u) {
+        if (!ln || ln > nw - i) { free(unsafe); return; }
+        if (FP16_OP_MATCH(op, ln, i)) {
             uint32_t rt = w[i + 1];
             int match = (rt == f32_ty);
             for (int k = 0; k < nfv && !match; k++) if (rt == fvec[k]) match = 1;
@@ -662,14 +729,14 @@ static void pvr_relaxed_precision(uint64_t key, uint32_t **words, size_t *bytes)
         }
         i += ln;
     }
-    if (!ndec) return;
+    if (!ndec) { free(unsafe); return; }
     uint32_t *out = malloc((nw + ndec * 3u) * sizeof *out);
-    if (!out) return;
+    if (!out) { free(unsafe); return; }
     memcpy(out, w, decor_end * sizeof *out);
     size_t o = decor_end;
     for (size_t i = decor_end; i < nw;) {
         uint32_t ln = w[i] >> 16, op = w[i] & 0xffffu;
-        if ((op == 12u || op == 127u || op == 129u || op == 131u || op == 133u || op == 136u || op == 142u || op == 144u || op == 146u) && ln >= 3u) {
+        if (FP16_OP_MATCH(op, ln, i)) {
             uint32_t rt = w[i + 1];
             int match = (rt == f32_ty);
             for (int k = 0; k < nfv && !match; k++) if (rt == fvec[k]) match = 1;
@@ -677,6 +744,8 @@ static void pvr_relaxed_precision(uint64_t key, uint32_t **words, size_t *bytes)
         }
         i += ln;
     }
+    #undef FP16_OP_MATCH
+    free(unsafe);
     memcpy(out + o, w + decor_end, (nw - decor_end) * sizeof *out);
     o += nw - decor_end;
     free(w);
@@ -838,6 +907,193 @@ static uint8_t spv_kill_kind(const uint32_t *w, size_t nw, int has_alpha_test) {
         i += wc;
     }
     return saw_at ? 2 : 1;
+}
+// PEANUTS: mathematically prove that a vertex shader with 0 vertex inputs covers the entire [-1,1]x[-1,1]
+// NDC square on a 3-vertex draw (gl_VertexIndex = 0,1,2) without reading UBOs/textures into gl_Position.{x,y,w}.
+static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
+    if (nw < 5 || w[0] != 0x07230203u) return 0;
+    uint32_t bound = w[3];
+    if (!bound || bound > (1u << 16)) return 0;
+    uint32_t glsl = 0, f32_ty = 0, i32_ty = 0, u32_ty = 0, bool_ty = 0, v4f_ty = 0;
+    uint32_t vi_var = 0, pv_type = 0, pv_var = 0, pos_var = 0;
+    uint8_t *kind = calloc(bound, 1);
+    uint32_t *val = calloc((size_t)bound * 4u, sizeof *val);
+    size_t *lbl_off = calloc(bound, sizeof *lbl_off);
+    if (!kind || !val || !lbl_off) { free(kind); free(val); free(lbl_off); return 0; }
+    enum { K_UNSET = 0, K_CONST = 1, K_VEC = 2, K_VI = 3, K_POS_PTR = 4, K_FN_PTR = 5, K_UNK = 6 };
+    size_t fn_start = nw, fn_end = nw;
+    for (size_t i = 5; i < nw;) {
+        uint32_t wc = w[i] >> 16, op = w[i] & 0xffffu;
+        if (!wc || i + wc > nw) { free(kind); free(val); free(lbl_off); return 0; }
+        if (op == 11u && wc >= 6u && !memcmp(w + i + 2, "GLSL.std.450", 13)) glsl = w[i + 1];
+        else if (op == 20u && wc == 2u) bool_ty = w[i + 1];
+        else if (op == 21u && wc == 4u && w[i + 2] == 32u) { if (w[i + 3]) i32_ty = w[i + 1]; else u32_ty = w[i + 1]; }
+        else if (op == 22u && wc == 3u && w[i + 2] == 32u) f32_ty = w[i + 1];
+        else if (op == 23u && wc == 4u && f32_ty && w[i + 2] == f32_ty && w[i + 3] == 4u) v4f_ty = w[i + 1];
+        else if (op == 71u && wc == 4u && w[i + 2] == 11u && w[i + 3] == 42u) vi_var = w[i + 1]; // BuiltIn VertexIndex
+        else if (op == 71u && wc == 4u && w[i + 2] == 11u && w[i + 3] == 0u) pos_var = w[i + 1]; // BuiltIn Position
+        else if (op == 72u && wc == 5u && w[i + 3] == 11u && w[i + 4] == 0u && w[i + 2] == 0u) pv_type = w[i + 1]; // Member 0 BuiltIn Position
+        else if (op == 41u && wc == 3u && w[i + 2] < bound) { kind[w[i + 2]] = K_CONST; val[w[i + 2] * 4] = 1u; }
+        else if (op == 42u && wc == 3u && w[i + 2] < bound) { kind[w[i + 2]] = K_CONST; val[w[i + 2] * 4] = 0u; }
+        else if (op == 43u && wc == 4u && w[i + 2] < bound) { kind[w[i + 2]] = K_CONST; val[w[i + 2] * 4] = w[i + 3]; }
+        else if (op == 44u && wc >= 4u && wc <= 7u && w[i + 2] < bound && w[i + 1] == v4f_ty) {
+            kind[w[i + 2]] = K_VEC;
+            for (uint32_t c = 0; c < wc - 3u; c++) { uint32_t id = w[i + 3 + c]; val[w[i + 2] * 4 + c] = (id < bound && kind[id] == K_CONST) ? val[id * 4] : 0u; }
+        } else if (op == 50u && wc == 3u && w[i + 2] < bound) { kind[w[i + 2]] = K_CONST; val[w[i + 2] * 4] = 0u; } // SpecConstantFalse
+        else if (op == 59u && wc >= 4u && w[i + 2] < bound) { // OpVariable
+            uint32_t sc = w[i + 3];
+            if (sc == 1u && w[i + 2] == vi_var) kind[w[i + 2]] = K_VI;
+            else if (sc == 3u && (w[i + 2] == pos_var || pv_type)) {
+                // Only match gl_PerVertex or Position var; check pointer type target if needed, or match pos_var
+                if (w[i + 2] == pos_var) { kind[w[i + 2]] = K_POS_PTR; val[w[i + 2] * 4] = 4u; }
+                else if (pv_type && !pv_var) { pv_var = w[i + 2]; kind[w[i + 2]] = K_POS_PTR; val[w[i + 2] * 4] = 5u; }
+                else kind[w[i + 2]] = K_UNK;
+            } else kind[w[i + 2]] = K_UNK;
+        } else if (op == 54u && fn_start == nw) { fn_start = i; }
+        else if (op == 56u && fn_start != nw && fn_end == nw) { fn_end = i; break; }
+        else if (op == 248u && fn_start != nw && w[i + 1] < bound) lbl_off[w[i + 1]] = i;
+        i += wc;
+    }
+    if (!vi_var || !f32_ty || fn_start == nw || fn_end == nw) { free(kind); free(val); free(lbl_off); return 0; }
+    uint8_t *base_kind = malloc(bound); uint32_t *base_val = malloc((size_t)bound * 4u * sizeof *base_val);
+    if (!base_kind || !base_val) { free(base_kind); free(base_val); free(kind); free(val); free(lbl_off); return 0; }
+    memcpy(base_kind, kind, bound); memcpy(base_val, val, (size_t)bound * 4u * sizeof *base_val);
+    float px[3] = {0}, py[3] = {0};
+    int ok = 1;
+    for (uint32_t vi = 0; vi < 3 && ok; vi++) {
+        memcpy(kind, base_kind, bound); memcpy(val, base_val, (size_t)bound * 4u * sizeof *base_val);
+        uint32_t fn_mem[64] = {0}; uint8_t fn_k[64] = {0}; uint32_t nfn = 0;
+        uint32_t pos_u[4] = {0}; uint8_t pos_k[4] = {0};
+        size_t pc = fn_start + (w[fn_start] >> 16);
+        int steps = 0;
+        while (pc < fn_end && steps++ < 4096) {
+            uint32_t wc = w[pc] >> 16, op = w[pc] & 0xffffu;
+            if (!wc || pc + wc > fn_end) { ok = 0; break; }
+            if (op == 253u) break; // OpReturn
+            if (op == 248u || op == 247u) { pc += wc; continue; } // OpLabel, OpSelectionMerge
+            if (op == 249u && wc == 2u) { uint32_t l = w[pc + 1]; if (l >= bound || !lbl_off[l]) { ok = 0; break; } pc = lbl_off[l]; continue; } // OpBranch
+            if (op == 250u && wc >= 4u) { // OpBranchConditional
+                uint32_t c = w[pc + 1], lt = w[pc + 2], lf = w[pc + 3];
+                if (c >= bound || kind[c] != K_CONST) { ok = 0; break; }
+                uint32_t l = val[c * 4] ? lt : lf;
+                if (l >= bound || !lbl_off[l]) { ok = 0; break; }
+                pc = lbl_off[l]; continue;
+            }
+            if (op == 59u && wc >= 4u && w[pc + 2] < bound && w[pc + 3] == 7u) { // OpVariable Function
+                if (nfn >= 64) { ok = 0; break; }
+                kind[w[pc + 2]] = K_FN_PTR; val[w[pc + 2] * 4] = nfn++;
+                pc += wc; continue;
+            }
+            if (op == 65u && wc >= 4u && w[pc + 2] < bound && w[pc + 3] < bound) { // OpAccessChain
+                uint32_t base = w[pc + 3], rid = w[pc + 2];
+                if (kind[base] == K_POS_PTR && val[base * 4] == 5u && wc >= 5u) {
+                    uint32_t m0 = w[pc + 4];
+                    if (m0 < bound && kind[m0] == K_CONST && val[m0 * 4] == 0u) {
+                        if (wc == 5u) { kind[rid] = K_POS_PTR; val[rid * 4] = 4u; }
+                        else if (wc == 6u && w[pc + 5] < bound && kind[w[pc + 5]] == K_CONST && val[w[pc + 5] * 4] < 4u) {
+                            kind[rid] = K_POS_PTR; val[rid * 4] = val[w[pc + 5] * 4];
+                        } else kind[rid] = K_UNK;
+                    } else kind[rid] = K_UNK;
+                } else kind[rid] = K_UNK;
+                pc += wc; continue;
+            }
+            if (op == 62u && wc >= 3u && w[pc + 1] < bound && w[pc + 2] < bound) { // OpStore
+                uint32_t p = w[pc + 1], v = w[pc + 2];
+                if (kind[p] == K_FN_PTR) {
+                    uint32_t slot = val[p * 4]; fn_k[slot] = kind[v]; fn_mem[slot] = val[v * 4];
+                } else if (kind[p] == K_POS_PTR) {
+                    uint32_t c = val[p * 4];
+                    if (c < 4u) { pos_k[c] = kind[v]; pos_u[c] = val[v * 4]; }
+                    else if (c == 4u && kind[v] == K_VEC) { for (int k = 0; k < 4; k++) { pos_k[k] = K_CONST; pos_u[k] = val[v * 4 + k]; } }
+                    else if (c == 4u) { for (int k = 0; k < 4; k++) pos_k[k] = K_UNK; }
+                }
+                pc += wc; continue;
+            }
+            if (op == 61u && wc >= 4u && w[pc + 2] < bound && w[pc + 3] < bound) { // OpLoad
+                uint32_t rid = w[pc + 2], p = w[pc + 3];
+                if (kind[p] == K_VI) { kind[rid] = K_CONST; val[rid * 4] = vi; }
+                else if (kind[p] == K_FN_PTR) { uint32_t slot = val[p * 4]; kind[rid] = fn_k[slot]; val[rid * 4] = fn_mem[slot]; }
+                else if (kind[p] == K_POS_PTR && val[p * 4] == 4u) {
+                    int all_c = 1; for (int k = 0; k < 4; k++) if (pos_k[k] != K_CONST) all_c = 0;
+                    kind[rid] = K_VEC; for (int k = 0; k < 4; k++) val[rid * 4 + k] = (pos_k[k] == K_CONST) ? pos_u[k] : 0u;
+                    (void)all_c;
+                } else kind[rid] = K_UNK;
+                pc += wc; continue;
+            }
+            if (wc >= 3u && w[pc + 2] < bound) {
+                uint32_t ty = w[pc + 1], rid = w[pc + 2];
+                if (op == 124u && wc == 4u && w[pc + 3] < bound) { // OpBitcast
+                    kind[rid] = kind[w[pc + 3]]; val[rid * 4] = val[w[pc + 3] * 4];
+                } else if (op == 83u && wc == 4u && w[pc + 3] < bound) { // OpCopyObject
+                    kind[rid] = kind[w[pc + 3]]; for (int k = 0; k < 4; k++) val[rid * 4 + k] = val[w[pc + 3] * 4 + k];
+                } else if (op == 81u && wc == 5u && w[pc + 3] < bound && w[pc + 4] < 4u) { // OpCompositeExtract
+                    uint32_t src = w[pc + 3], idx = w[pc + 4];
+                    if (kind[src] == K_VEC) {
+                        // Keep track of whether gl_Position.z was unknown: if src is loaded from gl_PerVertex, only .x/.y/.w matter
+                        kind[rid] = (src < bound && pos_k[idx] == K_UNK && idx == 2u) ? K_UNK : K_CONST;
+                        val[rid * 4] = val[src * 4 + idx];
+                    } else kind[rid] = K_UNK;
+                } else if (op == 82u && wc == 6u && w[pc + 3] < bound && w[pc + 4] < bound && w[pc + 5] < 4u) { // OpCompositeInsert
+                    uint32_t v = w[pc + 3], comp = w[pc + 4], idx = w[pc + 5];
+                    if (kind[comp] == K_VEC) {
+                        kind[rid] = K_VEC; for (int k = 0; k < 4; k++) val[rid * 4 + k] = val[comp * 4 + k];
+                        if (kind[v] == K_CONST) val[rid * 4 + idx] = val[v * 4];
+                        else if (idx == 2u) pos_k[2] = K_UNK;
+                        else kind[rid] = K_UNK;
+                    } else kind[rid] = K_UNK;
+                } else if (op == 170u && wc == 5u && w[pc + 3] < bound && w[pc + 4] < bound) { // OpIEqual
+                    if (kind[w[pc + 3]] == K_CONST && kind[w[pc + 4]] == K_CONST) {
+                        kind[rid] = K_CONST; val[rid * 4] = (val[w[pc + 3] * 4] == val[w[pc + 4] * 4]);
+                    } else kind[rid] = K_UNK;
+                } else if (op == 171u && wc == 5u && w[pc + 3] < bound && w[pc + 4] < bound) { // OpINotEqual
+                    if (kind[w[pc + 3]] == K_CONST && kind[w[pc + 4]] == K_CONST) {
+                        kind[rid] = K_CONST; val[rid * 4] = (val[w[pc + 3] * 4] != val[w[pc + 4] * 4]);
+                    } else kind[rid] = K_UNK;
+                } else if (op == 168u && wc == 4u && w[pc + 3] < bound) { // OpLogicalNot
+                    if (kind[w[pc + 3]] == K_CONST) { kind[rid] = K_CONST; val[rid * 4] = !val[w[pc + 3] * 4]; } else kind[rid] = K_UNK;
+                } else if (op == 169u && wc == 6u && w[pc + 3] < bound && w[pc + 4] < bound && w[pc + 5] < bound) { // OpSelect
+                    uint32_t c = w[pc + 3], t = w[pc + 4], f = w[pc + 5];
+                    if (kind[c] == K_CONST) { uint32_t s = val[c * 4] ? t : f; kind[rid] = kind[s]; val[rid * 4] = val[s * 4]; }
+                    else kind[rid] = K_UNK;
+                } else if (op == 111u && wc == 4u && w[pc + 3] < bound && kind[w[pc + 3]] == K_CONST) { // OpConvertSToF
+                    float f = (float)(int32_t)val[w[pc + 3] * 4]; kind[rid] = K_CONST; memcpy(&val[rid * 4], &f, 4);
+                } else if (op == 112u && wc == 4u && w[pc + 3] < bound && kind[w[pc + 3]] == K_CONST) { // OpConvertUToF
+                    float f = (float)val[w[pc + 3] * 4]; kind[rid] = K_CONST; memcpy(&val[rid * 4], &f, 4);
+                } else if (ty == f32_ty && op == 127u && wc == 4u && w[pc + 3] < bound && kind[w[pc + 3]] == K_CONST) { // OpFNegate
+                    float a; memcpy(&a, &val[w[pc + 3] * 4], 4); a = -a; kind[rid] = K_CONST; memcpy(&val[rid * 4], &a, 4);
+                } else if (ty == f32_ty && (op == 129u || op == 131u || op == 133u) && wc == 5u &&
+                           w[pc + 3] < bound && w[pc + 4] < bound && kind[w[pc + 3]] == K_CONST && kind[w[pc + 4]] == K_CONST) {
+                    float a, b, r; memcpy(&a, &val[w[pc + 3] * 4], 4); memcpy(&b, &val[w[pc + 4] * 4], 4);
+                    r = (op == 129u) ? a + b : (op == 131u) ? a - b : a * b;
+                    kind[rid] = K_CONST; memcpy(&val[rid * 4], &r, 4);
+                } else if (ty == f32_ty && op == 12u && wc == 8u && w[pc + 3] == glsl && w[pc + 4] == 50u &&
+                           w[pc + 5] < bound && w[pc + 6] < bound && w[pc + 7] < bound &&
+                           kind[w[pc + 5]] == K_CONST && kind[w[pc + 6]] == K_CONST && kind[w[pc + 7]] == K_CONST) { // Fma
+                    float a, b, c, r; memcpy(&a, &val[w[pc + 5] * 4], 4); memcpy(&b, &val[w[pc + 6] * 4], 4); memcpy(&c, &val[w[pc + 7] * 4], 4);
+                    r = a * b + c; kind[rid] = K_CONST; memcpy(&val[rid * 4], &r, 4);
+                } else kind[rid] = K_UNK;
+            }
+            pc += wc;
+        }
+        if (pos_k[0] != K_CONST || pos_k[1] != K_CONST || pos_k[3] != K_CONST) { ok = 0; break; }
+        float x, y, ww; memcpy(&x, &pos_u[0], 4); memcpy(&y, &pos_u[1], 4); memcpy(&ww, &pos_u[3], 4);
+        if (!(ww > 0.0f) || !isfinite(x) || !isfinite(y) || !isfinite(ww)) { ok = 0; break; }
+        px[vi] = x / ww; py[vi] = y / ww;
+    }
+    free(base_kind); free(base_val); free(kind); free(val); free(lbl_off);
+    if (!ok) return 0;
+    float area = (px[1] - px[0]) * (py[2] - py[0]) - (py[1] - py[0]) * (px[2] - px[0]);
+    if (fabsf(area) < 1.0f) return 0;
+    float sgn = area > 0.0f ? 1.0f : -1.0f;
+    static const float cx[4] = {-1.0f, 1.0f, -1.0f, 1.0f}, cy[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
+    for (int k = 0; k < 4; k++) {
+        for (int e = 0; e < 3; e++) {
+            int j = (e + 1) % 3;
+            float cross = (px[j] - px[e]) * (cy[k] - py[e]) - (py[j] - py[e]) * (cx[k] - px[e]);
+            if (cross * sgn < -1e-4f) return 0;
+        }
+    }
+    return 1;
 }
 static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, uint8_t *no_kill, int variant) {
     size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
@@ -1187,6 +1443,10 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
         memset(s->fcomp, 0xf, sizeof s->fcomp);
         if (m && V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) {}   // drawn through compute: its converted modules are made at its first draw (vka_memu.c)
         else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, e->stage == DMSH_VK_STAGE_FS ? &s->no_kill : NULL, DMSH_VK_MOD_BASE); // PEANUTS (PR #164)
+        if (e->stage == DMSH_VK_STAGE_VS && !e->vin_mask) {
+            size_t vnb = 0; char e4[96]; uint32_t *vw = vka_shlib_spirv(L, m, &vnb, e4, sizeof e4);
+            if (vw) { s->full_ndc = vs_proves_fullscreen(vw, vnb / 4); free(vw); }
+        }
         if (m && !why && vka_rs_on() && s->mods[DMSH_VK_MOD_BASE]) rs_scan(s, L, e, m);   // PEANUTS: DM_RES_SCALE: its use of the translator's scale code (above)
         // PEANUTS: the formats its shader images declare (vka_imgdecl.h), when it has any. Not on Qualcomm's driver (512.676, Adreno 740): an R32_UINT / R32G32_UINT view
         // puts that format in the image's format list, the driver then makes the image without UBWC, and Kirby Star Allies' G-buffer, drawn uncompressed, came out in five
