@@ -1368,13 +1368,14 @@ int vka_mesh_on(void) { return V.mesh && !V.memu; }
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
 uint64_t vka_mem_gen(void);
 typedef struct { uint64_t addr, size, gen; VkDescriptorBufferInfo bi; int valid; } ubo_cache_ent;
-static ubo_cache_ent g_uboc[32];
+static ubo_cache_ent g_uboc[256];
+static ubo_cache_ent g_ssboc[256];
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
     uint64_t gen = 0;
     if (!UB.q.n) {
         gen = vka_mem_gen();
-        ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 31u];
+        ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 255u];
         if (ce->valid && ce->addr == addr && ce->size == size && ce->gen == gen) { *bi = ce->bi; return 1; }
     }
     VkBuffer b; VkDeviceSize o;
@@ -1393,7 +1394,7 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (run && !(o % V.ub_align) && !(addr % V.ub_align)) {
         *bi = (VkDescriptorBufferInfo){b, o, run};
         if (!UB.q.n) {
-            ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 31u];
+            ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 255u];
             ce->addr = addr; ce->size = size; ce->gen = gen; ce->bi = *bi; ce->valid = 1;
         }
         return 1;
@@ -1653,11 +1654,17 @@ static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, 
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
 static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
+    uint64_t qsz = size ? size : V.sb_range;
+    uint64_t gen = vka_mem_gen();
+    ubo_cache_ent *ce = &g_ssboc[((addr >> 6) ^ (addr >> 15)) & 255u];
+    if (ce->valid && ce->addr == addr && ce->size == qsz && ce->gen == gen) { *bi = ce->bi; return 1; }
     VkBuffer b; VkDeviceSize o;
-    uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
+    uint64_t run = vka_gpu_addr_run(addr, qsz, &b, &o);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
-    *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
+    *bi = (VkDescriptorBufferInfo){b, o, run};
+    ce->addr = addr; ce->size = qsz; ce->gen = gen; ce->bi = *bi; ce->valid = 1;
+    return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
 // bytes binds the same scratch span (DM_VK_DRV_MEMO, live, default 1). Each draw used to fill a fresh 2.5 KB span per segment it reads (memset and fill into scratch, under
@@ -1669,8 +1676,8 @@ static struct { int valid; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; 
 static struct { int valid; vka_gmem_gen_t gen; vka_span s; } g_gm;   // PEANUTS: segment + sparse pair gen
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 static struct { int valid, alpha; uint32_t ref; float rs0, v; vka_span s; } g_sm_rs;   // PEANUTS: the support buffer with the resolution scale in it (rs_support), kept as g_sm_ref is
-static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
-static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); }
+static int g_drv_memo = 1, g_drv_stamp = 1, g_sb_gw = DM_GAME_SB_GW, g_tbuf_mode = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
+static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); g_sb_gw = VKA_ENV("DM_VK_SB_GW", DM_GAME_SB_GW); g_tbuf_mode = VKA_ENV("DM_VK_TBUF", 1); }
 // What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample
 // PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same
 // key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission,
@@ -2083,7 +2090,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                     // so a buffer texture over it is not read through the CPU's bytes while the work that stores into it is not done (vka_tbuf.h vka_tbuf_sb_tb). Off
                     // by default: nearly every storage buffer bind has a size, so for every game it would keep the pending-write list busy (the g_gw_tb == 0 fast path
                     // of vka_tex_gw_tbuf_pending) and move buffer textures off the CPU's copy. DM_VK_SB_GW=0 / 1 overrides the profile both ways
-                    if (vka_tbuf_sb_tb(r[i].size, VKA_ENV("DM_VK_SB_GW", DM_GAME_SB_GW))) vka_tex_gw_tbuf(r[i].addr, bi->range); else vka_tex_gw_opaque(r[i].addr, bi->range);
+                    if (vka_tbuf_sb_tb(r[i].size, g_sb_gw)) vka_tex_gw_tbuf(r[i].addr, bi->range); else vka_tex_gw_opaque(r[i].addr, bi->range);
                 }
                 if (ok && storage) sb_peek_note(sh->key, st, &r[i]);
                 if (ok && !storage) ub_peek_note(sh->key, st, &r[i]);
@@ -2177,7 +2184,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             // PEANUTS: a buffer texture bound to a texel buffer slot is a view of its elements in guest memory, this fork's first (tbuf_view: the CPU's copy of a small read-only
             // buffer, a copy the GPU makes of one it wrote, an offset the device cannot view in place); upstream's view in place (vka_tbuf_view) where that has none to give
             // and for a texture record. No texture or no view reads as a null texel buffer (zeros)
-            int tm = VKA_ENV("DM_VK_TBUF", 1), tb = tm && !(storage && tm == 2);   // PEANUTS: upstream's switch holds for this fork's view too (0: none bound, 2: none written)
+            int tm = g_tbuf_mode, tb = tm && !(storage && tm == 2);   // PEANUTS: upstream's switch holds for this fork's view too (0: none bound, 2: none written)
             VkBufferView bv = tb && (r[i].what == VKA_R_TBUF || r[i].what == VKA_R_IMG) && r[i].tid ? tbuf_view(sh, r[i].tid, &r[i], storage) : VK_NULL_HANDLE;   // PEANUTS
             if (!bv && (r[i].what == VKA_R_TBUF || r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid) bv = vka_tbuf_view(r[i].tid, storage);
             if (!bv && !V.null_desc) { VRED_ONCE("an unbound texel buffer and no null descriptors: the draw is skipped"); g_skip_dev[VKS_FEATURE]++; return 0; }
