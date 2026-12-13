@@ -914,7 +914,7 @@ static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
     if (nw < 5 || w[0] != 0x07230203u) return 0;
     uint32_t bound = w[3];
     if (!bound || bound > (1u << 16)) return 0;
-    uint32_t glsl = 0, f32_ty = 0, i32_ty = 0, u32_ty = 0, bool_ty = 0, v4f_ty = 0;
+    uint32_t glsl = 0, f32_ty = 0, v4f_ty = 0;
     uint32_t vi_var = 0, pv_type = 0, pv_var = 0, pos_var = 0;
     uint8_t *kind = calloc(bound, 1);
     uint32_t *val = calloc((size_t)bound * 4u, sizeof *val);
@@ -926,8 +926,6 @@ static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
         uint32_t wc = w[i] >> 16, op = w[i] & 0xffffu;
         if (!wc || i + wc > nw) { free(kind); free(val); free(lbl_off); return 0; }
         if (op == 11u && wc >= 6u && !memcmp(w + i + 2, "GLSL.std.450", 13)) glsl = w[i + 1];
-        else if (op == 20u && wc == 2u) bool_ty = w[i + 1];
-        else if (op == 21u && wc == 4u && w[i + 2] == 32u) { if (w[i + 3]) i32_ty = w[i + 1]; else u32_ty = w[i + 1]; }
         else if (op == 22u && wc == 3u && w[i + 2] == 32u) f32_ty = w[i + 1];
         else if (op == 23u && wc == 4u && f32_ty && w[i + 2] == f32_ty && w[i + 3] == 4u) v4f_ty = w[i + 1];
         else if (op == 71u && wc == 4u && w[i + 2] == 11u && w[i + 3] == 42u) vi_var = w[i + 1]; // BuiltIn VertexIndex
@@ -1077,13 +1075,14 @@ static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
         }
         if (pos_k[0] != K_CONST || pos_k[1] != K_CONST || pos_k[3] != K_CONST) { ok = 0; break; }
         float x, y, ww; memcpy(&x, &pos_u[0], 4); memcpy(&y, &pos_u[1], 4); memcpy(&ww, &pos_u[3], 4);
-        if (!(ww > 0.0f) || !isfinite(x) || !isfinite(y) || !isfinite(ww)) { ok = 0; break; }
+        if (!(ww > 0.0f) || (pos_u[0] & 0x7f800000u) == 0x7f800000u ||
+            (pos_u[1] & 0x7f800000u) == 0x7f800000u || (pos_u[3] & 0x7f800000u) == 0x7f800000u) { ok = 0; break; }
         px[vi] = x / ww; py[vi] = y / ww;
     }
     free(base_kind); free(base_val); free(kind); free(val); free(lbl_off);
     if (!ok) return 0;
     float area = (px[1] - px[0]) * (py[2] - py[0]) - (py[1] - py[0]) * (px[2] - px[0]);
-    if (fabsf(area) < 1.0f) return 0;
+    if (area > -1.0f && area < 1.0f) return 0;
     float sgn = area > 0.0f ? 1.0f : -1.0f;
     static const float cx[4] = {-1.0f, 1.0f, -1.0f, 1.0f}, cy[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
     for (int k = 0; k < 4; k++) {
