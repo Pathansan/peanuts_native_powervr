@@ -1001,8 +1001,6 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
           }
       } }
     // PEANUTS(upstream-candidate) end
-=======
-    if (sp) sp = &sa;
     uint32_t load_dc = 0, store_dc = 0;
     if (rd_only) {
         for (int i = 0; i < n; i++) if (ca[i].imageView) { load_dc |= 1u << i; store_dc |= 1u << i; }
@@ -3766,7 +3764,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         // PEANUTS begin: a pass just begun with a depth / stencil clear (its load op or a late clear) whose first draw samples that depth: the clear is ended first (vka_dfeed_split)
         if (vka_dfeed_split(1, R.dwrote, act, VKA_ENV("DM_VK_DEPTH_FEEDBACK_SPLIT", 1))) {
             dfeed_note(sh[1]); vka_rp_end();
-            if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, 0)) { g_skipped++; return; }
+            if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, 0, full_prim)) { g_skipped++; return; }
         }
         // PEANUTS end
         if (act == VKA_DREAD_KEEP) { if (V.fb_loop) R.dloop = 1; dloop_keep_note(sh[1]); }
