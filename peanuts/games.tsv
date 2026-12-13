@@ -35,7 +35,7 @@
 01002DA013484000	The Legend of Zelda: Skyward Sword HD		yes
 01001F5010DFA000	Pokémon Legends: Arceus		yes
 010099A00BC1E000	Resident Evil 4	131072	yes
-01004D300C5AE000	Kirby and the Forgotten Land		no		intermission88
+01004D300C5AE000	Kirby and the Forgotten Land		yes		intermission88
 01006B601380E000	Kirby's Return to Dream Land Deluxe		yes		intermission88
 010028600EBDA000	Super Mario 3D World + Bowser's Fury		no		intermission88
 010015100B514000	Super Mario Bros. Wonder		yes
@@ -59,7 +59,7 @@
 0100DAE01E4C8000	STORY OF SEASONS: Grand Bazaar		no	0.1.6	intermission88
 01006AE02236C000	Double Dragon Revive		no	0.1.6	tapionallanaire
 01007A2027548000	Trails in the Sky 2nd Chapter		no	0.1.6	tapionallanaire
-010035F022078000	DRAGON BALL: Sparking! ZERO		no	0.1.6	dnyan007
+010035F022078000	DRAGON BALL: Sparking! ZERO		yes	0.1.6	dnyan007
 0100A3D008C5C000	Pokémon Scarlet		no	0.1.6		SV
 01008F6008C5E000	Pokémon Violet		no	0.1.6		SV
 010051C0134F8000	DRAGON BALL Z: KAKAROT + A NEW POWER AWAKENS SET		no	0.1.6
@@ -77,7 +77,7 @@
 01003FC01670C000	13 Sentinels: Aegis Rim		no	0.1.8	intermission88
 01009BF0072D4000	Captain Toad: Treasure Tracker		no	0.1.8	intermission88
 0100300012F2A000	Advance Wars 1+2: Re-Boot Camp		no	0.1.8	intermission88
-0100755017EE0000	FANTASY LIFE i: The Girl Who Steals Time		no	0.1.8	tapionallanaire
+0100755017EE0000	FANTASY LIFE i: The Girl Who Steals Time		yes	0.1.8	tapionallanaire
 010003F003A34000	Pokémon: Let's Go, Pikachu!		no	0.1.8	fireworksordie	LGPE
 0100187003A36000	Pokémon: Let's Go, Eevee!		no	0.1.8	fireworksordie	LGPE
 0100F9D023176000	Viewfinder		no	0.1.8	dnyan007
@@ -165,7 +165,7 @@
 010021A0197BA000	PICROSS S9		no	0.1.10	zeedif
 010089701567A000	PICROSS S GENESIS & Master System edition		no	0.1.10	zeedif
 0100F8D01A06E000	ASTLIBRA Revision		no	0.1.10	ydorb-design
-0100A00019DE0000	Hades II		no	0.1.10
+0100A00019DE0000	Hades II		yes	0.1.10
 010008301AA96000	Tiebreak: Official Game of the ATP and WTA		no	0.1.10
 010008C00B2F2000	Steven Universe: Save the Light		no	0.2.0	JosiahHumphrey
 0100599012F08000	Steven Universe: Unleash the Light		no	0.2.0	JosiahHumphrey
