@@ -1491,7 +1491,8 @@ static ubo_cache_ent g_ssboc[256];
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
     uint64_t gen = 0;
-    if (!UB.q.n) {
+    int ov = UB.q.n && ub_overlaps(addr, size);
+    if (!ov) {
         gen = vka_mem_gen();
         ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 255u];
         if (ce->valid && ce->addr == addr && ce->size == size && ce->gen == gen) { *bi = ce->bi; return 1; }
@@ -1796,7 +1797,7 @@ uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
 // a virtual pool's sparse window below (want), so a buffer across several runs of physical memory binds as before
 static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     uint64_t want = size;   // the declared size: the sparse window below
-    if (VKA_ENV("DM_VK_SB_UNBOUNDED", 1)) size = 0;
+    if (g_sb_unbounded) size = 0;
     uint64_t qsz = size ? size : V.sb_range;
     uint64_t gen = vka_mem_gen();
     ubo_cache_ent *ce = &g_ssboc[((addr >> 6) ^ (addr >> 15)) & 255u];
@@ -1823,8 +1824,8 @@ static struct { int valid; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; 
 static struct { int valid; vka_gmem_gen_t gen; vka_span s; } g_gm;   // PEANUTS: segment + sparse pair gen
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 static struct { int valid, alpha; uint32_t ref; float rs0, v; vka_span s; } g_sm_rs;   // PEANUTS: the support buffer with the resolution scale in it (rs_support), kept as g_sm_ref is
-static int g_drv_memo = 1, g_drv_stamp = 1, g_sb_gw = 0, g_tbuf_mode = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
-static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); g_sb_gw = VKA_ENV("DM_VK_SB_GW", DM_GAME_SB_GW); g_tbuf_mode = VKA_ENV("DM_VK_TBUF", 1); }
+static int g_drv_memo = 1, g_drv_stamp = 1, g_sb_gw = 0, g_tbuf_mode = 1, g_sb_unbounded = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
+static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); g_sb_gw = VKA_ENV("DM_VK_SB_GW", DM_GAME_SB_GW); g_tbuf_mode = VKA_ENV("DM_VK_TBUF", 1); g_sb_unbounded = VKA_ENV("DM_VK_SB_UNBOUNDED", 1); }
 // What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample
 // PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same
 // key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission,
@@ -3743,8 +3744,12 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     int full_prim = !mesh && !sh[2] && !sh[3] && !sh[4] && prim_fill &&
                     ((dw && !dw->mdi_cnt && !dw->ind && dw->count >= 3 && dw->count <= 6) ||
                      (di && !di->mdi_cnt && !di->ind && di->count >= 3 && di->count <= 6));
-    if (full_prim && sh[0] && sh[0]->full_ndc &&
-        ((dw && dw->count == 3) || (di && di->count == 3))) full_prim = 2;
+    if (full_prim && sh[0] && sh[0]->full_ndc) {
+        uint32_t vc = dw ? dw->count : di->count;
+        if ((sh[0]->full_ndc == 1 && vc == 3) ||
+            (sh[0]->full_ndc == 2 && vc == 4 && (prim_raw == NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP || prim_raw == NVN_DRAW_PRIMITIVE_QUADS)))
+            full_prim = 2;
+    }
     // PEANUTS: flush deferred pass-end attachment writes to pre-fragment stages only when a draw reads textures/memory in VS/TCS/TES/GS/MS or uses indirect args
     if (g_pbar_vs_src) {
         int need_pre = (dw && (dw->ind || dw->mdi_cnt)) || (di && (di->ind || di->mdi_cnt));

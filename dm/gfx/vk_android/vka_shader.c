@@ -1131,9 +1131,9 @@ static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
     uint8_t *base_kind = malloc(bound); uint32_t *base_val = malloc((size_t)bound * 4u * sizeof *base_val);
     if (!base_kind || !base_val) { free(base_kind); free(base_val); free(kind); free(val); free(lbl_off); return 0; }
     memcpy(base_kind, kind, bound); memcpy(base_val, val, (size_t)bound * 4u * sizeof *base_val);
-    float px[3] = {0}, py[3] = {0};
-    int ok = 1;
-    for (uint32_t vi = 0; vi < 3 && ok; vi++) {
+    float px[4] = {0}, py[4] = {0};
+    int n_ok = 0;
+    for (uint32_t vi = 0; vi < 4; vi++) {
         memcpy(kind, base_kind, bound); memcpy(val, base_val, (size_t)bound * 4u * sizeof *base_val);
         uint32_t fn_mem[64] = {0}; uint8_t fn_k[64] = {0}; uint32_t nfn = 0;
         uint32_t pos_u[4] = {0}; uint8_t pos_k[4] = {0};
@@ -1248,26 +1248,40 @@ static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
             }
             pc += wc;
         }
-        if (pos_k[0] != K_CONST || pos_k[1] != K_CONST || pos_k[3] != K_CONST) { ok = 0; break; }
+        if (pos_k[0] != K_CONST || pos_k[1] != K_CONST || pos_k[3] != K_CONST) break;
         float x, y, ww; memcpy(&x, &pos_u[0], 4); memcpy(&y, &pos_u[1], 4); memcpy(&ww, &pos_u[3], 4);
         if (!(ww > 0.0f) || (pos_u[0] & 0x7f800000u) == 0x7f800000u ||
-            (pos_u[1] & 0x7f800000u) == 0x7f800000u || (pos_u[3] & 0x7f800000u) == 0x7f800000u) { ok = 0; break; }
+            (pos_u[1] & 0x7f800000u) == 0x7f800000u || (pos_u[3] & 0x7f800000u) == 0x7f800000u) break;
         px[vi] = x / ww; py[vi] = y / ww;
+        n_ok++;
     }
     free(base_kind); free(base_val); free(kind); free(val); free(lbl_off);
-    if (!ok) return 0;
-    float area = (px[1] - px[0]) * (py[2] - py[0]) - (py[1] - py[0]) * (px[2] - px[0]);
-    if (area > -1.0f && area < 1.0f) return 0;
-    float sgn = area > 0.0f ? 1.0f : -1.0f;
+    if (n_ok < 3) return 0;
     static const float cx[4] = {-1.0f, 1.0f, -1.0f, 1.0f}, cy[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
-    for (int k = 0; k < 4; k++) {
-        for (int e = 0; e < 3; e++) {
-            int j = (e + 1) % 3;
-            float cross = (px[j] - px[e]) * (cy[k] - py[e]) - (py[j] - py[e]) * (cx[k] - px[e]);
-            if (cross * sgn < -1e-4f) return 0;
+    float area = (px[1] - px[0]) * (py[2] - py[0]) - (py[1] - py[0]) * (px[2] - px[0]);
+    if (area <= -1.0f || area >= 1.0f) {
+        float sgn = area > 0.0f ? 1.0f : -1.0f;
+        int tri_ok = 1;
+        for (int k = 0; k < 4 && tri_ok; k++) {
+            for (int e = 0; e < 3; e++) {
+                int j = (e + 1) % 3;
+                float cross = (px[j] - px[e]) * (cy[k] - py[e]) - (py[j] - py[e]) * (cx[k] - px[e]);
+                if (cross * sgn < -1e-4f) { tri_ok = 0; break; }
+            }
         }
+        if (tri_ok) return 1;
     }
-    return 1;
+    if (n_ok == 4) {
+        unsigned mask = 0;
+        for (int k = 0; k < 4; k++) {
+            for (int v = 0; v < 4; v++) {
+                float dx = px[v] - cx[k], dy = py[v] - cy[k];
+                if (dx > -1e-4f && dx < 1e-4f && dy > -1e-4f && dy < 1e-4f) { mask |= 1u << v; break; }
+            }
+        }
+        if (mask == 0xfu) return 2;
+    }
+    return 0;
 }
 static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, uint8_t *no_kill, int variant) {
     size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
