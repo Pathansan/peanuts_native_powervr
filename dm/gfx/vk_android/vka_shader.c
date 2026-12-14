@@ -701,7 +701,7 @@ static void pvr_unorm_trunc(uint64_t key, uint32_t **words, size_t *bytes) {
 // 3 = taint-verified safe FP16 on pure linear color math only (default on PowerVR: keeps UVs, depths,
 // normals, bitcasts, comparisons, divisions, and transcendentals in full FP32).
 static void pvr_relaxed_precision(uint64_t key, uint32_t **words, size_t *bytes) {
-    int mode = VKA_ENV("DM_VK_PVR_FP16", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 3 : 0);
+    int mode = VKA_ENV("DM_VK_PVR_FP16", 0);
     if (!mode) return;
     if (mode == 2 && key != 0x3be95ee5087724c5ULL && key != 0xfa3842a1714385d7ULL &&
         key != 0x73f1192ee209ab42ULL && key != 0x65ef28e5be8fae46ULL) return;
