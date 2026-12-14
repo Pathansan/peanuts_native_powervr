@@ -1134,6 +1134,7 @@ static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
     float px[4] = {0}, py[4] = {0};
     int n_ok = 0;
     for (uint32_t vi = 0; vi < 4; vi++) {
+        int ok = 1;
         memcpy(kind, base_kind, bound); memcpy(val, base_val, (size_t)bound * 4u * sizeof *base_val);
         uint32_t fn_mem[64] = {0}; uint8_t fn_k[64] = {0}; uint32_t nfn = 0;
         uint32_t pos_u[4] = {0}; uint8_t pos_k[4] = {0};
@@ -1248,7 +1249,7 @@ static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
             }
             pc += wc;
         }
-        if (pos_k[0] != K_CONST || pos_k[1] != K_CONST || pos_k[3] != K_CONST) break;
+        if (!ok || pos_k[0] != K_CONST || pos_k[1] != K_CONST || pos_k[3] != K_CONST) break;
         float x, y, ww; memcpy(&x, &pos_u[0], 4); memcpy(&y, &pos_u[1], 4); memcpy(&ww, &pos_u[3], 4);
         if (!(ww > 0.0f) || (pos_u[0] & 0x7f800000u) == 0x7f800000u ||
             (pos_u[1] & 0x7f800000u) == 0x7f800000u || (pos_u[3] & 0x7f800000u) == 0x7f800000u) break;
