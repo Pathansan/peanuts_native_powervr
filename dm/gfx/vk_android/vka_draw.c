@@ -1512,10 +1512,8 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     }
     if (run && !(o % V.ub_align) && !(addr % V.ub_align)) {
         *bi = (VkDescriptorBufferInfo){b, o, run};
-        if (!UB.q.n) {
-            ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 255u];
-            ce->addr = addr; ce->size = size; ce->gen = gen; ce->bi = *bi; ce->valid = 1;
-        }
+        ubo_cache_ent *ce = &g_uboc[((addr >> 6) ^ (addr >> 15)) & 255u];
+        ce->addr = addr; ce->size = size; ce->gen = gen; ce->bi = *bi; ce->valid = 1;
         return 1;
     }
     vka_span s; if (!vka_scratch(size, V.ub_align, &s)) return 0;

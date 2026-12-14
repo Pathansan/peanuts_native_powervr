@@ -19,6 +19,7 @@ enum { VKA_UBM_N = 8, VKA_UBL_N = 128 };
 typedef struct {
     int n;
     uint64_t lo, hi;
+    uint64_t blk_mask;                                    // PEANUTS: 64-bit 4 KiB-page Bloom mask for O(1) non-overlap checks
     // PEANUTS: deferred uniform updates keep several shadows (vka_ub_defer.h)
     uint64_t seq;                                         // changed updates so far (never reset): the update log's clock
     struct { uint64_t lo, hi; } log[VKA_UBL_N];           // update number s (1 based) is log[s % VKA_UBL_N]
@@ -36,8 +37,18 @@ static inline void vka_ub_reset(vka_ub_q *q) {
     q->n = 0;
     q->lo = 0;
     q->hi = 0;
+    q->blk_mask = 0;
     // PEANUTS: deferred uniform updates keep several shadows (vka_ub_defer.h)
     vka_ub_memo_clear(q);
+}
+
+static inline uint64_t vka_ub_blk_bits(uint64_t lo, uint64_t hi) {
+    if (lo >= hi) return 0;
+    uint64_t p0 = lo >> 12, p1 = (hi - 1) >> 12;
+    if (p1 - p0 >= 63) return ~0ull;
+    uint64_t m = 0;
+    for (uint64_t p = p0; p <= p1; p++) m |= 1ull << (p & 63u);
+    return m;
 }
 
 // Did a changed update after number `since` touch [addr, addr + size)? (Too many since to look at: yes.)
@@ -74,6 +85,7 @@ static inline void vka_ub_free(vka_ub_q *q) {
 static inline int vka_ub_overlaps(const vka_ub_q *q, uint64_t addr, uint64_t size) {
     uint64_t b = size <= UINT64_MAX - addr ? addr + size : UINT64_MAX;   // PEANUTS: bounded draw ranges
     if (!q->n || !size || b <= q->lo || addr >= q->hi) return 0;
+    if (!(q->blk_mask & vka_ub_blk_bits(addr, b))) return 0;
     for (int i = 0; i < q->n; i++) {
         if (q->e[i].dst < b && addr < q->e[i].dst + q->e[i].n) return 1;
     }
@@ -127,6 +139,7 @@ static inline int vka_ub_defer(vka_ub_q *q, uint64_t dst, uint64_t n, const void
         q->e[slot].n = need;
         if (new_lo < q->lo) q->lo = new_lo;
         if (new_hi > q->hi) q->hi = new_hi;
+        q->blk_mask |= vka_ub_blk_bits(new_lo, new_hi);
     } else {
         if (q->n == VKA_UB_MAX) return 0;
         int i = q->n;
@@ -147,6 +160,7 @@ static inline int vka_ub_defer(vka_ub_q *q, uint64_t dst, uint64_t n, const void
             if (dst < q->lo) q->lo = dst;
             if (end > q->hi) q->hi = end;
         }
+        q->blk_mask |= vka_ub_blk_bits(dst, end);
         q->n++;
     }
     // PEANUTS: deferred uniform updates keep several shadows (vka_ub_defer.h)
