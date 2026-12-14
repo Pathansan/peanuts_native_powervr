@@ -317,7 +317,7 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
         done += k;
     }
     int changed = 0;
-    if (!vka_ub_defer(&UB.q, dst, n, data, &changed)) return 0;   // PEANUTS: coalesced inline uniform buffer updates
+    if (!vka_ub_defer_other(&UB.q, dst, n, data, &changed, vka_tex_gw_other())) return 0;   // PEANUTS: coalesced inline uniform buffer updates
     if (!changed) return 1;
     // PEANUTS: the update log in vka_ub_defer.h replaces UB.seq and UB.m_valid here
     vka_tex_gw_update(dst, n, data);
@@ -1506,8 +1506,18 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         int mi = vka_ub_memo_find(&UB.q, addr, sz, oth);
         if (mi >= 0) { *bi = (VkDescriptorBufferInfo){UB.m_span[mi].buf, UB.m_span[mi].off, sz}; return 1; }
         vka_span s; if (!vka_scratch(sz, V.ub_align, &s)) return 0;
-        if (!vka_tex_gw_read(addr, sz, s.ptr) && !cpu_read(addr, s.ptr, (size_t)sz)) memset(s.ptr, 0, (size_t)sz);
-        mi = vka_ub_memo_put(&UB.q, addr, sz, oth); UB.m_span[mi] = s;
+        int cov = vka_ub_covers(&UB.q, addr, sz, oth);
+        int prev = cov < 0 ? vka_ub_memo_find_stale(&UB.q, addr, sz, oth) : -1;
+        if (cov >= 0) {
+            memcpy(s.ptr, UB.q.e[cov].data + (addr - UB.q.e[cov].dst), (size_t)sz);
+        } else if (prev >= 0) {
+            memcpy(s.ptr, UB.m_span[prev].ptr, (size_t)sz);
+            vka_ub_apply(&UB.q, addr, s.ptr, (size_t)sz);
+        } else if (!vka_tex_gw_read(addr, sz, s.ptr) && !cpu_read(addr, s.ptr, (size_t)sz)) {
+            memset(s.ptr, 0, (size_t)sz);
+        }
+        if (prev >= 0) { UB.q.m[prev].seq = UB.q.seq; UB.m_span[prev] = s; }
+        else { mi = vka_ub_memo_put(&UB.q, addr, sz, oth); UB.m_span[mi] = s; }
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
     if (run && !(o % V.ub_align) && !(addr % V.ub_align)) {
@@ -2860,7 +2870,13 @@ static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int 
                 if (ub_overlaps(r[i].addr, r[i].size ? r[i].size : V.sb_range)) return 1;
             } else if (r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
                 uint64_t sz = !r[i].size || r[i].size > V.ub_range ? (r[i].size ? V.ub_range : (65536 < V.ub_range ? 65536 : V.ub_range)) : r[i].size;
-                if (ub_overlaps(r[i].addr, sz) && !vka_tex_gw_read(r[i].addr, sz, NULL)) return 1;
+                if (ub_overlaps(r[i].addr, sz)) {
+                    uint64_t oth = vka_tex_gw_other();
+                    if (vka_ub_memo_find(&UB.q, r[i].addr, sz, oth) < 0 &&
+                        vka_ub_covers(&UB.q, r[i].addr, sz, oth) < 0 &&
+                        vka_ub_memo_find_stale(&UB.q, r[i].addr, sz, oth) < 0 &&
+                        !vka_tex_gw_read(r[i].addr, sz, NULL)) return 1;
+                }
             }
         }
     }

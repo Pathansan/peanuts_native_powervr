@@ -8,14 +8,14 @@
 enum { VKA_UB_MAX = 256 };
 
 typedef struct {
-    uint64_t dst, n, cap;
+    uint64_t dst, n, cap, other;
     uint8_t *data;
 } vka_ub_ent;
 
 // PEANUTS: deferred uniform updates keep several shadows (vka_ub_defer.h)
 // Shadows already built for a uniform buffer binding (vka_draw.c ubo_desc keeps the scratch span of memo slot i in its own array): a slot stays good while no changed update
 // since it was made touched its range (the update log) and no other write to guest memory was recorded (the caller's `other` count)
-enum { VKA_UBM_N = 8, VKA_UBL_N = 128 };
+enum { VKA_UBM_N = 32, VKA_UBL_N = 256 };
 typedef struct {
     int n;
     uint64_t lo, hi;
@@ -69,6 +69,26 @@ static inline int vka_ub_memo_find(const vka_ub_q *q, uint64_t addr, uint64_t si
     return -1;
 }
 
+// A stale memo slot for the same [addr, addr + size) and `other` count (only UB.q updates happened since), or -1
+static inline int vka_ub_memo_find_stale(const vka_ub_q *q, uint64_t addr, uint64_t size, uint64_t other) {
+    for (int i = 0; i < VKA_UBM_N; i++) {
+        if (q->m[i].valid && q->m[i].addr == addr && q->m[i].size == size && q->m[i].other == other) return i;
+    }
+    return -1;
+}
+
+// Entry index in q that completely covers [addr, addr + size) with matching `other` count and no later overlapping entry, or -1
+static inline int vka_ub_covers(const vka_ub_q *q, uint64_t addr, uint64_t size, uint64_t other) {
+    uint64_t b = size <= UINT64_MAX - addr ? addr + size : UINT64_MAX;
+    if (!q->n || !size || other == UINT64_MAX || b <= q->lo || addr >= q->hi) return -1;
+    for (int i = q->n - 1; i >= 0; i--) {
+        uint64_t lo = q->e[i].dst, hi = lo + q->e[i].n;
+        if (lo <= addr && hi >= b) return q->e[i].other == other ? i : -1;
+        if (lo < b && addr < hi) return -1;
+    }
+    return -1;
+}
+
 // A slot for a shadow made now (the oldest one's), already marked current
 static inline int vka_ub_memo_put(vka_ub_q *q, uint64_t addr, uint64_t size, uint64_t other) {
     int i = q->m_next;
@@ -105,7 +125,7 @@ static inline void vka_ub_apply(const vka_ub_q *q, uint64_t addr, void *out, siz
 
 // Coalesce an inline update [dst, dst + n) into q, preserving write order.
 // Returns 1 if kept (setting *changed = 1 if bytes or bounds changed, 0 if an identical repeat was skipped), 0 if q is full or allocation failed.
-static inline int vka_ub_defer(vka_ub_q *q, uint64_t dst, uint64_t n, const void *data, int *changed) {
+static inline int vka_ub_defer_other(vka_ub_q *q, uint64_t dst, uint64_t n, const void *data, int *changed, uint64_t other) {
     if (changed) *changed = 0;
     if (!n || dst > UINT64_MAX - n) return 0;
     uint64_t end = dst + n;
@@ -137,6 +157,8 @@ static inline int vka_ub_defer(vka_ub_q *q, uint64_t dst, uint64_t n, const void
         q->e[slot].dst = new_lo;
         memcpy(q->e[slot].data + (dst - new_lo), data, (size_t)n);
         q->e[slot].n = need;
+        if (dst <= lo && end >= hi) q->e[slot].other = other;
+        else if (q->e[slot].other != other) q->e[slot].other = UINT64_MAX;
         if (new_lo < q->lo) q->lo = new_lo;
         if (new_hi > q->hi) q->hi = new_hi;
         q->blk_mask |= vka_ub_blk_bits(new_lo, new_hi);
@@ -153,6 +175,7 @@ static inline int vka_ub_defer(vka_ub_q *q, uint64_t dst, uint64_t n, const void
         memcpy(q->e[i].data, data, (size_t)n);
         q->e[i].dst = dst;
         q->e[i].n = n;
+        q->e[i].other = other;
         if (!q->n) {
             q->lo = dst;
             q->hi = end;
@@ -169,4 +192,8 @@ static inline int vka_ub_defer(vka_ub_q *q, uint64_t dst, uint64_t n, const void
     q->log[q->seq % VKA_UBL_N].hi = end;
     if (changed) *changed = 1;
     return 1;
+}
+
+static inline int vka_ub_defer(vka_ub_q *q, uint64_t dst, uint64_t n, const void *data, int *changed) {
+    return vka_ub_defer_other(q, dst, n, data, changed, UINT64_MAX);
 }
