@@ -4,6 +4,7 @@
 # A reader of shader_split.py: shader_readers.py has the contract and the order
 import bisect
 import collections
+import os
 import re
 import struct
 
@@ -13,6 +14,15 @@ MAGICS = ()
 JOB = 'VC2K'   # (JOB, 'scan', ((archive offset, size), ...)) or (JOB, 'direct', ((data offset, stored size, size, method), ...))
 IDX_MAGIC = b'\xbf\xb3\x00\xaa\x00\x00\x00\x00'
 _MAP_RE = re.compile(r'#VC2K@([0-9a-f]+)\+([0-9a-f]+)\+([0-9a-f]+)\+([0-9]+)$')
+
+
+def _direct_disabled(ss):
+    """PEANUTS: a union shader_map.tsv records shared keys at the first listed version's archive offsets; a targeted split of a later version must scan its 0A ZIP entries instead of seeking to the first version's offsets."""
+    versions = ss.GAME.words('shader_versions', '')
+    if len(versions) < 2: return False
+    mains = [p for p in os.environ.get('DM_SPLIT_MAINS', '').splitlines() if p]
+    ver = ss.single_shader_version(mains)
+    return bool(ver and ver != versions[0])
 
 
 def map_entries(ss, files):
@@ -32,7 +42,7 @@ def jobs(ss, files, want=None):
     entry's directory in slices of 2,000; a targeted run (want) reads the recorded offsets in slices of 512"""
     by_rel = {r: p for p, r in files}
     out, taken = [], set()
-    direct_map = map_entries(ss, files) if want is not None else {}
+    direct_map = map_entries(ss, files) if want is not None and not _direct_disabled(ss) else {}
     for p0, r0 in sorted((p, r) for p, r in files if r == '0A' or r.endswith('/0A')):
         with ss.open(p0, 'rb') as f:
             hdr = f.read(0x30)

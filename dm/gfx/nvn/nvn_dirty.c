@@ -13,6 +13,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#if defined(__aarch64__) && defined(__linux__)
+#include <sys/ucontext.h>
+#endif
 #ifdef __ANDROID__
 #define DIRTY_BLOCK_KB 64
 #else
@@ -147,8 +151,56 @@ static void fault_run(range_t *r, uintptr_t *p, uintptr_t *q) {
     while (e + 1 < np && e - *q < g_frun && atomic_load(&r->state[e + 1]) == PG_PROT) e++;
     *p = s; *q = e;
 }
+// PEANUTS: DM_DIRTY_FAULT_SITES=<ms> (diagnostic, restart; default 0 = off): which code writes into write-protected texture storage. The fault handler counts each
+// write fault by the faulting instruction (pc, with the return address lr beside it) and the pages the fault released (its run, DM_DIRTY_FAULT_RUN_KB), in a fixed table
+// of atomics (the handler takes no lock); every that many ms the replay thread (vka_tex_prepare) logs the 12 sites with the most faults as module+offset ("host" for
+// the host's own code), so a game that rewrites the same bytes every frame can be traced to the routine that does it
+enum { FS_N = 512 };
+static _Atomic uint64_t g_fs_pc[FS_N], g_fs_lr[FS_N], g_fs_n[FS_N], g_fs_pg[FS_N], g_fs_drop;
+static int g_fs_ms;   // set before the fault hook is registered (nvn_dirty_add_range)
+static void fs_note(void *uc, uint64_t pages) {
+#if defined(__aarch64__) && defined(__linux__)
+    if (!g_fs_ms || !uc) return;
+    const ucontext_t *u = (const ucontext_t *)uc; uint64_t pc = u->uc_mcontext.pc, lr = u->uc_mcontext.regs[30];
+    unsigned h = (unsigned)((pc >> 2) * 2654435761u) % FS_N;
+    for (int i = 0; i < 32; i++) {
+        unsigned k = (h + (unsigned)i) % FS_N; uint64_t cur = atomic_load_explicit(&g_fs_pc[k], memory_order_relaxed);
+        if (!cur) { uint64_t z = 0; if (atomic_compare_exchange_strong(&g_fs_pc[k], &z, pc)) { atomic_store_explicit(&g_fs_lr[k], lr, memory_order_relaxed); cur = pc; } else cur = z; }
+        if (cur == pc) { atomic_fetch_add_explicit(&g_fs_n[k], 1, memory_order_relaxed); atomic_fetch_add_explicit(&g_fs_pg[k], pages, memory_order_relaxed); return; }
+    }
+    atomic_fetch_add_explicit(&g_fs_drop, 1, memory_order_relaxed);
+#else
+    (void)uc; (void)pages;
+#endif
+}
+static void fs_name(uint64_t a, char *b, size_t n) {
+    module_t *m = a ? module_of((const void *)(uintptr_t)a) : NULL;
+    if (m) snprintf(b, n, "%s+%#llx", m->name, (unsigned long long)((const uint8_t *)(uintptr_t)a - m->base)); else snprintf(b, n, "host %#llx", (unsigned long long)a);
+}
+void nvn_dirty_fault_sites_tick(void) {
+    if (!g_fs_ms) return;
+    static uint64_t t0; struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    if (!t0) { t0 = now; return; }
+    if (now - t0 < (uint64_t)g_fs_ms * 1000000ull) return;
+    double sec = (now - t0) / 1e9; t0 = now;
+    int top[12], nt = 0; uint64_t tn = 0, tp = 0, cnt[FS_N];
+    for (int k = 0; k < FS_N; k++) { cnt[k] = atomic_exchange_explicit(&g_fs_n[k], 0, memory_order_relaxed); tn += cnt[k]; }
+    uint64_t pgs[FS_N]; for (int k = 0; k < FS_N; k++) { pgs[k] = atomic_exchange_explicit(&g_fs_pg[k], 0, memory_order_relaxed); tp += pgs[k]; }
+    for (int k = 0; k < FS_N; k++) {
+        if (!cnt[k]) continue;
+        if (nt < 12) { top[nt++] = k; continue; }
+        int m = 0; for (int j = 1; j < 12; j++) if (cnt[top[j]] < cnt[top[m]]) m = j;
+        if (cnt[k] > cnt[top[m]]) top[m] = k;
+    }
+    for (int i = 0; i < nt; i++) for (int j = i + 1; j < nt; j++) if (cnt[top[j]] > cnt[top[i]]) { int t = top[i]; top[i] = top[j]; top[j] = t; }
+    LOG("[dirty] write fault sites (%.1f s, DM_DIRTY_FAULT_SITES): %.0f faults a second releasing %.0f pages a second (%llu not counted, table full)", sec, tn / sec, tp / sec, (unsigned long long)atomic_exchange(&g_fs_drop, 0));
+    for (int i = 0; i < nt; i++) {
+        int k = top[i]; char pc[96], lr[96];
+        fs_name(atomic_load(&g_fs_pc[k]), pc, sizeof pc); fs_name(atomic_load(&g_fs_lr[k]), lr, sizeof lr);
+        LOG("[dirty]   %s (lr %s): %.0f faults a second, %.0f pages released a second", pc, lr, cnt[k] / sec, pgs[k] / sec);
+    }
+}
 static int on_fault(void *addr, int is_write, void *uc) {
-    (void)uc;
     if (!is_write) return 0;
     uintptr_t a = (uintptr_t)addr; int ours = 0, n = atomic_load(&g_nr);
     for (int i = 0; i < n; i++)   // Every range sharing the page must be released: releasing only one leaves the other range's state at "protected", and later writes no longer fault and are missed
@@ -158,6 +210,7 @@ static int on_fault(void *addr, int is_write, void *uc) {
                 if (g_bmask) block_bounds(r, &p, &q);
                 fault_run(r, &p, &q);
                 release_pages(r, p, q, &g_faults);   // (the faulting page among them, in one mprotect with its run)
+                fs_note(uc, q - p + 1);   // PEANUTS: DM_DIRTY_FAULT_SITES
             }
             ours |= release_page(r, f, &g_faults); } }   // its state now: NONE (released above or by another thread) claims it; still PROT tries the page alone
     return ours;
@@ -227,6 +280,7 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
           g_bwant = b > g_pg && !(b & (b - 1)) ? b - 1 : 0;
           e = getenv("DM_DIRTY_BLOCK_AT"); g_block_at = e ? strtoull(e, NULL, 0) : 8192;
           if (!g_block_at) g_bmask = g_bwant;
+          e = getenv("DM_DIRTY_FAULT_SITES"); g_fs_ms = e ? atoi(e) : 0;   // PEANUTS
 #ifdef __ANDROID__
           e = getenv("DM_DIRTY_FAULT_RUN_KB"); { size_t kb = e ? strtoul(e, NULL, 0) : 128; g_frun = (kb << 10) >> g_shift; } } dm_fault_hook_register(on_fault); dm_guest_write_prep_register(prep_write); }   // PEANUTS: 128 KiB each way (256 KiB span) avoids 2 MiB collateral re-upload storms in packed texture pools
 #else

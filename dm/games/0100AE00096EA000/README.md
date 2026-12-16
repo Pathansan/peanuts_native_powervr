@@ -2,7 +2,19 @@
 
 Update 1.0.1 (v65536) over the base game, SDK 3.5.1 (OCTOPATH TRAVELER's `sdk` and movie library builds; NVN API 53). Koei Tecmo's KTGL engine on NVN. Modules `main`, `subsdk0` (GLSLC, NVN's run-time shader compiler), `subsdk1` (the movie library, NintendoSDK_movie 3.5.1) and `sdk`. Started from the NSP script's provisional profile.
 
-Status: plays on the Mac (2026-10-31): the first-run questions, the title over its movie, the mode menu, Legend Mode's opening movie, the loading screen and the first battle, The Armies of Ruin, with its in-engine cutscenes, at 60 fps (the game's own choice, see [Frame rate](#frame-rate)) with no red line; 200 KOs and more fought through. Not yet seen: the sound (runs were headless, `DM_AUDIO` off; the renderer produces non-silent PCM), a whole battle to its end, the other modes, the iPhone.
+## Status
+
+Update 1.0.1 plays on Android. Tested the title and mode menus, Legend and Free Mode selections, Adventure Mode map movement, and combat in Skyloft, Death Mountain, and Adventure Mode. Audio worked. The [combat timing table](#android-combat-timing-by-cap) gives results for all offered caps.
+
+## Tested on
+
+- AYN Thor (Snapdragon 8 Gen 2, Adreno 740, 16 GB, Android 13), Turnip v27.0.0-R2.
+- The same AYN Thor with the Qualcomm system driver (`69e13475cb`, Vulkan 1.3.128). Short tests reached combat and switched between 60 and 30 fps. Brief black flickers did not recur when the same effects were repeated. A later test with a fresh pipeline cache crashed in `libGLESv2_adreno.so` about 15 minutes after launch. Use Turnip v27.0.0-R2 on this device.
+- Mac (2026-10-31): reached 200 KOs in the first Legend Mode battle, The Armies of Ruin, at 60 fps. This test used `DM_AUDIO=off`.
+
+## Builds
+
+Base plus update 1.0.1 (`v65536`), `main` build `815a2c19d176789688ff33ea875c26c5`. The base game without this update was not tested.
 
 ## What it needs
 
@@ -18,6 +30,32 @@ Status: plays on the Mac (2026-10-31): the first-run questions, the title over i
 
 - The game sets present interval 1 for its menus and battles and 2 for its movies (the log's `the game sets present interval` lines), so with the default pacing its battles run at 60 fps on the Mac. Whether the Switch reaches 60 in battle was not checked; it asks for it.
 - **Checked: the battles step by the time that passed.** The pause menu's mission clock went from 0:53 to 1:52 over 60.0 s of real time at 60 fps, and the same 3 s stick hold from the battle's start (the same route at 60 fps and with `DM_PRESENT_HZ=30`) put Link at the same spot of the field. No frame-step cut is needed.
+- **Android:** Use 60 fps by default. The numeric caps use the host limiter and keep the game's present intervals.
+- **Pause menu:** Schedule opening events on a 60 Hz timeline without skipping events when the cap changes.
+- **Shared layouts:** Correct one-frame menu animation steps at caps below 60 fps. Do not scale nested layouts twice.
+- **Adventure Mode:** Keep fractional cursor movement time across updates. Do not change input handling.
+- **Caps above 60 fps:** Not offered because the experimental patch stopped the mission clock.
+
+### Android combat timing by cap
+
+On Turnip v27.0.0-R2, 10 seconds on the mission clock took 10 real seconds at each cap. The median is the median of the 300-frame window medians.
+
+| Cap | Steady combat | Measured FPS | Frame time median | Slowest frame |
+|---|---:|---:|---:|---:|
+| 20 | 60 s | 19.8 | 50.43 ms | 50.59 ms |
+| 30 | 55 s | 29.8-30.2 | 33.28 ms | 35.28 ms |
+| 40 | 65 s | 40.0 | 25.00 ms | 26.01 ms |
+| 45 | 55 s | 45.0 | 22.22 ms | 22.80 ms |
+| 60 | 65 s | 59.6-59.7 | 16.73 ms | 19.56 ms |
+| Game owned | 65 s | 59.5-59.8 | 16.80 ms | 19.32 ms |
+
+The highest sampled memory footprint was 3,093 MiB in the numeric-cap run and 3,078 MiB in the Game owned run. The panel measured about 119 Hz at the 20 fps cap and about 60 Hz at the other tested numeric caps. At 40 and 45 fps, the 99th-percentile interval between displayed frames was about 33.3 ms.
+
+### Extended Android test at 60 fps
+
+On Turnip v27.0.0-R2, the 60 fps test continued for 11 min 35 s after the last cap change. Median FPS was 59.7. The median frame time was 16.72 ms. The slowest frame took 49.57 ms. The highest sampled memory footprint was 3,101 MiB. No pipelines failed. The tester reported no visible issues.
+
+A later cold-cache run on the rebased build lasted 35 min 24 s and exited normally. It saved 230 pipeline keys. Across 17 samples, total game-process PSS went from 3,468 MiB to 3,603 MiB, with a peak of 3,614 MiB. The log records three early audio underruns and three isolated stalls of about one second.
 
 ## Movies
 
@@ -37,6 +75,7 @@ Status: plays on the Mac (2026-10-31): the first-run questions, the title over i
 - RomFS: 8,698 files, 12.75 GB, loose: `data/` (models, motions, effects, stages, UI textures as `GT1G0600`), `movie/*.mp4` and the music in `sound/BGMProduct.g1l` (the profile's `romfs_marker`). The `.gz` names hold no compressed data: the files are tables of entries (u32 count, then {offset, length} pairs) or plain `GT1G` / `MDLK` data; none starts with a zlib stream.
 - Shaders: 1,004 GLSLC outputs: KTGL's G2S containers (`_S2G3000`) stored plainly in the shader tables (`data/action/shader/Normal.bin.gz` 266, `data/deferred/DeferredShader.bin.gz` 235, the stages' terrain and `StageShader.bin.gz`, `data/effect/g1s.bin`, `data/shadow/ShadowShader.bin.gz`), the `_SPK4100` post-effect packages (`data/posteffect/*.kps`) and the 7 captured built-in shaders. `shader_split.py` finds them all by the GLSLC magic, with no reader of its own. All 1,004 build for the Mac.
 - The game compiles 7 GLSL sources with its own GLSLC (`subsdk0`) at boot: 2D primitives, particles (`__PARTICLE_TYPE_SPRITE__`, `__PARTICLE_TYPE_RECT__`) and the like; the outputs are captured into `<build>/extract/v65536/glslc_capture` and land in `ps_other` / `vs_other`.
+- **Fast Prepare:** The full shader split took 140.93 s in Ubuntu on WSL with eight workers. The targeted split took 2.63 s. It scanned 28 of 8,698 RomFS files and found the same 1,004 shaders, including the seven captured shaders. `shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, and `pso_pairs.tsv` matched byte for byte.
 
 ## Mac routes
 
@@ -53,6 +92,8 @@ General host changes first needed here; each applies to every game:
 
 ## Open
 
-- The iPhone: not built or tested yet (no iOS shader libraries).
-- The sound was not listened to.
+- The menu timing patch applies only to the listed 1.0.1 executable.
+- A complete campaign, local multiplayer, and a second-screen companion were not tested.
+- iPhone was not tested. No iOS shader libraries were built.
+- Audio was not checked on the Mac.
 - The memory layout is the provisional profile's guess (it boots and plays; about 3.4 GB resident and 1.9 GB of Metal allocations on the Mac in the first battle).

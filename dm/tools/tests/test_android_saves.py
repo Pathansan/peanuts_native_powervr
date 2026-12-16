@@ -541,12 +541,15 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
 # PEANUTS end
 
     # PEANUTS begin
-    def test_case_folding_volume_gets_a_full_copy(self):
-        """plat_android.c fs_case_insensitive decides whether the delta copy may run: on a volume that folds case, "SAVE.DAT" matches an old "save.dat", is listed as kept and
-        stage 1 then deletes it, so plat_clone_changed makes a full copy there. A case-folding volume is simulated by lower-casing the last name of every path lstat sees"""
+    def test_case_folding_volume_is_probed(self):
+        """plat_android.c fs_case_insensitive says whether the volume folds case: there "SAVE.DAT" matches an old "save.dat" by lstat, so plat_clone_changed checks each
+        name against the old copy's listing (a folder that cannot be probed counts as folding). A case-folding volume is simulated by lower-casing the last name of
+        every path lstat sees"""
         src = PLAT.read_text()
         a = src.index('static int fs_case_insensitive'); fn = src[a:src.index('\n}\n', a) + 3]
-        b = src.index('int plat_clone_changed'); self.assertIn('fs_case_insensitive(to)', src[b:b + 900], 'plat_clone_changed asks before it copies a delta')
+        b = src.index('int plat_clone_changed'); body = src[b:src.index('\n}\n', b)]
+        self.assertIn('fs_case_insensitive(to)', body, 'plat_clone_changed asks before it copies a delta')
+        self.assertIn('fold ? &clash : NULL', body, 'a folding volume has its names checked exactly')
         main = 'int main(int c, char **v) { return fs_case_insensitive(v[1]); }\n'
         head = '#include <stdio.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <ctype.h>\n#include <string.h>\n#include <sys/stat.h>\n'
         fold = ('static int fold_lstat(const char *p, struct stat *st) { char q[4200]; snprintf(q, sizeof q, "%s", p); char *n = strrchr(q, 0x2f); *n++ = 0; DIR *d = opendir(q); struct dirent *e;\n'
@@ -559,9 +562,62 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
             for n in ('cs', 'ci'): subprocess.run(['cc', '-std=gnu11', '-w', '-o', str(d / n), str(d / (n + '.c'))], check=True, capture_output=True, text=True)
             (d / 'dir').mkdir()
             self.assertEqual(subprocess.run([str(d / 'cs'), str(d / 'dir')]).returncode, 0, 'a case-sensitive volume keeps the delta copy')
-            self.assertEqual(subprocess.run([str(d / 'ci'), str(d / 'dir')]).returncode, 1, 'a case-folding volume gets a full copy')
+            self.assertEqual(subprocess.run([str(d / 'ci'), str(d / 'dir')]).returncode, 1, 'a case-folding volume is found')
             self.assertEqual(list((d / 'dir').iterdir()), [], 'the probe file is removed')
-            self.assertEqual(subprocess.run([str(d / 'cs'), str(d / 'nope')]).returncode, 1, 'a folder that cannot be probed gets a full copy')
+            self.assertEqual(subprocess.run([str(d / 'cs'), str(d / 'nope')]).returncode, 1, 'a folder that cannot be probed counts as folding')
+
+    # A volume that folds case, simulated: lstat finds a name in any case (as Android's shared storage and an SD card do), and fs_case_insensitive says so
+    FOLD = ('#include <strings.h>\n'
+            'static int fold_lstat(const char *p, struct stat *st) { char q[4200]; snprintf(q, sizeof q, "%s", p); char *n = strrchr(q, 0x2f); if (!n) return lstat(p, st); *n++ = 0;\n'
+            'DIR *d = opendir(*q ? q : "/"); struct dirent *e;\n'
+            'while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, n)) { char r[4400]; snprintf(r, sizeof r, "%s/%s", q, e->d_name); closedir(d); return lstat(r, st); }\n'
+            'if (d) closedir(d); errno = ENOENT; return -1; }\n'
+            # rename folds too: its source found in any case, and a target in another case replaced, the new name kept
+            'static int fold_real(const char *p, char *out) { char q[4200]; snprintf(q, sizeof q, "%s", p); char *n = strrchr(q, 0x2f); if (!n) return -1; *n++ = 0;\n'
+            'DIR *d = opendir(*q ? q : "/"); struct dirent *e;\n'
+            'while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, n)) { snprintf(out, 4400, "%s/%s", q, e->d_name); closedir(d); return 0; }\n'
+            'if (d) closedir(d); return -1; }\n'
+            'static int fold_rename(const char *a, const char *b) { char ra[4400], rb[4400]; if (fold_real(a, ra)) snprintf(ra, sizeof ra, "%s", a);\n'
+            'if (fold_real(b, rb) || !strcmp(rb, b) || !strcmp(rb, ra)) return rename(ra, b);\n'
+            'if (rename(ra, b)) return -1; return unlink(rb); }\n'
+            '#define lstat(p, s) fold_lstat(p, s)\n#define rename(a, b) fold_rename(a, b)\n')
+
+    def folding(self):
+        code, probe = delta_code(), 'static int fs_case_insensitive(const char *dir) {'
+        (self.d / 'fold.c').write_text(DELTA_HARNESS % (self.FOLD + code.replace(probe, probe + ' (void)dir; return 1;', 1)))
+        r = subprocess.run(['cc', '-std=gnu11', '-w', '-o', str(self.d / 'fold'), str(self.d / 'fold.c')], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return lambda *a: subprocess.run([str(self.d / 'fold'), *map(str, a)], capture_output=True, text=True)
+
+    def test_case_folding_volume_copies_only_changes(self):
+        """A save on a volume that folds case gets the delta copy too: a commit writes and moves only what changed. A full copy there wrote and moved every file at
+        each commit, some 25 ms an operation on Android's shared storage: Tears of the Kingdom (636 files) waited 25 s at each photo"""
+        import os
+        run = self.folding()
+        s, w = self.save_and_work()
+        (s / 'album').mkdir(); (w / 'album').mkdir()
+        for i in range(40): (s / f'album/{i:03}_Photo.jpg').write_text(f'p{i}'); (w / f'album/{i:03}_Photo.jpg').write_text(f'p{i}')
+        kept = {f: f.stat().st_ino for f in (s / 'album').iterdir()}
+        (w / 'album/040_Photo.jpg').write_text('new photo'); (w / 'slot0.bin').write_text('new')
+        r = run('commit', w, s); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn('a full copy', r.stdout)
+        self.assertEqual(((s / 'album/040_Photo.jpg').read_text(), (s / 'slot0.bin').read_text()), ('new photo', 'new'))
+        self.assertEqual({f: f.stat().st_ino for f in kept}, kept, 'unchanged files stay where they are')
+        self.assertEqual(len(list((s / 'album').iterdir())), 41)
+        self.assertEqual(sorted(n for n in os.listdir(s.parent) if n.endswith(('.new', '.pend1', '.pend2'))), [], 'no copy or journal left')
+
+    def test_name_differing_only_in_case_gets_a_full_copy(self):
+        """On a volume that folds case, a name of .work that matches an old one only by case ("SAVE.DAT", the save's "save.dat", the same bytes) would be taken as
+        unchanged by lstat, listed as kept, and stage 1 would delete the old name: the save would lose the file. The name is checked against the old copy's listing,
+        and such a commit gets the full copy"""
+        run = self.folding()
+        s, w = self.save_and_work()
+        (s / 'save.dat').write_text('same'); (w / 'SAVE.DAT').write_text('same')
+        r = run('commit', w, s); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('only in case: a full copy', r.stdout)
+        self.assertEqual(sorted(f.name for f in s.iterdir()), ['SAVE.DAT', 'slot0.bin', 'sub'], 'the new name is in the save, the old one gone')
+        self.assertEqual((s / 'SAVE.DAT').read_text(), 'same')
+        self.assertEqual((s / 'sub/x.bin').read_text(), 'x')
     # PEANUTS end
 
 

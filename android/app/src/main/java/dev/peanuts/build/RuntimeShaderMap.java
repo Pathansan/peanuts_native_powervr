@@ -23,9 +23,10 @@ public final class RuntimeShaderMap {
     private static Set<Long> runtimeKeys(InputStream tools, String titleId) throws IOException {
         Set<Long> keys = new HashSet<>();
         String name = "dm/games/" + titleId + "/shader_map.tsv";
+        String kitName = "dm/games/" + titleId + "/shader_map.tsv";   // kit format
         try (ZipInputStream zip = new ZipInputStream(tools)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
-                if (!name.equals(e.getName())) continue;
+                if (!name.equals(e.getName()) && !kitName.equals(e.getName())) continue;
                 BufferedReader r = new BufferedReader(new InputStreamReader(zip, StandardCharsets.UTF_8));
                 for (String line; (line = r.readLine()) != null; ) {
                     if (line.startsWith("#")) continue;
@@ -48,9 +49,10 @@ public final class RuntimeShaderMap {
      */
     static String captureKeys(InputStream tools, String titleId) throws IOException {
         String name = "dm/games/" + titleId + "/game.tsv";
+        String kitName = "dm/games/" + titleId + "/game.tsv";   // kit format
         try (ZipInputStream zip = new ZipInputStream(tools)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
-                if (!name.equals(e.getName())) continue;
+                if (!name.equals(e.getName()) && !kitName.equals(e.getName())) continue;
                 BufferedReader r = new BufferedReader(new InputStreamReader(zip, StandardCharsets.UTF_8));
                 for (String line; (line = r.readLine()) != null; ) {
                     String[] cols = line.split("\t");
@@ -130,11 +132,13 @@ public final class RuntimeShaderMap {
 
     /** The shipped shader map describes the package build, not every registered older game version. */
     static boolean matchesBuild(InputStream tools, String titleId, java.util.List<String> actual) throws IOException {
-        String name = "dm/games/" + titleId + "/game.tsv", primary = null;
+        String name = "dm/games/" + titleId + "/game.tsv";
+        String kitName = "dm/games/" + titleId + "/game.tsv";   // kit format
+        String primary = null;
         java.util.Map<String, String[]> builds = new java.util.HashMap<>();
         try (ZipInputStream zip = new ZipInputStream(tools)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
-                if (!name.equals(e.getName())) continue;
+                if (!name.equals(e.getName()) && !kitName.equals(e.getName())) continue;
                 BufferedReader r = new BufferedReader(new InputStreamReader(zip, StandardCharsets.UTF_8));
                 for (String line; (line = r.readLine()) != null; ) {
                     String[] cols = line.split("\t");
@@ -171,13 +175,17 @@ public final class RuntimeShaderMap {
         Set<Long> keys = new HashSet<>(), optional = new HashSet<>();
         java.util.List<String[]> tagged = new java.util.ArrayList<>();   // {key, source} of the rows whose source may name a version
         java.util.List<String> versions = new java.util.ArrayList<>();
-        String root = "dm/games/" + titleId + "/", pkg = null;
+        String root = "dm/games/" + titleId + "/";
+        String kitRoot = "dm/games/" + titleId + "/";   // kit format
+        String pkg = null;
         boolean found = false, selected = false;
         try (ZipInputStream zip = new ZipInputStream(tools)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 String name = e.getName();
-                if (name.equals(root + "shader_seen.tsv")) selected = true;
-                boolean map = name.equals(root + "shader_map.tsv"), opt = name.equals(root + "shader_optional.tsv"), game = name.equals(root + "game.tsv");
+                String base = name.startsWith(root) ? root : name.startsWith(kitRoot) ? kitRoot : null;
+                if (base == null) continue;
+                if (name.equals(base + "shader_seen.tsv")) selected = true;
+                boolean map = name.equals(base + "shader_map.tsv"), opt = name.equals(base + "shader_optional.tsv"), game = name.equals(base + "game.tsv");
                 if (!map && !opt && !game) continue;
                 if (map) found = true;
                 BufferedReader r = new BufferedReader(new InputStreamReader(zip, StandardCharsets.UTF_8));

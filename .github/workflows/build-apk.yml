@@ -154,13 +154,13 @@ jobs:
         run: |
           TAG="v$(cat peanuts/VERSION | tr -d '[:space:]')-powervr"
           NOTES=$(cat <<'EOF'
-          Peanuts Native (PowerVR / Tensor G5 edition) synced with upstream `igawa6/peanuts-native` v0.2.1.
+          Peanuts Native (PowerVR / Tensor G5 edition) synced with upstream `igawa6/peanuts-native` v0.2.2.1.
 
           ### PowerVR DXT-48-1536 & Tensor G5 Improvements
           - **BOTW Rendering Fixes:** Deduplicated repeated MRT color attachments (`rt_dup_slot`, fixes black 3D scene), disabled FBCDC compression (`DM_VK_UBWC=0`, fixes 16x16/32x32 tile pops), fixed `Trunc(texel * 255.0)` -> `RoundEven` (`DM_VK_PVR_UNORM_TRUNC=1`, fixes glowing cel-shaded clothes/hair), and proven-NDC `LOAD_OP_DONT_CARE` (`DM_VK_TBDR_LOAD_DC=2`, prevents persistent atlas corruption).
-          - **Arceus Fixes & 30 fps Performance:** Fixed G-buffer cyan normals (`DM_VK_PVR_BC_FIX=1`, `DM_VK_PVR_FF_FIX=2`), `OpBitFieldUExtract` upper-bit shift, batched/direct transform feedback (`DM_VK_TF_BATCH`, `DM_VK_TF_DIRECT`), and attachment-less TF passes.
+          - **Arceus Fixes & Performance:** Fixed G-buffer cyan normals (`DM_VK_PVR_BC_FIX=1`, `DM_VK_PVR_FF_FIX=2`), `OpBitFieldUExtract` upper-bit shift, batched/direct transform feedback (`DM_VK_TF_BATCH`, `DM_VK_TF_DIRECT`), and attachment-less TF passes.
           - **BCn Fallback & Hybrid Transcoding:** Software BC1-BC7 decode with `BC7 -> ASTC 4x4` transcoding and Hybrid GPU/CPU compute mode (`DM_VK_BC_TRANSCODE`).
-          - **CPU/GPU Pipeline Optimizations:** Dedicated async `vk-submit` thread (`DM_VK_SUBMIT_TH=1`), adaptive PowerVR chunking (`50 -> 200` draws), 256-entry UBO/SSBO descriptor caches, taint-verified FP16 (`DM_VK_PVR_FP16=3`), `DM_VK_OCCLUSION=0`, and Tensor G5 ADPF clock boost.
+          - **CPU/GPU Pipeline Optimizations:** Dedicated async `vk-submit` thread (`DM_VK_SUBMIT_TH=1`), adaptive PowerVR chunking (`50 -> 200` draws), 256-entry UBO/SSBO descriptor caches + `vka_ub_defer` full-cover / bloom overlap checks alongside upstream's 512-slot incremental UBO memo, `DM_VK_OCCLUSION=0`, and Tensor G5 ADPF clock boost.
           EOF
           )
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest --title "Peanuts Native $TAG" --notes "$NOTES"

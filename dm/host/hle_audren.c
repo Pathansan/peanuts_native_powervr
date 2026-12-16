@@ -669,7 +669,17 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
             while (atomic_load(&a->open) && atomic_load(&a->renders) == r && !pthread_cond_timedwait(&a->cq_cv, &a->cq_mu, &dl)) {}   // PEANUTS: a->
             dm_host_work--;
             pthread_mutex_unlock(&a->cq_mu);   // PEANUTS: a->
-            r = atomic_load(&a->renders);
+            // PEANUTS: the frame this update waited for also signaled the renderer event, and the update answers that frame. Left set, the event let the game's next wait return
+            // at once, so its next update again found nothing rendered and waited for the following frame, and so on until something delayed the game past a frame: every
+            // update waited about 5 ms. A game that updates under its own sound lock then held that lock almost all the time, and every sound call of its other threads waited
+            // up to 5 ms for it. Xenoblade Chronicles 2 (one update a frame under its sound mutex), traced for 2 minutes: 79 s with every update held (197 a second, no real
+            // wait on the event), its main thread waiting 135 ms a second for that mutex, frames of about 100 ms as a menu opened with the CPU and GPU mostly idle; 33 s
+            // with none held (200 real waits a second), 12 ms a second. Cleared under the render lock, which the render thread holds from its count through its signal, so a
+            // later frame's signal is never lost
+            if (atomic_load(&a->renders) != r) {
+                void *ev = rev_find(a->handle[0]);
+                render_lock(); if (ev) hle_clear_system_event(ev); r = atomic_load(&a->renders); render_unlock();
+            }
         }
     }
     if (hold && a->updated && r == a->last_r) {   // PEANUTS: a->, to the end of this block

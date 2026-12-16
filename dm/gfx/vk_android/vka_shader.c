@@ -1013,6 +1013,32 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
     if (ci) { size_t on = 0; int ns = 0; char e2[200]; vka_csimg_site s2[32];
               uint32_t *o = vka_spv_cs_img_ubo(w, *nb / 4, ci->ubo_binds, ci->ubo_regs, ci->n_ubo, ci->c0_bind, ci->ns_binds, ci->n_ns, ci->used_mask, s2, 32, &ns, &on, e2, sizeof e2);
               if (o) { free(w); w = o; *nb = on * 4; } }
+    // Bypass bogus non-c0 UBO size checks in multi-target global-memory helpers so they reach their GMEM_MAP fallback (vka_spv_gmem_bypass)
+    if (w && e && VKA_ENV("DM_VK_GMEM_BYPASS", 1)) {
+        const dmsh_vk_bind *b = vka_shlib_binds(L, e);
+        uint32_t base = e->stage == DMSH_VK_STAGE_CS ? 0 : (uint32_t)e->stage * DMSH_VK_STAGE_BINDINGS, gmem_b = ~0u;
+        uint64_t cm = 0, sm = 0;
+        for (unsigned i = 0; i < e->bind_count; i++) if (b[i].set == DMSH_VK_SET_DRAW) {
+            if (b[i].kind == DMSH_VK_KIND_GMEM_MAP) gmem_b = b[i].binding;
+            else if (b[i].binding >= base && b[i].binding - base < 64) {
+                uint64_t bit = 1ull << (b[i].binding - base);
+                if (b[i].kind == DMSH_VK_KIND_CBUF) cm |= bit;
+                else if (b[i].kind == DMSH_VK_KIND_SBUF_UBO) sm |= bit;
+            }
+        }
+        if (gmem_b != ~0u && cm && sm) {
+            size_t on = 0; int sites = 0; char e2[200] = "";
+            uint32_t *o = vka_spv_gmem_bypass(w, *nb / 4, base, cm, sm, gmem_b, &on, &sites, e2, sizeof e2);
+            if (o) {
+                free(w); w = o; *nb = on * 4;
+                static _Atomic int nlog;
+                if (atomic_fetch_add(&nlog, 1) < 16) VLOG("shader %016llx: bypassed %d non-c0 UBO bounds check%s in GMEM_MAP multi-target helper%s (DM_VK_GMEM_BYPASS=0 off)", (unsigned long long)e->key, sites, sites == 1 ? "" : "s", sites == 1 ? "" : "s");
+            } else if (e2[0]) {
+                static _Atomic int nerr;
+                if (atomic_fetch_add(&nerr, 1) < 8) VRED("shader %016llx: gmem_bypass failed: %s", (unsigned long long)e->key, e2);
+            }
+        }
+    }
     if (w && V.memu && e && e->stage == DMSH_VK_STAGE_FS && (e->flags & DMSH_VK_F_MESH_PRIM)) {
         size_t on = 0; char e2[160]; uint32_t *o = vka_memu_fs_flat(w, *nb / 4, &on, e2, sizeof e2);
         if (o) { free(w); w = o; *nb = on * 4; }

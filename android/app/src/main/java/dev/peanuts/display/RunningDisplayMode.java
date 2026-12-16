@@ -6,11 +6,17 @@ import android.view.Display;
 import android.view.WindowManager;
 
 /**
- * The running game's display mode request: 60 Hz for a held 30 fps cap (RunningDisplayPolicy.mode), else on the device's own screen a mode the game's frame rate falls
- * on evenly (even, RunningDisplayPolicy.evenMode), else on a TV or monitor 60 Hz when it runs 30 or 50 Hz (tv). With frame generation on there is no request.
+ * The running game's display mode request: frame generation's output rate when it is on (RunningDisplayPolicy.framegenMode), 60 Hz for a held 30 fps cap
+ * (RunningDisplayPolicy.mode), else on the device's own screen a mode the game's frame rate falls on evenly (even, RunningDisplayPolicy.evenMode), else on a
+ * TV or monitor 60 Hz when it runs 30 or 50 Hz (tv).
  */
 public final class RunningDisplayMode {
     public void update(Activity activity, String status, int frameGenerationEnabled) {
+        update(activity, status, frameGenerationEnabled, 0, 0);
+    }
+
+    /** target / mult: frame generation's target rate (0: a fixed multiplier) and multiplier, the rate the window shows then (RunningDisplayPolicy.shownRate) */
+    public void update(Activity activity, String status, int frameGenerationEnabled, int target, int mult) {
         Display display = activity.getDisplay();
         int selected = 0;
         if (display != null) {
@@ -23,8 +29,13 @@ public final class RunningDisplayMode {
             }
             int cap = RunningDisplayPolicy.effectiveCap(status);
             selected = RunningDisplayPolicy.mode(cap, frameGenerationEnabled, current.getPhysicalWidth(), current.getPhysicalHeight(), modes);
-            if (selected == 0 && !dev.peanuts.Screens.onTv(activity))   // a TV keeps its own rule: its mode switches are slow and each is a moment of black
-                selected = even(RunningDisplayPolicy.contentRate(status), frameGenerationEnabled, current, activity.getWindow().getAttributes().preferredDisplayModeId, modes);
+            if (selected == 0 && !dev.peanuts.Screens.onTv(activity)) {   // a TV keeps its own rule: its mode switches are slow and each is a moment of black
+                if (frameGenerationEnabled != 0)
+                    selected = RunningDisplayPolicy.framegenMode(RunningDisplayPolicy.shownRate(RunningDisplayPolicy.contentRate(status), frameGenerationEnabled, mult, target),
+                            activity.getWindow().getAttributes().preferredDisplayModeId, current.getPhysicalWidth(), current.getPhysicalHeight(), current.getRefreshRate(), modes);
+                else
+                    selected = even(RunningDisplayPolicy.contentRate(status), frameGenerationEnabled, current, activity.getWindow().getAttributes().preferredDisplayModeId, modes);
+            }
             if (selected == 0 && frameGenerationEnabled == 0) selected = tv(activity, display, modes);
         }
         apply(activity, selected);

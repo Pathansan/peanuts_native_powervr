@@ -206,10 +206,63 @@ int main(void) {
     assert(writes64==old64+1 && fabsf(val(0x908)-.5f)<1e-6);
     fpw_apply_context_storage(&r,base,base+0x908,120,1,1,read_guest,write_guest,write_guest16,write_guest64);
     assert(fabsf(val(0x908)-4.f)<1e-6 && fabsf(val(0x90c)-1.f/15)<1e-8);
-    for (int rate=20;rate<=120;rate+=10) {
-        fpw_apply_context_storage(&r,base,base+0x908,rate,1.0/rate,1.0/rate,read_guest,write_guest,write_guest16,write_guest64);
-        assert(fabsf(val(0x908)-60.f/rate)<1e-6 && fabsf(val(0x90c)-1.f/rate)<1e-8);
+    for (int rate=15;rate<=120;rate++) {
+        for (int frames=1;frames<=2;frames++) {
+            double step=frames*(1.0/rate);
+            fpw_apply_context_storage(&r,base,base+0x908,rate,step,step,read_guest,write_guest,write_guest16,write_guest64);
+            assert(val(0x908)==(float)fmin(60.0*frames/rate,4.0));
+            assert(val(0x90c)==(float)fmin((double)frames/rate,1.0/15));
+        }
     }
+    struct fpw_step_filter whole={0};
+    double step;
+    const double near60[]={.0161,.0173,.0165,.0168};
+    for (unsigned i=0;i<600;i++) {
+        double dt=near60[i%4];
+        assert(fpw_step_filter_push(&whole,dt,&step));
+        fpw_step_whole(&whole,60,&step);
+        fpw_apply_context_storage(&r,base,base+0x908,60,dt,step,read_guest,write_guest,write_guest16,write_guest64);
+        assert(val(0x908)==1.f && val(0x90c)==(float)(1./60));
+    }
+    for (int rate=30;rate<=60;rate+=30) {
+        whole=(struct fpw_step_filter){0};
+        double dt=rate==60 ? .018 : .0345, seconds_sum=0;
+        float nominal_ratio=60.f/rate;
+        unsigned doubles=0;
+        for (unsigned i=0;i<600;i++) {
+            assert(fpw_step_filter_push(&whole,dt,&step));
+            fpw_step_whole(&whole,rate,&step);
+            fpw_apply_context_storage(&r,base,base+0x908,rate,dt,step,read_guest,write_guest,write_guest16,write_guest64);
+            float ratio=val(0x908);
+            assert(ratio==nominal_ratio || ratio==2*nominal_ratio);
+            doubles+=ratio==2*nominal_ratio;
+            assert((float)fpw_pair_seconds(&r,rate,step)==val(0x90c));   // what the sound counts is what the game gets
+            seconds_sum+=val(0x90c);
+        }
+        assert(doubles>0 && doubles<300);
+        assert(fabs(seconds_sum-600*dt)<=1.0/rate);
+    }
+    assert(fpw_pair_seconds(&r,60,5)==r.row[0].b && !fpw_pair_seconds(&r,60,0) && !fpw_pair_seconds(&r,0,.02));
+    const double outside[]={.014,.020};
+    for (unsigned i=0;i<2;i++) {
+        whole=(struct fpw_step_filter){0};
+        assert(fpw_step_filter_push(&whole,.018,&step));
+        fpw_step_whole(&whole,60,&step);
+        assert(whole.carry!=0);
+        // Fill the history with the out-of-window interval before processing it.
+        for (unsigned j=0;j<5;j++)
+            assert(fpw_step_filter_push(&whole,outside[i],&step));
+        double measured=step;
+        fpw_step_whole(&whole,60,&step);
+        assert(step==measured && whole.carry==0);
+        fpw_apply_context_storage(&r,base,base+0x908,60,outside[i],step,read_guest,write_guest,write_guest16,write_guest64);
+        assert(val(0x90c)==(float)outside[i] && val(0x908)==(float)(outside[i]*60));
+    }
+    whole=(struct fpw_step_filter){0};
+    assert(fpw_step_filter_push(&whole,.018,&step));
+    fpw_step_whole(&whole,60,&step);
+    assert(whole.carry!=0);
+    assert(!fpw_step_filter_push(&whole,.251,&step) && !whole.count && !whole.next && whole.carry==0);
     // A complete aligned pair at the read boundary is valid; misaligned and
     // truncated pairs cannot reach any writer.
     assert(fpw_apply_context_storage(&r,base,base+4088,60,.02,.02,read_guest,write_guest,write_guest16,write_guest64)==1);

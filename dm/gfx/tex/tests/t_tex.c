@@ -163,7 +163,149 @@ static void differential_shapes(void) {
     printf("  D %u layouts: both directions equal byte-address oracle, including pitch padding and tails\n", cases);
 }
 
+// ---------- R the walk one GOB row at a time against the segment-by-segment walk it replaced (kept here as the reference, with the old arithmetic) ----------
+static int ref_move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_t *bl, uint8_t *lin, size_t pitch, int to_linear, uint32_t y0, uint32_t y1) {
+    uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td;
+    if (nvn_deswizzle_geom(d, level, layer, &row_bytes, &rows, &slices, &base, &th, &td, &bpb)) return -1;
+    if (pitch < row_bytes) return -1;
+    bl += base; uint32_t lb = nvn_tex_level_gobs(d, level) * 64;
+    if (lb < row_bytes) lb = row_bytes;
+    static const uint16_t kox1[4] = {0, 32, 256, 288}, koy1[8] = {0, 16, 64, 80, 128, 144, 192, 208};
+    static const uint16_t kox2[4] = {0, 64, 256, 320}, koy2[8] = {0, 16, 32, 48, 128, 144, 160, 176};
+    const uint16_t *kox = nvn_gob_switch2 ? kox2 : kox1, *koy = nvn_gob_switch2 ? koy2 : koy1;
+    uint32_t bh = 1u << th, bd = 1u << td;
+    uint64_t block = 512ull * bh * bd, gobs_x = (uint64_t)(lb + 63) >> 6, blocks_y = ((uint64_t)rows + 8 * bh - 1) >> (3 + th);
+    for (uint32_t z = 0; z < slices; z++) {
+        uint64_t zb = (uint64_t)(z >> td) * gobs_x * blocks_y * block + (uint64_t)(z & (bd - 1)) * bh * 512;
+        for (uint32_t y = y0; y < rows && y < y1; y++) {
+            uint64_t p = (uint64_t)(y >> (3 + th)) * gobs_x * block + (uint64_t)((y & (8 * bh - 1)) >> 3) * 512 + koy[y & 7];
+            uint8_t *row = lin + ((size_t)z * rows + y) * pitch;
+            uint64_t yb = zb + p; uint32_t nfull = row_bytes >> 4, tail = row_bytes & 15;
+            if (to_linear) {
+                for (uint32_t j = 0; j < nfull; j++) memcpy(row + (j << 4), bl + yb + ((uint64_t)(j >> 2) * block) + kox[j & 3], 16);
+                if (tail) memcpy(row + (nfull << 4), bl + yb + ((uint64_t)(nfull >> 2) * block) + kox[nfull & 3], tail);
+            } else {
+                for (uint32_t j = 0; j < nfull; j++) memcpy(bl + yb + ((uint64_t)(j >> 2) * block) + kox[j & 3], row + (j << 4), 16);
+                if (tail) memcpy(bl + yb + ((uint64_t)(nfull >> 2) * block) + kox[nfull & 3], row + (nfull << 4), tail);
+            }
+        }
+    }
+    return 0;
+}
+
+// One level: both directions, a random row range, a padded pitch; storage and destination start as the same random bytes, so untouched bytes must stay equal too
+static unsigned ref_case(const nvn_texdesc *d, unsigned level, unsigned layer, int partial) {
+    uint32_t rb, rows, slices, bpb; uint64_t base; unsigned th, td;
+    if (nvn_deswizzle_geom(d, level, layer, &rb, &rows, &slices, &base, &th, &td, &bpb)) return 0;
+    nvn_texlayout L; nvn_tex_layout(d, &L);
+    size_t pitch = rb + (rnd() & 1 ? 0 : rnd() & 63), nst = L.size + 64, nlin = pitch * rows * slices + 64;
+    uint32_t y0 = 0, y1 = UINT32_MAX;
+    if (partial) { y0 = rnd() % (rows + 1); y1 = y0 + rnd() % (rows + 3); }
+    uint8_t *s0 = malloc(nst), *s1 = malloc(nst), *l0 = malloc(nlin), *l1 = malloc(nlin);
+    for (size_t i = 0; i < nst; i++) s0[i] = s1[i] = rnd();
+    for (size_t i = 0; i < nlin; i++) l0[i] = l1[i] = rnd();
+    int r0 = ref_move(d, level, layer, s0, l0, pitch, 1, y0, y1), r1 = nvn_deswizzle_rows(d, level, layer, s1, l1, pitch, y0, y1);
+    CHECK(r0 == r1 && !memcmp(l0, l1, nlin) && !memcmp(s0, s1, nst), "R read differs target %d format %#x %ux%u mip %u rows [%u,%u) sw2 %d", d->target, d->format, d->width, d->height, level, y0, y1, nvn_gob_switch2);
+    if (!partial) {
+        for (size_t i = 0; i < nlin; i++) l0[i] = l1[i] = rnd();
+        r0 = ref_move(d, level, layer, s0, l0, pitch, 0, 0, UINT32_MAX); r1 = nvn_swizzle(d, level, layer, l1, pitch, s1);
+        CHECK(r0 == r1 && !memcmp(s0, s1, nst), "R write differs target %d format %#x %ux%u mip %u sw2 %d", d->target, d->format, d->width, d->height, level, nvn_gob_switch2);
+    }
+    free(s0); free(s1); free(l0); free(l1);
+    return 1;
+}
+
+static void ref_shapes(void) {
+    // bytes per element 1, 2, 4, 8, 16 (R8, RG8, RGBA8, RGBA16F, RGBA32F), BC1 (8 per block), BC3 / BC7 (16 per block), plus whatever else these codes name
+    static const int formats[] = {0x01, 0x0D, 0x25, 0x29, 0x2E, 0x19, 0x42, 0x44, 0x82, 0x85};
+    static const int targets[] = {0, 1, 2, 3, 4, 7, 8, 9};
+    unsigned cases = 0;
+    for (int pass = 0; pass < 2; pass++) {   // pass 0: the band walk for every level; pass 1: the default threshold (the random levels fall on both sides of it)
+    nvn_band_min_bytes = pass ? NVN_BAND_MIN_BYTES : 0;
+    for (int sw2 = 0; sw2 < 2; sw2++) {
+        nvn_gob_switch2 = sw2;
+        for (unsigned i = 0; i < 1200; i++) {
+            nvn_texdesc d = {0};
+            d.target = targets[rnd() % 8]; d.format = formats[rnd() % 10];
+            // widths and heights 1..300 (under, at and over the GOB's 64 bytes and several block columns), depth up to 40
+            d.width = 1 + rnd() % 300; if (rnd() & 1) d.width = (1u << (rnd() % 9)) + (rnd() % 3) - 1; if (!d.width) d.width = 1;
+            d.height = 1 + rnd() % 300; d.depth = 1 + rnd() % 40; d.levels = 1 + rnd() % 7;
+            if (d.target == 3) d.height = 3;
+            if (d.target == 9) d.depth = 1 + rnd() % 12;
+            // block height 1..32 GOBs (pkg_block_h; 3D block depth through the layout)
+            if (rnd() & 1) d.pkg_block_h = 1u << (rnd() % 6);
+            if ((rnd() & 7) == 0) d.flags = 0x20;
+            nvn_texlayout L; nvn_tex_layout(&d, &L);
+            for (unsigned l = 0; l < d.levels; l++) {
+                cases += ref_case(&d, l, rnd() % L.layers, 0);
+                cases += ref_case(&d, l, L.layers - 1, 1);
+            }
+        }
+    }
+    // Edge: sizes 1..130 wide and tall, per bytes per element, one layer
+    for (int sw2 = 0; sw2 < 2; sw2++) {
+        nvn_gob_switch2 = sw2;
+        for (unsigned f = 0; f < 5; f++) for (unsigned w = 1; w <= 130; w += (w < 70 ? 1 : 7)) for (unsigned h = 1; h <= 130; h += (h < 40 ? 3 : 11)) {
+            nvn_texdesc d = {0}; d.target = 1; d.format = formats[f]; d.width = w; d.height = h; d.depth = 1; d.levels = 1;
+            cases += ref_case(&d, 0, 0, 0); cases += ref_case(&d, 0, 0, 1);
+        }
+    }
+    }
+    nvn_band_min_bytes = NVN_BAND_MIN_BYTES;
+    nvn_gob_switch2 = 0;
+    CHECK(cases > 1000, "R only %u cases ran", cases);
+    printf("  R %u cases: rows walked a GOB row at a time equal the segment walk it replaced, both directions, both GOB orders, whole buffers (untouched bytes too)\n", cases);
+}
+
+// Benchmark (T_TEX_BENCH=1): old walk against new on this machine, MB/s of linear output
+#include <time.h>
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+// Each rep takes the next of enough copies of the storage and of the destination to be far larger than the last-level cache, so every rep reads cold; old and new take turns first in each round
+static void bench_one(const char *tag, int fmt, uint32_t w, uint32_t h, size_t extra_pitch) {
+    nvn_texdesc d = {0}; d.target = 1; d.format = fmt; d.width = w; d.height = h; d.depth = 1; d.levels = 1;
+    uint32_t rb, rows, sl, bpb; uint64_t base; unsigned th, td; nvn_deswizzle_geom(&d, 0, 0, &rb, &rows, &sl, &base, &th, &td, &bpb);
+    nvn_texlayout L; nvn_tex_layout(&d, &L);
+    size_t pitch = rb + extra_pitch, n = pitch * rows, copies = (size_t)(512u * 1024 * 1024) / (L.size + n) + 2;
+    uint8_t **st = malloc(copies * sizeof *st), **lin = malloc(copies * sizeof *lin);
+    for (size_t i = 0; i < copies; i++) { st[i] = malloc(L.size); lin[i] = malloc(n); memset(st[i], 0x5C + (int)i, L.size); memset(lin[i], 0, n); }
+    unsigned reps = (unsigned)copies * 2; double best[3] = {1e9, 1e9, 1e9};   // 0 the old row walk, 1 the band walk, 2 what nvn_deswizzle picks (the threshold, T_TEX_BAND_MIN bytes to move it)
+    uint32_t thr = NVN_BAND_MIN_BYTES; if (getenv("T_TEX_BAND_MIN")) thr = (uint32_t)strtoul(getenv("T_TEX_BAND_MIN"), 0, 0);
+    for (int round = 0; round < 6; round++) {
+        for (int part = 0; part < 3; part++) {
+            int mode = (part + round) % 3; double t = now();
+            nvn_band_min_bytes = mode == 1 ? 0 : thr;
+            for (unsigned i = 0; i < reps; i++) { if (mode == 0) ref_move(&d, 0, 0, st[i % copies], lin[i % copies], pitch, 1, 0, UINT32_MAX); else nvn_deswizzle(&d, 0, 0, st[i % copies], lin[i % copies], pitch); }
+            t = now() - t; if (t < best[mode]) best[mode] = t;
+        }
+    }
+    nvn_band_min_bytes = NVN_BAND_MIN_BYTES;
+    double mb = (double)rb * rows * reps / 1048576.0;
+    printf("  B %-26s %7.1f KiB: %6.0f MB/s old, %6.0f band (x%.2f), %6.0f dispatched (x%.2f)\n", tag, (double)rb * rows / 1024, mb / best[0], mb / best[1], best[0] / best[1], mb / best[2], best[0] / best[2]);
+    for (size_t i = 0; i < copies; i++) { free(st[i]); free(lin[i]); }
+    free(st); free(lin);
+}
+static void bench(void) {
+    printf("B deswizzle speed on this machine (cold sources, best of 6)\n");
+    bench_one("256x256 R8", 0x01, 256, 256, 0);
+    bench_one("RGBA8 128x128 (64K)", 0x25, 128, 128, 0);
+    bench_one("RGBA8 256x128 (128K)", 0x25, 256, 128, 0);
+    bench_one("RGBA8 256x256 (256K)", 0x25, 256, 256, 0);
+    bench_one("RGBA8 512x256 (512K)", 0x25, 512, 256, 0);
+    bench_one("RGBA8 512x512 (1M)", 0x25, 512, 512, 0);
+    bench_one("256x256 BC1 (8B/blk)", 0x42, 256, 256, 0);
+    bench_one("512x512 RGBA8", 0x25, 512, 512, 0);
+    bench_one("1024x1024 RGBA8", 0x25, 1024, 1024, 0);
+    bench_one("1024x1024 RGBA16F", 0x29, 1024, 1024, 0);
+    bench_one("2048x2048 BC1 (8B/blk)", 0x42, 2048, 2048, 0);
+    bench_one("2048x2048 BC7 (16B/blk)", 0x85, 2048, 2048, 0);
+    bench_one("1024x1024 RGBA8 pitch+24", 0x25, 1024, 1024, 24);
+    bench_one("2048x2048 BC7 pitch+24", 0x85, 2048, 2048, 24);
+}
+
 int main(void) {
+    printf("R new walk against the old one\n");
+    ref_shapes();
+    if (getenv("T_TEX_BENCH")) bench();
     printf("D differential copy checks\n");
     differential_shapes();
     printf("N bands of a level (sparse uploads)\n");

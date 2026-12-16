@@ -33,7 +33,7 @@ folder only. This page is the target; the Levels section shows how far the repos
   a ledgered core-gap key with the condition that removes it and the owner's OK, or it does not land.
 - **Profile data and code.** The rewriter's patch tables of a game's builds (cuts, observation gates, function-matched rules, capabilities, variants, frame-step stubs) are data rows in
   `patches.tsv` ([format](../../dm/games/README.md)), which a build kit can carry. **Profile code** (`patches.py`: a frame step the `step_*` rows cannot express; no release game has one, code written for other addresses is moved by the rewriter's relocator, `step_reloc_*` rows) ships with the app and uses only `nso_asm`, `struct` and the rewriter's `ctx` helpers (`here`, `emit`,
-  `state`, `site`, `put`, `render_scale`; `peanuts/tests/test_patch_api.py`). A need beyond them becomes a rewriter helper.
+  `state`, `site`, `put`, `render_scale`, `limit_only`; `peanuts/tests/test_patch_api.py`). Set `ctx.limit_only = 1` to read the selected host cap without enabling host frame stepping. See [Frame rate](../reference/frame-rate.md) for restrictions. A need beyond these helpers becomes a rewriter helper.
 - **Choice or repair ledgers.** Each patch's `BINDING` entry (`PATCH_LEDGER`) and each profile row that sets a `DM_` switch for its game
   (`OPTION_LEDGER`: `option` rows, and `recommend` rows of `pso_async`) is classified in `dm/tools/docs_patches.py`: an enhancement or the
   player's choice, or a repair that works around a core problem, with the host, translator or rewriter work that retires it, or (a patch

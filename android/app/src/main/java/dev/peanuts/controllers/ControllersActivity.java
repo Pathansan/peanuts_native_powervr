@@ -56,6 +56,25 @@ public final class ControllersActivity extends Activity implements InputManager.
     private static final long QUIT_MS = 2000;    // B held this long leaves the set-up (or its end), + and − held together Test every button, with the controller alone
     private static final int PAGE = 0, BUTTONS = 1, STICKS = 2, WIZARD = 3, DONE = 4, TEST = 5;
 
+    private static final class DeviceCaps {
+        final String descriptor;
+        volatile boolean batteryDone, vibratorDone, gyroDone;
+        volatile boolean batteryProbing, vibratorProbing, gyroProbing;
+        volatile int batteryPct = -1;
+        volatile Vibrator vibrator;
+        volatile boolean gyro;
+
+        DeviceCaps(String descriptor) { this.descriptor = descriptor; }
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, DeviceCaps> CAPS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ExecutorService PROBE = new java.util.concurrent.ThreadPoolExecutor(
+            0, 12, 30L, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.SynchronousQueue<>(),
+            r -> { Thread t = new Thread(r, "pad-probe"); t.setDaemon(true); return t; },
+            new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    private static volatile java.lang.ref.WeakReference<ControllersActivity> activeUi;
+
     private final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout frame;
     private BananaBackgroundView bananas;   // the theme's background, moving as on the other pages
@@ -90,6 +109,10 @@ public final class ControllersActivity extends Activity implements InputManager.
     private long quitDown;
     private final Set<Integer> pageDown = new HashSet<>();   // keys that went down on the page: only their release acts (not one held over from the set-up); in Test every button, the keys held
     private TextView testLine;     // Test every button: what was pressed last
+    private TextView statusText;
+    private PUi.Setting rumbleRow, motionRow;
+    private boolean rumbleActive;
+    private final List<TextView> doneCapValues = new ArrayList<>();
 
     public static void open(Context c) { open(c, null, null); }
 
@@ -133,16 +156,20 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     @Override protected void onStart() {
         super.onStart();
+        activeUi = new java.lang.ref.WeakReference<>(this);
         im.registerInputDeviceListener(this, ui);
         dm.registerDisplayListener(this, ui);
         bottom.start();
         bananas.setRunning(true);
         scan();
+        for (InputDevice d : slots) if (d != null) probeBattery(d);
         render();
     }
 
     @Override protected void onStop() {
         if (!isFinishing() && !isChangingConfigurations()) PadPrefs.pageLeft(this);   // to the background (Home, another app): the game it was opened over pauses on its return as usual
+        java.lang.ref.WeakReference<ControllersActivity> ref = activeUi;
+        if (ref != null && ref.get() == this) activeUi = null;
         im.unregisterInputDeviceListener(this);
         dm.unregisterDisplayListener(this);
         bottom.stop();
@@ -154,8 +181,11 @@ public final class ControllersActivity extends Activity implements InputManager.
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); render(); }   // turned, or a controller came: the set-up goes on
 
     @Override public void onInputDeviceAdded(int id) { scan(); render(); }
-    @Override public void onInputDeviceRemoved(int id) { scan(); render(); }
-    @Override public void onInputDeviceChanged(int id) { }
+    @Override public void onInputDeviceRemoved(int id) { CAPS.remove(id); scan(); render(); }
+    @Override public void onInputDeviceChanged(int id) {
+        InputDevice d = InputDevice.getDevice(id);
+        if (d != null && (CAPS.containsKey(id) || PadPrefs.gamepad(d))) probe(d, true);
+    }
     @Override public void onDisplayAdded(int id) { render(); }
     @Override public void onDisplayRemoved(int id) { render(); }
     @Override public void onDisplayChanged(int id) { }
@@ -165,8 +195,14 @@ public final class ControllersActivity extends Activity implements InputManager.
     /** The connected controllers, as the game gives them players (or as the game that opened the page has them) */
     private void scan() {
         InputDevice was = shown();
+        Set<Integer> connectedIds = new HashSet<>();
         List<InputDevice> all = new ArrayList<>();
-        for (int id : im.getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (PadPrefs.gamepad(d)) all.add(d); }
+        for (int id : im.getInputDeviceIds()) {
+            connectedIds.add(id);
+            InputDevice d = InputDevice.getDevice(id);
+            if (PadPrefs.gamepad(d)) all.add(d);
+        }
+        CAPS.keySet().retainAll(connectedIds);
         java.util.Arrays.fill(slots, null);
         spare.clear();
         if (gamePlayers != null) {
@@ -177,7 +213,8 @@ public final class ControllersActivity extends Activity implements InputManager.
             order(this, all);
             for (int i = 0; i < all.size(); i++) { if (i < slots.length) slots[i] = all.get(i); else spare.add(all.get(i)); }
         }
-        if (was != null) for (int p = 0; p < slots.length; p++) if (slots[p] != null && slots[p].getDescriptor().equals(was.getDescriptor())) player = p;   // the same controller stays shown
+        String wasDesc = was == null ? null : was.getDescriptor();
+        if (wasDesc != null) for (int p = 0; p < slots.length; p++) if (slots[p] != null && wasDesc.equals(slots[p].getDescriptor())) player = p;   // the same controller stays shown
     }
 
     /** Settings' picture for the page: player 1's controller as it looks (the generic pad with none) */
@@ -240,14 +277,37 @@ public final class ControllersActivity extends Activity implements InputManager.
     private static void order(Activity a, List<InputDevice> all) {
         String first = ControllersBridge.padFirst(a);
         boolean tv = dev.peanuts.Screens.onTv(a) || dev.peanuts.Screens.tvConnected(a);
-        all.sort((x, y) -> rank(x, first, tv) != rank(y, first, tv) ? Integer.compare(rank(x, first, tv), rank(y, first, tv)) : Integer.compare(x.getId(), y.getId()));
+        Map<Integer, Integer> ranks = new HashMap<>();
+        for (InputDevice d : all) ranks.put(d.getId(), rank(d, first, tv));
+        all.sort((x, y) -> {
+            int rx = ranks.get(x.getId()), ry = ranks.get(y.getId());
+            return rx != ry ? Integer.compare(rx, ry) : Integer.compare(x.getId(), y.getId());
+        });
     }
 
-    /** The chosen player 1; in the hands the handheld's own controls; external controllers; at a TV the handheld's own controls last (as the game's players) */
+    /** Gamepad buttons plus a left stick (as GameActivity.pad) */
+    private static boolean full(InputDevice d) {
+        try {
+            if (d.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) == null
+                    || d.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) == null) return false;
+            boolean[] keys = d.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B);
+            return keys != null && keys.length >= 2 && keys[0] && keys[1];
+        } catch (Throwable e) {
+            android.util.Log.w("ControllersActivity", "full", e);
+            return false;
+        }
+    }
+
+    /** The chosen player 1; in the hands the handheld's own controls; external controllers; at a TV the handheld's own controls; internal phone devices last (as PadOrder.rank) */
     private static int rank(InputDevice d, String first, boolean tv) {
-        if (!first.isEmpty() && d.getDescriptor().equals(first)) return 0;
-        if (PadPrefs.kind(d) == PadKind.HANDHELD) return tv ? 3 : 1;
-        return 2;
+        if (first != null && !first.isEmpty() && first.equals(d.getDescriptor())) return 0;
+        boolean ext = d.isExternal();
+        boolean ownCandidate = d.getVendorId() != 0 && (!ext || d.getVendorId() == PadKind.AYN && PadKind.aynOwn(d.getName()));
+        if (!ownCandidate && !ext) return 5;
+        boolean isFull = full(d);
+        if (ownCandidate && isFull) return tv ? 4 : 1;
+        if (ext) return isFull ? 2 : 3;
+        return 5;
     }
 
     private InputDevice shown() { return slots[player]; }
@@ -288,9 +348,14 @@ public final class ControllersActivity extends Activity implements InputManager.
         if (mode != WIZARD && mode != DONE) { wizard = null; wizardKey = null; }
         views.clear();
         hints.clear();
+        doneCapValues.clear();
         stickViews = null;
         wizardPrompt = null;
         testLine = null;
+        statusText = null;
+        rumbleRow = null;
+        motionRow = null;
+        rumbleActive = false;
         pageDown.clear();
         frame.removeViews(1, frame.getChildCount() - 1);
         content = PUi.page(this, frame, land() ? 960 : 760);
@@ -394,7 +459,10 @@ public final class ControllersActivity extends Activity implements InputManager.
             name.setGravity(Gravity.CENTER);
             card.addView(name);
             String state = status(d);
-            if (!state.isEmpty()) { TextView st = PUi.small(this, state); st.setGravity(Gravity.CENTER); card.addView(st); }
+            statusText = PUi.small(this, state);
+            statusText.setGravity(Gravity.CENTER);
+            statusText.setVisibility(state.isEmpty() ? View.GONE : View.VISIBLE);
+            card.addView(statusText);
             if (!dual) card.addView(hint(this, "Press anything to test it. What you press lights up."));
             LinearLayout row = PUi.row(this);
             row.setGravity(Gravity.CENTER);
@@ -412,9 +480,11 @@ public final class ControllersActivity extends Activity implements InputManager.
             list.addView(buttons);
             list.addView(item(s.setUp ? "Set up again" : "Set up", s.setUp ? "Press each button once" : "Not set up yet. Press each button once, about a minute", v -> startWizard(d)));
             list.addView(item("Sticks", "Dead zone " + PadSetup.percent(s.dzLeft) + " and " + PadSetup.percent(s.dzRight), v -> { mode = STICKS; render(); }));
-            boolean rumbles = vibrator(d) != null;
-            list.addView(item("Rumble", rumbles ? PadSetup.RUMBLE_NAMES[s.rumble] : sentOnByAyn(d) ? "Not while the AYN Thor's mapping service passes it on" : "Not on this controller", rumbles ? v -> rumble(d) : null));
-            list.addView(item("Motion", motionLine(d), null));
+            rumbleActive = vibrator(d) != null;
+            rumbleRow = setting("Rumble", rumbleActive ? PadSetup.RUMBLE_NAMES[s.rumble] : sentOnByAyn(d) ? "Not while the AYN Thor's mapping service passes it on" : "Not on this controller", rumbleActive ? v -> rumble(d) : null);
+            list.addView(rumbleRow.view);
+            motionRow = setting("Motion", motionLine(d), null);
+            list.addView(motionRow.view);
             buttons.setFocusedByDefault(true);   // a controller's first press after a touch lands here, not on Back
             if (!buttons.isInTouchMode()) buttons.requestFocus();   // at once: a press right after this must not be undone by a late focus
         }
@@ -456,13 +526,15 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     private void step(int delta) { player = ((player + delta) % slots.length + slots.length) % slots.length; mode = PAGE; render(); }
 
-    private View item(String title, String value, View.OnClickListener l) {
+    private PUi.Setting setting(String title, String value, View.OnClickListener l) {
         PUi.Setting r = new PUi.Setting(this, "", title, l == null ? null : Feel.row(l));
         r.view.removeViewAt(0);   // no emoji tile
         r.value(value);
         if (l != null) r.chevron(this); else { r.view.setClickable(false); r.view.setFocusable(false); }
-        return r.view;
+        return r;
     }
+
+    private View item(String title, String value, View.OnClickListener l) { return setting(title, value, l).view; }
 
     private int others() { int n = 0; for (InputDevice s : slots) if (s != null) n++; return n - 1; }
 
@@ -472,11 +544,157 @@ public final class ControllersActivity extends Activity implements InputManager.
         return "Pro Controller";
     }
 
+    /** Cached device capabilities probed off the UI thread so slow/stalled InputDevice IPC never ANRs */
+    private static DeviceCaps caps(InputDevice d) { return probe(d, false); }
+
+    private static void probeBattery(InputDevice d) {
+        int devId = d.getId();
+        String desc = d.getDescriptor();
+        DeviceCaps c = CAPS.get(devId);
+        if (c == null || !java.util.Objects.equals(c.descriptor, desc)) return;
+        synchronized (c) {
+            if (c.batteryProbing) return;
+            c.batteryProbing = true;
+        }
+        startBatteryProbe(devId, d, c);
+    }
+
+    private static void startBatteryProbe(int devId, InputDevice d, DeviceCaps c) {
+        try {
+            PROBE.execute(() -> {
+                int oldPct = c.batteryPct;
+                int newPct = oldPct;
+                try {
+                    BatteryState b = d.getBatteryState();
+                    if (b != null && b.isPresent() && !Float.isNaN(b.getCapacity())) {
+                        int pct = Math.round(b.getCapacity() * 100);
+                        newPct = pct >= 0 ? pct : -1;
+                    } else {
+                        newPct = -1;
+                    }
+                    c.batteryPct = newPct;
+                } catch (Throwable e) {
+                    android.util.Log.w("ControllersActivity", "battery", e);
+                } finally {
+                    synchronized (c) { c.batteryProbing = false; c.batteryDone = true; }
+                }
+                if (newPct != oldPct) notifyCaps(devId, c);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            synchronized (c) { c.batteryProbing = false; }
+        }
+    }
+
+    private static DeviceCaps probe(InputDevice d, boolean force) {
+        int devId = d.getId();
+        String desc = d.getDescriptor();
+        DeviceCaps c = CAPS.compute(devId, (k, v) -> v != null && java.util.Objects.equals(v.descriptor, desc) ? v : new DeviceCaps(desc));
+        boolean startBat = false, startVib = false, startGyro = false;
+        synchronized (c) {
+            if ((force || !c.batteryDone) && !c.batteryProbing) { c.batteryProbing = true; startBat = true; }
+            if ((force || !c.vibratorDone) && !c.vibratorProbing) { c.vibratorProbing = true; startVib = true; }
+            if ((force || !c.gyroDone) && !c.gyroProbing) { c.gyroProbing = true; startGyro = true; }
+        }
+        if (startBat) startBatteryProbe(devId, d, c);
+        if (startVib) {
+            try {
+                PROBE.execute(() -> {
+                    Vibrator oldVib = c.vibrator;
+                    Vibrator newVib = oldVib;
+                    try {
+                        android.os.VibratorManager vm = d.getVibratorManager();
+                        Vibrator found = null;
+                        if (vm != null) {
+                            int[] ids = vm.getVibratorIds();
+                            if (ids != null && ids.length > 0) found = vm.getDefaultVibrator();
+                        }
+                        newVib = found;
+                        c.vibrator = newVib;
+                    } catch (Throwable e) {
+                        android.util.Log.w("ControllersActivity", "vibrator", e);
+                    } finally {
+                        synchronized (c) { c.vibratorProbing = false; c.vibratorDone = true; }
+                    }
+                    if ((newVib != null) != (oldVib != null)) notifyCaps(devId, c);
+                });
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                synchronized (c) { c.vibratorProbing = false; }
+            }
+        }
+        if (startGyro) {
+            try {
+                PROBE.execute(() -> {
+                    boolean oldGyro = c.gyro;
+                    boolean newGyro = oldGyro;
+                    try {
+                        android.hardware.SensorManager sm = d.getSensorManager();
+                        newGyro = sm != null && sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null;
+                        c.gyro = newGyro;
+                    } catch (Throwable e) {
+                        android.util.Log.w("ControllersActivity", "sensor", e);
+                    } finally {
+                        synchronized (c) { c.gyroProbing = false; c.gyroDone = true; }
+                    }
+                    if (newGyro != oldGyro) notifyCaps(devId, c);
+                });
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                synchronized (c) { c.gyroProbing = false; }
+            }
+        }
+        return c;
+    }
+
+    private static void notifyCaps(int devId, DeviceCaps c) {
+        java.lang.ref.WeakReference<ControllersActivity> ref = activeUi;
+        ControllersActivity a = ref == null ? null : ref.get();
+        if (a != null) a.ui.post(() -> a.refreshCaps(devId, c));
+    }
+
+    private void refreshCaps(int devId, DeviceCaps c) {
+        java.lang.ref.WeakReference<ControllersActivity> ref = activeUi;
+        if (isFinishing() || isDestroyed() || ref == null || ref.get() != this || CAPS.get(devId) != c) return;
+        if (mode == PAGE) {
+            InputDevice d = shown();
+            if (d == null || d.getId() != devId) return;
+            if (statusText != null) {
+                String state = status(d);
+                statusText.setText(state);
+                statusText.setVisibility(state.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            if (rumbleRow != null) {
+                boolean hasRumble = vibrator(d) != null;
+                if (hasRumble != rumbleActive) {
+                    rumbleActive = hasRumble;
+                    if (hasRumble) {
+                        PadSetup s = PadPrefs.get(this, d);
+                        rumbleRow.value(PadSetup.RUMBLE_NAMES[s.rumble]);
+                        rumbleRow.view.setOnClickListener(Feel.row(v -> rumble(d)));
+                        rumbleRow.view.setClickable(true);
+                        rumbleRow.view.setFocusable(true);
+                        if (rumbleRow.view.getChildCount() == 1) rumbleRow.chevron(this);
+                    } else {
+                        rumbleRow.value(sentOnByAyn(d) ? "Not while the AYN Thor's mapping service passes it on" : "Not on this controller");
+                        rumbleRow.view.setOnClickListener(null);
+                        rumbleRow.view.setClickable(false);
+                        rumbleRow.view.setFocusable(false);
+                        if (rumbleRow.view.getChildCount() > 1) rumbleRow.view.removeViewAt(rumbleRow.view.getChildCount() - 1);
+                    }
+                }
+            }
+            if (motionRow != null) motionRow.value(motionLine(d));
+        } else if (mode == DONE && !doneCapValues.isEmpty()) {
+            InputDevice d = wizardDevice();
+            if (d == null || d.getId() != devId) return;
+            String text = (vibrator(d) != null ? "Rumble yes" : "Rumble no") + ", " + (motionLine(d).equals("From the controller") ? "motion yes" : "motion no");
+            for (TextView tv : doneCapValues) tv.setText(text);
+        }
+    }
+
     /** Its battery, and whether another connected one of the same model shares its settings */
     private String status(InputDevice d) {
         List<String> s = new ArrayList<>();
-        BatteryState b = d.getBatteryState();
-        if (b != null && b.isPresent() && !Float.isNaN(b.getCapacity())) s.add("Battery " + Math.round(b.getCapacity() * 100) + " %");
+        DeviceCaps c = caps(d);
+        if (c.batteryPct >= 0) s.add("Battery " + c.batteryPct + " %");
         int same = 0;
         for (int id : im.getInputDeviceIds()) { InputDevice o = InputDevice.getDevice(id); if (o != null && o.getId() != d.getId() && PadPrefs.gamepad(o) && PadPrefs.key(o).equals(PadPrefs.key(d))) same++; }
         if (same > 0) s.add(same == 1 ? "The other one connected shares these settings." : "The others connected share these settings.");
@@ -490,20 +708,27 @@ public final class ControllersActivity extends Activity implements InputManager.
     }
 
     private String motionLine(InputDevice d) {
-        boolean gyro = d.getSensorManager() != null && d.getSensorManager().getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null;
+        boolean gyro = caps(d).gyro;
         return gyro ? "From the controller" : player == 0 ? "From this device" : "Not on this controller";
     }
 
-    private static String name(InputDevice d) { return PadPrefs.kind(d) == PadKind.HANDHELD ? deviceName() : d.getName(); }
+    private static String name(InputDevice d) {
+        if (d == null) return "Controller";
+        if (PadPrefs.kind(d) == PadKind.HANDHELD) return deviceName();
+        String n = d.getName();
+        return n == null || n.isEmpty() ? "Controller" : n;
+    }
 
     // ---- Rumble, Find, Change ----
 
     /** The controller's vibrator; the handheld's own controls use the device's */
     private Vibrator vibrator(InputDevice d) {
-        if (d.getVibratorManager().getVibratorIds().length > 0) return d.getVibratorManager().getDefaultVibrator();
+        DeviceCaps c = caps(d);
+        if (c.vibrator != null) return c.vibrator;
         if (PadPrefs.kind(d) != PadKind.HANDHELD) return null;
-        Vibrator v = getSystemService(android.os.VibratorManager.class).getDefaultVibrator();
-        return v.hasVibrator() ? v : null;
+        android.os.VibratorManager sys = getSystemService(android.os.VibratorManager.class);
+        Vibrator v = sys == null ? null : sys.getDefaultVibrator();
+        return v != null && v.hasVibrator() ? v : null;
     }
 
     private void find(InputDevice d) {
@@ -521,7 +746,8 @@ public final class ControllersActivity extends Activity implements InputManager.
         String[] names = new String[ds.size()];
         for (int i = 0; i < names.length; i++) names[i] = name(ds.get(i));
         new dev.peanuts.ui.Sheet(this).setTitle("Player 1").setItems(names, (x, w) -> {
-            ControllersBridge.padFirst(this, ds.get(w).getDescriptor());   // as the in-game panel's Player 1
+            String desc = ds.get(w).getDescriptor();
+            ControllersBridge.padFirst(this, desc == null ? "" : desc);   // as the in-game panel's Player 1
             scan(); player = 0; render();
         }).setNegativeButton("Cancel", null).show();
     }
@@ -992,6 +1218,7 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     /** What the set-up keeps for this controller model */
     private View kept(Context c, InputDevice d, PadSetup s) {
+        if (c != this) doneCapValues.removeIf(o -> o.getContext() != this);
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
         if (c != this) { int p = PUi.dp(c, 16); col.setPadding(p, p, p, p); }
@@ -1010,7 +1237,9 @@ public final class ControllersActivity extends Activity implements InputManager.
             int h = PUi.dp(c, 12);
             r2.setPadding(h, PUi.dp(c, 8), h, PUi.dp(c, 8));
             r2.addView(PUi.text(c, x[0], 14, R.color.bn_text, 600), PUi.weight());
-            r2.addView(PUi.small(c, x[1]));
+            TextView val = PUi.small(c, x[1]);
+            if ("Rumble and motion".equals(x[0])) doneCapValues.add(val);
+            r2.addView(val);
             list.addView(r2);
         }
         if (s.layout == PadSetup.XBOX || s.layout == PadSetup.PLAYSTATION) {

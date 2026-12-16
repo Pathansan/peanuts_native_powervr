@@ -46,6 +46,7 @@ __attribute__((weak)) int nvn_game_fps(void);   // dm/gfx/nvn/hle_nvn.c: the gam
 // its frames by real time, as for an elapsed-time frame step or an Unreal main. Red Dead Redemption (RAGE TIME::Update adds the tick delta)
 static int audio_clock_own(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_AUDIO_CLOCK"); v = e && *e ? !strcmp(e, "own") : DM_GAME_AUDIO_CLOCK_OWN; } return v; }
 __attribute__((weak)) int dm_fps_lock_unreal(void);   // dm/host/hle_fpslock.c: an Unreal main, which steps by elapsed time; absent in this file's PC test
+__attribute__((weak)) int dm_fps_plan_step_take(uint64_t *ns);   // dm/host/hle_fpslock.c: 1 while the FPS plan gives the game its frame step, with the time given since the last call
 __attribute__((weak)) int nxhost_fps_limit_get(void);   // dm/host/hle_fpslock.c: effective host frame limit (including FPSLocker cutscene caps)
 static void rt_tick(void);   // the companion runtime, below
 static PnRt *_Atomic g_rt;   // set once (rt_start, on the presenting thread); read by the tick thread, the page's UI thread (touch, presence) and the lifecycle's thread
@@ -307,10 +308,13 @@ void peanuts_tick(void) {
     pn_graph_frame();   // the overlay graph's new bar (peanuts_graph.c)
     {   // the game's pace for the audio output (peanuts_audiosync.c). A game on an elapsed-time frame step (hle.h dm_fps_elapsed_step) advances by the time between
         // frames (at most 1/15 s, as its hooks catch up), so its game time is real time at any cap; so does an Unreal game (dm_fps_lock_unreal), whose engine steps
-        // by elapsed time itself, at a cap the host writes into its frame limit (LEGO Horizon Adventures at 45) or below its rate
+        // by elapsed time itself, at a cap the host writes into its frame limit (LEGO Horizon Adventures at 45) or below its rate. A game whose step the FPS plan
+        // writes (time_step_pair_f32, Super Mario Bros. Wonder) advances by the steps the plan gave it
         static uint64_t last;
         struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+        uint64_t given = 0; int plan = dm_fps_plan_step_take ? dm_fps_plan_step_take(&given) : 0;
         if (audio_clock_own() || dm_fps_elapsed_step() || (dm_fps_lock_unreal && dm_fps_lock_unreal())) { uint64_t dt = last && now > last ? now - last : 0; pn_as_frame_ns(now, dt < 66666667ull ? dt : 66666667ull); }
+        else if (plan) pn_as_frame_ns(now, given);
         else { int gfps = nvn_game_fps ? nvn_game_fps() : 60, lim = nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0; pn_as_frame(now, lim > 0 && lim < gfps ? lim : gfps); }   // PEANUTS: the effective host limit (FPSLocker cutscene caps too) when below the game's rate
         last = now;
     }

@@ -113,10 +113,14 @@ public class DisplayTest {
         expect(RunningDisplayPolicy.evenMode(45,0,1920,1080,120,0,0,new Mode[]{even[0],even[2]}),0);
         // cap 30 then 60: the 30 rule's 60 Hz request suits 60 too, so it stays (no switch back to the default and on to 120)
         expect(RunningDisplayPolicy.evenMode(60,0,1920,1080,60,3,0,even),3);
-        // a game's own 30 on a 144 Hz panel: the fastest mode 30 falls on; frame limits above 60 ask nothing
+        // a game's own 30 on a 144 Hz panel: the fastest mode 30 falls on
         Mode[] fast={new Mode(6,1920,1080,144),new Mode(1,1920,1080,120),new Mode(3,1920,1080,60)};
         expect(RunningDisplayPolicy.evenMode(30,0,1920,1080,144,0,0,fast),1); expect(RunningDisplayPolicy.evenMode(30,0,1920,1080,120,0,0,fast),0);
-        expect(RunningDisplayPolicy.evenMode(90,0,1920,1080,120,0,0,even),0); expect(RunningDisplayPolicy.evenMode(120,0,1920,1080,90,0,0,even),0);
+        // a limit above 60: a panel at least that fast asks nothing; a slower one would drop frames the game still draws, so the fastest mode is asked and kept
+        expect(RunningDisplayPolicy.evenMode(90,0,1920,1080,120,0,0,even),0); expect(RunningDisplayPolicy.evenMode(120,0,1920,1080,90,0,0,even),1);
+        expect(RunningDisplayPolicy.evenMode(120,0,1920,1080,60,3,0,even),1); expect(RunningDisplayPolicy.evenMode(120,0,1920,1080,120,1,0,even),1);
+        expect(RunningDisplayPolicy.evenMode(90,0,1920,1080,60,3,0,even),1); expect(RunningDisplayPolicy.evenMode(90,0,1920,1080,120,1,0,even),1);
+        expect(RunningDisplayPolicy.evenMode(120,1,1920,1080,60,0,0,even),0); expect(RunningDisplayPolicy.evenMode(120,0,1920,1080,60,0,120,even),0);
         Activity activity=new Activity();
         android.view.Display.Mode high=new android.view.Display.Mode(1,1920,1080,120);
         activity.display=new android.view.Display(high,new android.view.Display.Mode[]{high,new android.view.Display.Mode(4,1920,1080,60)});
@@ -126,7 +130,13 @@ public class DisplayTest {
         window.update(activity,"120 0 30 30",0); expect(activity.window.updates,updates);
         window.update(activity,"120 0 60 60",0); expect(activity.window.attrs.preferredDisplayModeId,4);   // a 60 limit: the 30 rule's 60 Hz suits 60 too, so it stays (no switch)
         window.update(activity,"120 0 30 30",0);
-        window.update(activity,"120 0 30 30",1); expect(activity.window.attrs.preferredDisplayModeId,0);
+        window.update(activity,"120 0 30 30",1); expect(activity.window.attrs.preferredDisplayModeId,4);   // a 30 cap at frame generation 2x shows 60: the panel's 60 Hz stays
+        // cap 30, then 120: releasing the 60 Hz request left the panel at 60 Hz (AYN Thor), so 120 is asked, and kept once the panel runs it
+        android.view.Display.Mode low=new android.view.Display.Mode(4,1920,1080,60);
+        window.update(activity,"120 0 30 30",0); activity.display=new android.view.Display(low,new android.view.Display.Mode[]{high,low});
+        window.update(activity,"120 0 120 120",0); expect(activity.window.attrs.preferredDisplayModeId,1);
+        activity.display=new android.view.Display(high,new android.view.Display.Mode[]{high,low});
+        for(int i=0;i<8;i++){window.update(activity,"120 0 120 120",0); expect(activity.window.attrs.preferredDisplayModeId,1);}
         window.update(activity,"120 0 30 30",0); activity.display=null;
         window.update(activity,"120 0 30 30",0); expect(activity.window.attrs.preferredDisplayModeId,0);
         android.view.Display.Mode ninety=new android.view.Display.Mode(2,1920,1080,90);
@@ -212,6 +222,35 @@ public class DisplayTest {
         tv.display=new android.view.Display(p60,new android.view.Display.Mode[]{k30,p60}); tv.window.attrs.preferredDisplayModeId=0;
         dev.peanuts.Screens.tv=false;
         window.update(tv,"60 0 60 60",0); expect(tv.window.attrs.preferredDisplayModeId,0);
+        // frame generation asks for the rate it generates (shownRate, framegenMode): a 45 cap at a 90 fps target on a 144 Hz panel needs 90 Hz; while the
+        // panel stays at its default 60 Hz the host has no refresh left for a generated frame and generates nothing
+        expect(RunningDisplayPolicy.shownRate(45,1,2,90),90); expect(RunningDisplayPolicy.shownRate(45,1,2,0),90);
+        expect(RunningDisplayPolicy.shownRate(60,1,3,0),180); expect(RunningDisplayPolicy.shownRate(30,1,4,0),120);
+        expect(RunningDisplayPolicy.shownRate(45,0,2,90),45); expect(RunningDisplayPolicy.shownRate(0,1,2,90),0);
+        expect(RunningDisplayPolicy.shownRate(60,1,0,0),120); expect(RunningDisplayPolicy.shownRate(60,1,9,0),240);   // a multiplier from the prefs clamped to 2..4
+        Mode[] panel={new Mode(1,1920,1080,120),new Mode(3,1920,1080,60),new Mode(6,1920,1080,90),new Mode(7,1920,1080,144)};
+        expect(RunningDisplayPolicy.framegenMode(90,0,1920,1080,60,panel),6);    // 90 on a panel that has 90
+        expect(RunningDisplayPolicy.framegenMode(90,6,1920,1080,90,panel),6);    // the panel runs it: the request stays
+        expect(RunningDisplayPolicy.framegenMode(120,0,1920,1080,60,panel),1);   // 2x of 60
+        expect(RunningDisplayPolicy.framegenMode(180,0,1920,1080,60,panel),0);   // nothing on this panel has room for 180: the panel keeps its own mode
+        expect(RunningDisplayPolicy.framegenMode(90,0,1920,1080,144,panel),6);   // 144 shows 90 unevenly (1.6 refreshes): 90 itself
+        expect(RunningDisplayPolicy.framegenMode(90,0,1920,1080,60,new Mode[]{new Mode(3,1920,1080,60)}),0);   // a 60 Hz panel has no room: none
+        expect(RunningDisplayPolicy.framegenMode(90,0,1920,1080,60,new Mode[]{new Mode(5,1280,720,90)}),0);   // not at another resolution
+        expect(RunningDisplayPolicy.framegenMode(0,0,1920,1080,60,panel),0);
+        expect(RunningDisplayPolicy.framegenMode(60,0,1920,1080,144,panel),3);   // the exact rate is asked of a 144 Hz panel (120 divides it too, 60 is the rate itself)
+        expect(RunningDisplayPolicy.framegenMode(60,0,1920,1080,120,panel),0);   // 120 Hz shows 60 evenly: no switch
+        Activity fg=new Activity();
+        android.view.Display.Mode p60b=new android.view.Display.Mode(3,1920,1080,60), p90=new android.view.Display.Mode(6,1920,1080,90),
+                p144=new android.view.Display.Mode(7,1920,1080,144);
+        fg.display=new android.view.Display(p60b,new android.view.Display.Mode[]{p60b,p90,p144});
+        window.clear(fg); fg.window.attrs.preferredDisplayModeId=0;
+        window.update(fg,"45 16 60 0",1,90,2); expect(fg.window.attrs.preferredDisplayModeId,6);   // the 90 Hz the target needs, not the panel's 60
+        fg.display=new android.view.Display(p90,new android.view.Display.Mode[]{p60b,p90,p144});
+        for(int i=0;i<6;i++){window.update(fg,"45 16 60 0",1,90,2); expect(fg.window.attrs.preferredDisplayModeId,6);}   // kept, no switch
+        window.update(fg,"60 0 60 60",1,0,2); expect(fg.window.attrs.preferredDisplayModeId,7);   // 2x of 60 fps asks 120, which this panel lacks: the slowest mode above (144)
+        window.update(fg,"60 0 60 60",0,0,2); expect(fg.window.attrs.preferredDisplayModeId,3);   // frame generation off: the even rule's 60 for 60 fps
+        fg.display=new android.view.Display(p60b,new android.view.Display.Mode[]{p60b});
+        window.update(fg,"60 0 60 60",1,120,2); expect(fg.window.attrs.preferredDisplayModeId,0);   // a 60 Hz-only panel: released, no request
     }
 }
 ''',
@@ -252,10 +291,53 @@ int main(void) {
     return 0;
 }
 '''
+        self.run_c(harness)
+
+    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
+    def test_frame_generation_waits_only_for_submitted_inputs(self):
+        src = (ROOT / 'dm/gfx/vk_android/vka_framegen.c').read_text(encoding='utf-8')
+        reuse = src.index('\n', src.index('    }', src.index('if (!F.fr[k].cb)')))
+        submit = src.index('\n', src.index('VkResult r = vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence)'))
+        self.run_c(r'''
+#include <assert.h>
+#include <stdatomic.h>
+#include <vulkan/vulkan_core.h>
+static struct { struct { void *held; VkFence fence; int submitted; } fr[1]; struct { int issued; } pacer; int count, warm_streak, prev_ng; } F;
+static struct { VkDevice dev; } V;
+static int image, next, drops, waits, lost;
+static VkResult wait_result;
+static VkResult wait_fence(VkDevice dev, ...) { (void)dev; waits++; return wait_result; }
+static struct { VkResult (*vkWaitForFences)(VkDevice, ...); } vk = {wait_fence};
+#define VRED(...) ((void)0)
+#define vka_device_lost(what) (lost++)
+static void vka_tex_drop(void *im) { assert(im == (wait_result ? &next : &image)); drops++; }
+static int frame(void *im, VkResult r) {
+    int k = 0, count = F.count, ng = 1;
+    F.count = count + 1;
+    F.pacer.issued = F.warm_streak = 1;
+''' + src[reuse:src.index('vk.vkResetFences', reuse)] + src[submit:src.index('    { static int last, left;', submit)] + r'''
+    return ng;
+}
+int main(void) {
+    assert(!frame(&image, VK_ERROR_OUT_OF_DEVICE_MEMORY));
+    assert(drops == 1 && !F.count && !F.warm_streak && !F.pacer.issued);
+    assert(frame(&image, VK_SUCCESS) && !waits && F.count == 1 && drops == 1);
+    wait_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    assert(!frame(&next, VK_SUCCESS));
+    assert(waits == 1 && drops == 2 && F.count == 1 && F.fr[0].held == &image);
+    wait_result = VK_SUCCESS;
+    assert(frame(&image, VK_SUCCESS) && waits == 2 && drops == 3);
+    assert(!frame(&image, VK_ERROR_DEVICE_LOST) && lost == 1);
+    return 0;
+}
+''')
+
+    def run_c(self, harness):
         with tempfile.TemporaryDirectory(prefix='running-display-fg-') as td:
             source, exe = Path(td) / 'requested.c', Path(td) / 'requested'
             source.write_text(harness)
-            compiled = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(exe)], capture_output=True, text=True)
+            compiled = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'dm/third_party/vulkan-headers/include'),
+                                       str(source), '-o', str(exe)], capture_output=True, text=True)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             subprocess.run([str(exe)], check=True)
 

@@ -604,6 +604,34 @@ int main(void) {
         EXPECT("lists of 56..504 bytes stay in their 512 (no host segment)", (504 - 56) / 8 + 1, jumps_fit);
         P(nvnCommandBufferFinalize)(&c3); P(nvnMemoryPoolFinalize)(&mp);
     }
+    // Borderlands 3: a recording starts in one block, continues in a distant grant and spills its end timestamp
+    // into a host segment. A second list takes a block in between and spills too, before the first list is replayed.
+    {
+        static uint8_t m[8192] __attribute__((aligned(4096)));
+        NVNmemoryPoolBuilder mb; NVNmemoryPool mp; NVNcommandBuffer a, b;
+        P(nvnMemoryPoolBuilderSetDefaults)(&mb); P(nvnMemoryPoolBuilderSetStorage)(&mb, m, sizeof m); P(nvnMemoryPoolInitialize)(&mp, &mb);
+        P(nvnCommandBufferInitialize)(&a, &dev); P(nvnCommandBufferInitialize)(&b, &dev);
+        P(nvnCommandBufferAddCommandMemory)(&a, &mp, 0, 512);
+        P(nvnCommandBufferBeginRecording)(&a); P(nvnCommandBufferSetDepthRange)(&a, 0, 1);
+        P(nvnCommandBufferAddCommandMemory)(&a, &mp, 4096, 512); P(nvnCommandBufferSetDepthRange)(&a, 0, 1);
+        P(nvnCommandBufferAddCommandMemory)(&a, NULL, 0, 0);
+        uint8_t *tail = CB(&a)->cur;
+        P(nvnCommandBufferReportCounter)(&a, NVN_COUNTER_TYPE_TIMESTAMP, (NVNbufferAddress)cnt);
+        P(nvnCommandBufferEndRecording)(&a);
+        P(nvnCommandBufferAddCommandMemory)(&b, &mp, 2048, 512);
+        P(nvnCommandBufferBeginRecording)(&b); P(nvnCommandBufferSetDepthRange)(&b, 0, 1);
+        P(nvnCommandBufferAddCommandMemory)(&b, NULL, 0, 0);
+        EXPECT("intervening grant cannot borrow the first list's tail", 1, CB(&b)->cur != tail);
+        P(nvnCommandBufferSetDepthRange)(&b, 0, 1); P(nvnCommandBufferEndRecording)(&b);
+        op_hdr h; memcpy(&h, tail, sizeof h);
+        EXPECT("the end timestamp survives until replay", OP_REPORT_COUNTER, h.op);
+        P(nvnCommandBufferAddCommandMemory)(&a, &mp, 4096, 512);
+        int busy = -1;
+        for (int i = 0; i < g_nhostseg; i++) if (g_hostseg[i].mem == tail) busy = g_hostseg[i].busy;
+        EXPECT("regranting the actual jump block frees its tail", 0, busy);
+        P(nvnCommandBufferFinalize)(&b); P(nvnCommandBufferFinalize)(&a);
+        hostseg_release((uintptr_t)m, (uintptr_t)m + sizeof m); P(nvnMemoryPoolFinalize)(&mp);
+    }
     // PEANUTS begin: #807, rooms for empty-pool grants
     // 5b''. Host segment sizes (hostseg_size) and rooms (cmdarena_grant), as Super Mario Odyssey grants 512 bytes from an empty pool before recording: such a grant gets a room of
     //       HOSTSEG_SMALL; a recording that outgrows it with no callback JUMPs into a full segment and replays whole through its first handle, and the next grant does not land

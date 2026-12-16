@@ -436,15 +436,20 @@ int main(void) {
         CHECK(rm_tree(lnk) == -1 && errno == ENOTDIR && same(vf, "keep"), "rm_tree of a symlink to a directory refuses it (ENOTDIR) and leaves the target alone");
     }
 
-    printf("⑨ Unmount: a no-op with one user; with more, a save's entry is freed and the next save mount takes it\n");
+    printf("⑨ Unmount: with one user it keeps the save's entry and lets its name be mounted again; with more, a save's entry is freed and the next save mount takes it\n");
     {   extern int g_test_users; g_nmnt = 0;
         CHECK(h_fs_MountSave("save", NULL) == RES_OK && write_save("save:/a", "keep") == RES_OK, "one user: mount, write a=keep without committing");
+        // the name is held until Unmount, as on Horizon: DOOM Eternal's save jobs retry their mount until it fails no more, one job at a time
+        CHECK(h_fs_MountSave("save", NULL) == RES_MOUNT_NAME_EXISTS && h_fs_MountDeviceSave("save") == RES_MOUNT_NAME_EXISTS && g_nmnt == 1, "one user: a second mount of the held name fails with 0x7802 (MountNameAlreadyExists)");
         h_fs_Unmount("save");
         CHECK(g_nmnt == 1 && !strcmp(g_mnt[0].name, "save") && read_fs("save:/a", got, sizeof got) && !strcmp(got, "keep"), "one user: Unmount leaves the mount and its uncommitted write (a = %s)", got);
+        CHECK(h_fs_MountSave("save", NULL) == RES_OK && g_nmnt == 1 && read_fs("save:/a", got, sizeof got) && !strcmp(got, "keep"), "one user: after Unmount the name mounts again, the same entry with its write (a = %s)", got);
+        CHECK(h_fs_MountSave("save", NULL) == RES_MOUNT_NAME_EXISTS, "and is held again");
         CHECK(h_fs_Commit("save") == RES_OK, "commit a=keep");
         g_test_users = 2; int i = 0;
         for (; i < MAX_MOUNT + 8; i++) { h_fs_Unmount("save"); if (h_fs_MountSave("save", NULL) != RES_OK) break; }
         CHECK(i == MAX_MOUNT + 8 && g_nmnt == 1 && g_mnt[0].txn_root == 0, "two users: %d Unmount + mount cycles keep one entry (table holds %d)", MAX_MOUNT + 8, g_nmnt);
+        CHECK(h_fs_MountSave("save", NULL) == RES_MOUNT_NAME_EXISTS && g_nmnt == 1, "two users: a second mount of the held name fails with 0x7802");
         CHECK(write_save("save:/a", "drop") == RES_OK, "write a=drop without committing"); h_fs_Unmount("save");
         CHECK(!g_mnt[0].name[0], "Unmount frees the save's name");
         CHECK(h_fs_MountSave("save", NULL) == RES_OK && g_nmnt == 1 && read_fs("save:/a", got, sizeof got) && !strcmp(got, "keep"), "the mount after Unmount starts from the committed save, in the same entry (a = %s)", got);

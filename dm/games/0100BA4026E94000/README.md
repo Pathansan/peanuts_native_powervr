@@ -17,6 +17,9 @@ Update 1.1.0 (v65536) over the base game, SDK 19.3.16. Unity 2022.3.62f2 IL2CPP 
 - 60 fps, as the game asks: the window starts with present interval 2 and the game sets 1 (`main+0x1f6be14`) before the title.
 - With a window, on the title and in play: p99 frame interval 16.83 to 16.94 ms, with single stretches higher around a scene load (p99 up to 189 ms in the window that held a load).
 - Windowless, the fixed 60 Hz timer shows p99 20 to 31 ms over the same scenes, so compare frame times only between runs of the same kind.
+<!-- PEANUTS begin: the frame limit list -->
+- **Frame limit (Android):** `fps_limit 60` with `fps_limit_min 30` offers 60, 45, 40 and 30 fps. Before, the game had no cap to pick. It steps by the time between frames: a walk of 1.0 s covers the same distance at 60, 45 and 30 fps (150 to 164 pixels of a 960 pixel wide picture, 20 walks, AYN Thor, 2026-12-15).
+<!-- PEANUTS end -->
 - A window that loses focus logs `oe focus state → 2`, and frames then pace at 30 fps and `DM_CTL` screenshots stop, as on other games.
 
 ## Memory

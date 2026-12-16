@@ -1,4 +1,4 @@
-# Game profile of Monster Hunter Stories 2: Wings of Ruin (Switch, update 1.5.2 = v589824), Capcom MT Framework, SDK 9.6.0, NVN.
+# Game profile of Monster Hunter Stories 2: Wings of Ruin (Switch, update 1.5.2 = v589824, 1.6.1 = v786432), Capcom MT Framework, SDK 9.6.0, NVN.
 # Format: see dm/games/README.md
 
 # ---- Identity ----
@@ -12,8 +12,9 @@ app_category	public.app-category.role-playing-games
 
 # ---- Versions ----
 build	v589824	1.5.2	main=e0ccc6bb309ebb8d80976a2b5d419a00	subsdk0=3ab92c3444d4ece2f52417b5d8ee86eb	sdk=95832210b36121e88b4f9b7b66239dad
-package	v589824
-shader_versions	v589824
+build	v786432	1.6.1	main=c91d98a546e55d5cd59bdd25c190220c	subsdk0=3ab92c3444d4ece2f52417b5d8ee86eb	sdk=95832210b36121e88b4f9b7b66239dad
+package	v786432
+shader_versions	v589824 v786432
 
 # ---- Files ----
 # every module main imports from; subsdk0 is NintendoSDK_movie

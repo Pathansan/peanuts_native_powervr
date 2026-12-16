@@ -64,6 +64,7 @@ typedef struct {
     int scratch;                     // owns an empty host directory for a RAM-disk mount
     int txn_root;                    // canonical mount entry for this backing transaction, or -1
     int save;                        // mounted as save data (a transaction, or its read-only fallback): Unmount frees its name (h_fs_Unmount)
+    int held;                        // a save the game has mounted and not unmounted since: another mount of its name fails (mount_rom_ex)
     _Atomic int poison;              // failure state belongs to this backing, not to the process
     _Atomic uint64_t first_write_ns;
 } mount_t;
@@ -362,9 +363,14 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
                 pthread_mutex_unlock(&g_lock); return RES_MOUNT_NAME_EXISTS;
             }
             // PEANUTS end
-            // A save mounted under a name that already holds another user's save, with no Unmount between: on Horizon the mount fails (the name exists); here the name keeps
-            // the save it has, which the game then reads as the other user's
+            // A save whose name the game holds (mounted, no Unmount since): on Horizon a second mount of the name fails with 0x7802 until the Unmount. DOOM Eternal's save jobs
+            // rely on it: each mounts "savedir", retries every 100 ms while the mount fails, and serializes into one buffer they share; answered with success, an autosave
+            // and a profile save ran at once and one file was written with the other's bytes
+            if (txn && g_mnt[i].held) { pthread_mutex_unlock(&g_lock); return RES_MOUNT_NAME_EXISTS; }
+            // A save mounted under a name that keeps another user's save (one user: Unmount leaves the entry): the name keeps the save it has, which the game then reads
+            // as the other user's
             if (txn && g_mnt[i].save && g_mnt[i].commit[0] && strcmp(g_mnt[i].commit, dir)) LOG("[RED] fs mount %s: the name still holds the save %s, not %s (no Unmount before it)", name, g_mnt[i].commit, dir);
+            if (txn) g_mnt[i].held = 1;
             pthread_mutex_unlock(&g_lock); return RES_OK;
         }
     // PEANUTS begin: take an entry an Unmount freed, unless a mounted entry still shares its transaction (txn_root) or save fds are still open on it:
@@ -383,7 +389,7 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
     if (s == g_nmnt && g_nmnt >= MAX_MOUNT) die("mount table full");
     strlcpy(g_mnt[s].name, name, sizeof g_mnt[0].name);
     g_mnt[s].ro = ro; g_mnt[s].overlay[0] = 0; g_mnt[s].commit[0] = 0;
-    g_mnt[s].txn_root = -1; g_mnt[s].save = txn; g_mnt[s].scratch = scratch;
+    g_mnt[s].txn_root = -1; g_mnt[s].save = txn; g_mnt[s].scratch = scratch; g_mnt[s].held = txn;
     g_mnt[s].img_slot = -1; g_mnt[s].mount_refs = txn ? 0 : 1;   // PEANUTS: non-save mount refcount and detached image slot
     atomic_store(&g_mnt[s].poison, 0);
     atomic_store(&g_mnt[s].first_write_ns, 0);
@@ -1209,7 +1215,8 @@ HLE_FORCE("_ZN2nn2fs6CommitEPKcRKNS0_12CommitOptionE", "fsp-srv; same as Commit 
 // SDK 11's old name: CommitSaveData(mount name) is the later Commit (Metroid Dread)
 HLE_FORCE("_ZN2nn2fs14CommitSaveDataEPKc", "fsp-srv; same as Commit (SDK 11's old name)", Result, h_fs_CommitSaveData, const char *name) { return h_fs_Commit(name); }
 // PEANUTS begin: Unmount frees a non-save mount when its mount_refs reaches 0 (detaching any image to g_imgs[] so the mount slot is immediately reusable while open handles stay valid);
-// with more than one user (dm_account_users >= 2), Unmount also frees a save's name (dropping uncommitted writes), while with one user save Unmount stays a no-op
+// with more than one user (dm_account_users >= 2), Unmount also frees a save's name (dropping uncommitted writes), while with one user it keeps the save's entry and
+// only lets its name be mounted again
 HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; frees a non-save mount (closing its image once open files close); with more than one user, frees a save's name (dropping uncommitted writes)", void, h_fs_Unmount, const char *name) {
     if (!name || !*name) return;
     if (is_save_mount_n(name, strlen(name))) dm_thread_save_request();   // PEANUTS: save mount only (#299)
@@ -1220,6 +1227,7 @@ HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; frees a non-save mount (closing its
     for (int i = 0; i < g_nmnt; i++) {
         if (strcmp(g_mnt[i].name, name)) continue;
         if (g_mnt[i].save) {
+            g_mnt[i].held = 0;   // the name can be mounted again
             if (!multi) continue;
             LOG("fs unmount %s (save %s)", name, g_mnt[i].commit[0] ? g_mnt[i].commit : g_mnt[i].dir);
             g_mnt[i].name[0] = 0;

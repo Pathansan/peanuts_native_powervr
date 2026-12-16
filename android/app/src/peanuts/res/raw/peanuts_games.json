@@ -1,6 +1,6 @@
 {
   "about": "Written by peanuts/scripts/games_catalog.py from peanuts/release-titles.txt, dm/games/<title ID>/game.tsv and peanuts/games.tsv. Do not edit by hand.",
-  "app_version": "0.2.1",
+  "app_version": "0.2.2.1",
   "readme_order": [
     "01006BB00C6F0000",
     "01008CF01BAAC000",
@@ -1675,13 +1675,23 @@
       "profile_name": "Hollow Knight: Silksong",
       "builds": [
         {
+          "version": "v786432",
+          "number": 786432,
+          "display": "1.1.33182"
+        },
+        {
+          "version": "v720896",
+          "number": 720896,
+          "display": "1.0.30000b"
+        },
+        {
           "version": "v655360",
           "number": 655360,
           "display": "1.0.30000"
         }
       ],
-      "readme_update": "1.0.30000",
-      "package": "v655360",
+      "readme_update": "1.0.30000, 1.0.30000b, 1.1.33182",
+      "package": "v786432",
       "companion": false,
       "since": "0.1.10",
       "contributors": [
@@ -2405,13 +2415,18 @@
       "profile_name": "Monster Hunter Stories 2: Wings of Ruin",
       "builds": [
         {
+          "version": "v786432",
+          "number": 786432,
+          "display": "1.6.1"
+        },
+        {
           "version": "v589824",
           "number": 589824,
           "display": "1.5.2"
         }
       ],
-      "readme_update": "1.5.2",
-      "package": "v589824",
+      "readme_update": "1.5.2, 1.6.1",
+      "package": "v786432",
       "companion": false,
       "since": "0.2.0",
       "contributors": [
@@ -2533,13 +2548,18 @@
       "profile_name": "NBA 2K26",
       "builds": [
         {
+          "version": "v655360",
+          "number": 655360,
+          "display": "1.10"
+        },
+        {
           "version": "v196608",
           "number": 196608,
           "display": "1.03"
         }
       ],
-      "readme_update": "1.03",
-      "package": "v196608",
+      "readme_update": "1.03, 1.10",
+      "package": "v655360",
       "companion": false,
       "since": "0.2.0",
       "contributors": [],
@@ -2788,13 +2808,18 @@
       "profile_name": "Outer Wilds",
       "builds": [
         {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.1.15.1027"
+        },
+        {
           "version": "v65536",
           "number": 65536,
           "display": "1.1.14"
         }
       ],
-      "readme_update": "1.1.14",
-      "package": "v65536",
+      "readme_update": "1.1.14, 1.1.15.1027",
+      "package": "v327680",
       "companion": false,
       "since": "0.2.0",
       "contributors": [

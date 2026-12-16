@@ -1,4 +1,4 @@
-# NBA 2K26 (0100CBF022E18000), update 1.03 (v196608), SDK 19.3.11, Visual Concepts engine on NVN.
+# NBA 2K26 (0100CBF022E18000), updates 1.03 (v196608) and 1.10 (v655360), SDK 19.3.11, Visual Concepts engine on NVN.
 # Format: see dm/games/README.md
 # ---- Identity ----
 title_id	0100CBF022E18000
@@ -11,8 +11,10 @@ app_category	public.app-category.games
 
 # ---- Versions ----
 build	v196608	1.03	main=e7d2cd194bd65809aeca4fa9cef26fed	subsdk1=754d6d2a8e06f3244984af42e1cca6c9	sdk=df7a3960c74c3a4803f826c587153252
-package	v196608
-shader_versions	v196608
+# 1.10 changes main only: subsdk1 and sdk are 1.03's modules
+build	v655360	1.10	main=bfcffdc00177da09e0170798facab8f9	subsdk1=754d6d2a8e06f3244984af42e1cca6c9	sdk=df7a3960c74c3a4803f826c587153252
+package	v655360
+shader_versions	v196608 v655360
 
 # ---- Files ----
 modules	main subsdk1 sdk
@@ -56,6 +58,18 @@ fps_lock	e7d2cd194bd65809aeca4fa9cef26fed	vsyncs_i32	@0xbc9c5c8	1	0	VC FrameLock
 fps_lock	e7d2cd194bd65809aeca4fa9cef26fed	vsyncs_i32	@0xbc9c5cc	1	0	VC FrameLock channel 8
 fps_lock	e7d2cd194bd65809aeca4fa9cef26fed	vsyncs_i32	@0xbc9c5d4	1	0	VC FrameLock value
 fps_lock	e7d2cd194bd65809aeca4fa9cef26fed	vsyncs_i32	0x9c745d8/0x0/0x8d1c	1	0	VCScreen present interval
+# 1.10: the same fields, found the same way (FrameLock_Request, FrameLock_GetFrameLock and VCScreen_SetFrameLock are 1.03's code with other addresses; g_FrameLockStruct 0xbc9c588 -> 0xbca47e8, the _VCScreen GOT slot 0x9c745d8 -> 0x9c7ca58)
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca480c	1	0	VC FrameLock channel 0
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca4810	1	0	VC FrameLock channel 1
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca4814	1	0	VC FrameLock channel 2
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca4818	1	0	VC FrameLock channel 3
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca481c	1	0	VC FrameLock channel 4
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca4820	1	0	VC FrameLock channel 5
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca4824	1	0	VC FrameLock channel 6
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca4828	1	0	VC FrameLock channel 7
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca482c	1	0	VC FrameLock channel 8
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	@0xbca4834	1	0	VC FrameLock value
+fps_lock	bfcffdc00177da09e0170798facab8f9	vsyncs_i32	0x9c7ca58/0x0/0x8d1c	1	0	VCScreen present interval
 
 # ---- Game options ----
 # README.md, Notes (offline MyCAREER): with no network the game refuses MyCAREER at the main menu, at the save list, at the build editor and at the save load, and a loaded
@@ -90,3 +104,28 @@ option_patch	DM_NBA_MYCAREER_OFFLINE	e7d2cd194bd65809aeca4fa9cef26fed	0xe255a8	e
 option_patch	DM_NBA_MYCAREER_OFFLINE	e7d2cd194bd65809aeca4fa9cef26fed	0xe255ac	00720490	f44f41a9
 option_patch	DM_NBA_MYCAREER_OFFLINE	e7d2cd194bd65809aeca4fa9cef26fed	0xe255b0	61e59852	fe0742f8
 option_patch	DM_NBA_MYCAREER_OFFLINE	e7d2cd194bd65809aeca4fa9cef26fed	0xe255b4	4178a872	c0fdff17
+# 1.10: the same 23 words at the same places of 1.10's main (each function is 1.03's code with other addresses); three words are re-encoded for the new addresses:
+#   the build editor's owned-request global 0xaf85420 -> 0xaf8d668 (adrp, str), and the tail call to MyCareer_PlayNextGame 0xe24cb4 -> 0xe27104 (b, the same word)
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x547484	7f0a0071	7f060071
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x547488	88048052	e0feff54
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x54748c	0015881a	a0048052
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x548a34	bffe7794	20008052
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x548a44	4b66ff97	20008052
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x54827c	1f190071	1f050071
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x548288	e9179f1a	0419467a
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x54828c	1f050071	09051f53
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x548290	29751e53	20019f1a
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x548294	20159f1a	1f2003d5
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x52bac4	88070035	3c000014
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x9176ec	bdd66894	a83305d0
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x9176f0	02008012	1f3503f9
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x9176f4	e003002a	07000014
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x21087cc	098044f9	a00000b4
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x21087d0	3f0100f1	098044f9
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x21087d8	041940fa	490000b4
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0x21087dc	c1000054	c80000b5
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0xbe1700	a0030034	1d000014
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0xe279f8	e1010054	1f2003d5
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0xe279fc	207204d0	f44f41a9
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0xe27a00	61e59852	fe0742f8
+option_patch	DM_NBA_MYCAREER_OFFLINE	bfcffdc00177da09e0170798facab8f9	0xe27a04	4178a872	c0fdff17

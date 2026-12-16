@@ -40,7 +40,7 @@ def _fixups(path):
 
 
 class FrameStepStatePageTest(unittest.TestCase):
-    def _rewrite(self, tmp, build_id, with_framestep):
+    def _rewrite(self, tmp, build_id, with_framestep, *, limit_only=False):
         nso_path = tmp / 'main'
         nso_path.write_bytes(_make_nso(build_id))
         out = tmp / ('out_fs' if with_framestep else 'out_plain')
@@ -50,9 +50,9 @@ class FrameStepStatePageTest(unittest.TestCase):
         if with_framestep:
             gdir = tmp / 'games' / '0100deadbeef0000'
             gdir.mkdir(parents=True, exist_ok=True)
-            # stubs that read the state page (ctx.state): only then is the page named to the host as FPS_STATE_OFF (#1218)
+            setup = 'ctx.limit_only = 1' if limit_only else 'return ctx.state'
             (gdir / 'patches.py').write_text(
-                f"FRAME_STEP = {{{build_id.hex()!r}: lambda ctx: ctx.state}}\n",
+                f"def step(ctx):\n    {setup}\nFRAME_STEP = {{{build_id.hex()!r}: step}}\n",
                 encoding='utf-8',
             )
             env['DM_GAMES_DIR'] = str(tmp / 'games')
@@ -68,6 +68,15 @@ class FrameStepStatePageTest(unittest.TestCase):
             text=True,
         )
         return _fixups(out / 'main.fixups.tsv'), (out / 'main.patched.bin').stat().st_size
+
+    def test_limit_only_publishes_cap_without_frame_step(self):
+        try: import capstone   # noqa: F401
+        except ImportError: self.skipTest('no capstone (android/environment.yml)')
+        bid = bytes.fromhex('deadbeefcafebabe0011223344556677')
+        with tempfile.TemporaryDirectory() as td:
+            fx, _ = self._rewrite(Path(td), bid, with_framestep=True, limit_only=True)
+            self.assertEqual(int(fx['FPS_LIMIT_STATE_OFF'], 16), 0x10000)
+            self.assertNotIn('FPS_STATE_OFF', fx)
 
     def test_reserves_state_page_when_key_page_precedes_64k_boundary(self):
         try: import capstone   # noqa: F401

@@ -102,6 +102,9 @@ static int limit_raw(void);
 __attribute__((weak)) int dm_fpslocker_plan_active(void) { return 0; }
 static struct fpw_rows g_fpw; static uint8_t *g_fpw_main,*g_fpw_aux; static uint64_t g_fpw_last;
 static int g_fpw_pair; static struct fpw_step_filter g_fpw_filter;
+// PEANUTS: the game time the plan's time_step_pair_f32 row gave the game since the last take (the game's present adds, peanuts_tick on the present thread takes)
+static _Atomic uint64_t g_fpw_pair_ns; static _Atomic int g_fpw_pair_on;
+int dm_fps_plan_step_take(uint64_t *ns) { *ns=atomic_exchange(&g_fpw_pair_ns,0); return atomic_load(&g_fpw_pair_on); }
 static int fpslocker_effective(int fps) { return g_fpw_main ? fpw_effective_cap(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,rd) : fps; }
 static int fpslocker_tick(void) {
     static int state,logged;
@@ -121,7 +124,17 @@ static int fpslocker_tick(void) {
     if (state<0) return dm_fpslocker_plan_active();
     int fps=limit_raw();uint64_t now=now_ns();double elapsed=g_fpw_last?(double)(now-g_fpw_last)/1e9:0;g_fpw_last=now;
     double pair_elapsed=elapsed;
-    if (g_fpw_pair && !fpw_step_filter_push(&g_fpw_filter,elapsed,&pair_elapsed)) pair_elapsed=0;
+    if (g_fpw_pair) {
+        if (fpw_step_filter_push(&g_fpw_filter,elapsed,&pair_elapsed))
+            fpw_step_whole(&g_fpw_filter,fps,&pair_elapsed);
+        else
+            pair_elapsed=0;
+        static uint64_t held; double s=fpw_pair_seconds(&g_fpw,fps,pair_elapsed);   // PEANUTS: after a pause the game steps by the pair it still has
+        if (s>0) held=(uint64_t)(s*1e9+.5);
+        int on=held && fpw_rate_ok(&g_fpw,fps);
+        if (on) atomic_fetch_add(&g_fpw_pair_ns,held);
+        atomic_store(&g_fpw_pair_on,on);
+    }
     unsigned wrote_bytes=fpw_apply_bytes(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,rd,fpslocker_store8);   // PEANUTS: zero_u8 rows
     if ((fpw_apply_context_storage(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,elapsed,pair_elapsed,rd,fpslocker_store,fpslocker_store16,fpslocker_store64) || wrote_bytes) && !logged) {
         logged=1;LOG("main: reviewed FPS memory writes applied at %d fps; presentation limiter controls the live cap",fps);

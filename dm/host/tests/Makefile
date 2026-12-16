@@ -97,6 +97,8 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_psogate
 # PEANUTS: the preparing step guard (vka_psoguard.h)
 	$(B)/t_android_psoguard
+# PEANUTS: detached prewarm pause barrier during pp_prepare (vka_pwquiesce.h)
+	$(B)/t_android_pwquiesce
 # PEANUTS: the pixel-input cover pairs (vka_ppcover.h)
 	$(B)/t_android_ppcover
 	$(B)/t_android_auto
@@ -105,6 +107,8 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_imgdecl   # PEANUTS: the declared-format scan (vka_imgdecl.h)
 	$(B)/t_android_dynsrc
 	$(B)/t_android_tbstatic   # static texel buffers (vka_tbuf.h vktb_static_step)
+	$(B)/t_android_spanix   # PEANUTS: the address index over the pending GPU writes (vka_spanix.h)
+	$(B)/t_nvn_ftix   # the registered textures' address index (hle_nvn.c ft_flush)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
 	$(B)/t_nvn_dpool
 	$(B)/t_nvn_shpcache
@@ -564,6 +568,10 @@ $(B)/t_android_mapbudget: t_android_mapbudget.c $(VKA)/vka_mapbudget.h | $(B)
 # The preparing step's guard: programs a killed run ended in are left out, the MemAvailable floor (vka_psoguard.h; vka_pso.c pp_prepare)
 $(B)/t_android_psoguard: t_android_psoguard.c $(VKA)/vka_psoguard.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psoguard.c
+# PEANUTS: detached prewarm pause barrier during pp_prepare (vka_pwquiesce.h; vka_pso.c pw_main, pp_prepare)
+$(B)/t_android_pwquiesce: t_android_pwquiesce.c $(VKA)/vka_pwquiesce.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pwquiesce.c -lpthread
+run: $(B)/t_android_pwquiesce
 # PEANUTS: the pixel-input cover pairs (vka_ppcover.h)
 # The preparing step's pairs without the pixel-input cover pairs (vka_ppcover.h; vka_pso.c pcl_open)
 $(B)/t_android_ppcover: t_android_ppcover.c $(VKA)/vka_ppcover.h | $(B)
@@ -766,6 +774,23 @@ $(B)/t_android_tbstatic: t_android_tbstatic.c $(VKA)/vka_tbuf.h | $(B)
 .PHONY: android-tbstatic
 android-tbstatic: $(B)/t_android_tbstatic
 	$(B)/t_android_tbstatic
+# PEANUTS begin: the address index over the pending GPU writes (vka_spanix.h; vka_tex.c g_gw): its lookups against the linear scans they replace, over random runs of
+# the list's changes. Built with run; android-spanix builds and runs it
+run: $(B)/t_android_spanix
+$(B)/t_android_spanix: t_android_spanix.c $(VKA)/vka_spanix.h $(VKA)/vka_tbuf.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_spanix.c
+.PHONY: android-spanix
+android-spanix: $(B)/t_android_spanix
+	$(B)/t_android_spanix
+# PEANUTS end
+# The registered textures' address index (hle_nvn.c g_ft, g_ftix through vka_spanix.h): its flushes against the linear one they replace, over random adds,
+# deletes and removals. Built with run; nvn-ftix builds and runs it
+run: $(B)/t_nvn_ftix
+$(B)/t_nvn_ftix: t_nvn_ftix.c $(VKA)/vka_spanix.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_nvn_ftix.c
+.PHONY: nvn-ftix
+nvn-ftix: $(B)/t_nvn_ftix
+	$(B)/t_nvn_ftix
 # Image families (vka_imgfam.h; vka_tex.c img_create_, DM_VK_IMG_FAMILY): live resolution variants share one allocation, sized by the largest live description.
 # Built with run; android-imgfam builds and runs it
 run: $(B)/t_android_imgfam

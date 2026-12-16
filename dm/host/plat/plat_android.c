@@ -594,9 +594,32 @@ static int mkdirs_like(const char *from, const char *to, const char *rel) {
         *s = c;
     }
 }
-static int clone_changed(const char *from, const char *base, const char *to, const char *rel, keep_buf *k) {
+// PEANUTS begin: one folder's names in the old copy, exactly as they are, for a volume that folds case (shared storage, an SD card): there lstat finds "save.dat"
+// for "SAVE.DAT", so whether the old copy has a name is asked of its folder's listing, not of lstat
+typedef struct { char **v; size_t n; } name_list;
+static int name_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
+static void names_free(name_list *s) { for (size_t i = 0; i < s->n; i++) free(s->v[i]); free(s->v); s->v = NULL; s->n = 0; }
+static int names_load(const char *dir, name_list *s) {   // a folder the old copy lacks: no names
+    s->v = NULL; s->n = 0;
+    DIR *d = opendir(dir); if (!d) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+    size_t cap = 0; int r = 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        if (s->n == cap) { size_t c = cap ? cap * 2 : 64; char **q = realloc(s->v, c * sizeof *q); if (!q) { r = -1; break; } s->v = q; cap = c; }
+        if (!(s->v[s->n] = strdup(e->d_name))) { r = -1; break; }
+        s->n++;
+    }
+    int e = errno; closedir(d);
+    if (r) { names_free(s); errno = e; return -1; }
+    qsort(s->v, s->n, sizeof *s->v, name_cmp); return 0;
+}
+static int names_has(const name_list *s, const char *n) { return s->n && bsearch(&n, s->v, s->n, sizeof *s->v, name_cmp) != NULL; }
+// PEANUTS end
+// clash (PEANUTS: a volume that folds case, else NULL): set, with -1, when a name of .work matches an old copy's name only by case; the caller then makes a full copy
+static int clone_changed(const char *from, const char *base, const char *to, const char *rel, keep_buf *k, int *clash) {
     char df[4200]; snprintf(df, sizeof df, "%s%s%s", from, *rel ? "/" : "", rel);
-    DIR *d = opendir(df); if (!d) return -1;
+    name_list bn = {0};
+    if (clash) { char db[4200]; snprintf(db, sizeof db, "%s%s%s", base, *rel ? "/" : "", rel); if (names_load(db, &bn)) return -1; }
+    DIR *d = opendir(df); if (!d) { names_free(&bn); return -1; }
     int r = 0;
     for (struct dirent *e; !r && (e = readdir(d));) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -604,10 +627,11 @@ static int clone_changed(const char *from, const char *base, const char *to, con
         if (snprintf(rr, sizeof rr, "%s%s%s", rel, *rel ? "/" : "", e->d_name) >= (int)sizeof rr) { errno = ENAMETOOLONG; r = -1; break; }
         snprintf(pf, sizeof pf, "%s/%s", from, rr); snprintf(pb, sizeof pb, "%s/%s", base, rr); snprintf(pt, sizeof pt, "%s/%s", to, rr);
         if (lstat(pf, &st)) { r = -1; break; }
+        if (clash && !names_has(&bn, e->d_name) && !lstat(pb, &sb)) { *clash = 1; errno = EEXIST; r = -1; break; }   // PEANUTS: the old copy has it only in another case
         if (S_ISDIR(st.st_mode)) {
             if (keep_add(k, rr, 1)) { r = -1; break; }
             if ((lstat(pb, &sb) || !S_ISDIR(sb.st_mode) || (st.st_mode & 07777) != (sb.st_mode & 07777) || !xattrs_same(pf, pb)) && mkdirs_like(from, to, rr)) { r = -1; break; }   // a folder whose mode or guest name changed goes too: stage 2 gives the save's folder those
-            r = clone_changed(from, base, to, rr, k);
+            r = clone_changed(from, base, to, rr, k, clash);
         } else {
             if (keep_add(k, rr, 0)) { r = -1; break; }
             if (file_same(pf, &st, pb)) continue;
@@ -616,7 +640,7 @@ static int clone_changed(const char *from, const char *base, const char *to, con
             if (!r) note_changed(pt, &st);   // PEANUTS: #1270
         }
     }
-    int er = errno; closedir(d); errno = er; return r;
+    int er = errno; closedir(d); names_free(&bn); errno = er; return r;
 }
 // Whether the folder's volume folds case (shared storage, SD cards, picked folders): create .DmCase, look it up as .dmcase. Such a volume gets a full copy, since the delta
 // compares names exactly (lstat of the old copy's path) but a case-folding volume finds "save.dat" for "SAVE.DAT", so the entry would be kept in .dm-keep and deleted by stage 1
@@ -633,9 +657,20 @@ int plat_clone_changed(const char *from, const char *base, const char *to) {
     snprintf(m, sizeof m, "%s/.dm-keep", from);
     if (lstat(base, &sb) || !S_ISDIR(sb.st_mode) || !lstat(m, &st)) return plat_clone_tree(from, to);
     if (lstat(from, &st) || mkdir(to, st.st_mode & 07777)) return -1;
-    if (fs_case_insensitive(to)) { if (rmdir(to)) return -1; return clone_tree(from, base, to); }   // PEANUTS: a changed file written fresh (#1270)   // PEANUTS: a name differing only in case would match the old copy's file, be kept, and stage 1 would delete it
+    // PEANUTS: a volume that folds case (shared storage, an SD card, a picked folder) takes the delta copy too, its names checked against the old copy's listings: a
+    // full copy there wrote and swapped every file of the save at each commit, on Android's shared storage some 25 ms an operation (Tears of the Kingdom's 636
+    // files: 25 s of the game waiting at each photo). Only a name that matches an old one only by case ("SAVE.DAT" for "save.dat": kept, then deleted by stage 1)
+    // gets the full copy, with a changed file written fresh (#1270)
+    int fold = fs_case_insensitive(to), clash = 0;
     keep_buf k = {0};
-    int r = clone_changed(from, base, to, "", &k);
+    int r = clone_changed(from, base, to, "", &k, fold ? &clash : NULL);
+    if (r && clash) {
+        free(k.p);
+        LOG("save commit: %s has a name that differs from the save's only in case: a full copy", from);
+        if (swap_rm_tree(to)) return -1;
+        g_note.n = g_note.more = 0;
+        return clone_tree(from, base, to);
+    }
     if (!r) {
         snprintf(m, sizeof m, "%s/.dm-keep", to);
         int fd = open(m, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);

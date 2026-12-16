@@ -112,6 +112,9 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Sound:** Audio paced to the frame rate cap with the same-core handoff on Android, and an audio clock that counts real time for a game that steps by measured time. (#1535, #1945)
 - **Host:** SDK 19's symbol lookup and the offline web page's answer. (#1739, #1872)
 - **Project:** Device evidence tiers for a game's pull request, and pr_ready checks the device runs a pull request links. (#2089, #2090)
+- **Speed:** Less CPU work per frame for every game on the Android replay: pending GPU writes and CPU-written textures found by address, uniform copies and GPU addresses remembered per thread, placed pools not scanned again, storage buffer writes tracked within their size, and 120 Hz for a frame limit the panel has no mode for. (#3005, #3185, #3233)
+- **Games:** DOOM Eternal on Android, Monster Hunter Rise at 30 fps by default, Xenoblade Chronicles: Definitive Edition's scenes and party above 30 fps, NBA 2K26's Offline MyCAREER and update 1.10, Castlevania: Belmont's Curse's frame limits and Fire Emblem Engage's water on Turnip. (#1373, #2724, #3206, #3221, #3222, #2743, #3219, #3239, #3186, #2917)
+- **Sound:** A held audio update clears its frame's signal (Xenoblade Chronicles 2's menus). (#3210)
 
 ### [g0giberry](https://github.com/g0giberry)
 
@@ -121,11 +124,13 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Host:** Frame generation pacing, unmounting add-on content, an unfenced sync, and quieter logs. (#526, #528, #976, #1144)
 - **Games:** Hyrule Warriors: Age of Calamity finds its Expansion Pass.
 - **App:** The overlay shows the power draw on battery and the GPU's load and clock. (#1796)
+- **Speed:** A GPU clock floor without false boosts, and shader preparation that pauses its background workers and takes bursts of new shaders in steps. (#1799, #1509, #1515)
 
 ### [elliott-groves](https://github.com/elliott-groves)
 
 - **Tools:** Development builds beside the app. (#60)
 - **Online play in the host:** Mario Kart 8 Deluxe signs in, matches and finishes races on Nextendo Network, Animal Crossing: New Horizons signs in and hosts, each host's certificate pinned, and network waits that never hold the game's core. The Nextendo provider is switched off for now, since Nextendo has shut down its servers, and its code stays. (#2267)
+- **Host:** The command memory size read safely while another thread records (Super Smash Bros. Ultimate). (#1350)
 
 ### [dnyan007](https://github.com/dnyan007)
 
@@ -186,6 +191,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Builds:** Hades and the other games without shader_groups build again, Polish and Thai only for a game that can list them, and each version once in the issue forms. (#1465, #1467, #1468)
 - **Import:** A file that is no dump names itself on the card, a dump whose last entry only looks cut off imports, a meta NCA that does not read says why, and Display Fill follows the build of the card you opened. The importer's check reads only inside the block. (#1319, #1561, #1563, #1928, #1935)
 - **Builds:** Load NSP / XCI directly reads an archive's slices instead of copying it for each job (Super Smash Bros. Ultimate), and a guest Vulkan game's other version stops before the rewrite, with its own card (Hades). (#1929, #2294)
+- **Host:** A start no longer hangs on the log lock (PICROSS S), mod ports on games played from their NSP or XCI files, and the Unreal heap's lock. (#2399, #1562, #2295)
 
 ### [zelkibuilds](https://github.com/zelkibuilds)
 
@@ -207,12 +213,14 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Builds:** Unreal IoStore shader libraries streamed to disk, and shader results written once per batch. (#1743, #1744)
 - **Controls:** The inline keyboard takes UTF-8 text. (#2383)
 - **Builds:** Shader results streamed to disk while a big game's shaders are found, so Batman: Arkham Asylum and Unity games no longer run out of memory, and fewer workers after a memory abort. (#2598, #2616, #2622, #2633)
+- **Speed:** OCTOPATH TRAVELER's party followers without 30 Hz jitter above 30 fps. (#1219)
 
 ### [buinghia98](https://github.com/buinghia98)
 
 - **Brought to Peanuts Native:** The Hundred Line -Last Defense Academy-
 - **App:** Restart options as one choice, the log panel after the first frame, and caps without a variant. (#859)
 - **Tools:** MVGL archives with 24-byte entries. (#751)
+- **Host:** No crash on a NULL sync object (Mario + Rabbids Sparks of Hope), refused address regions in the log, and draws per shader pair in the bind log. (#724, #1289)
 
 ### [bryan-era24](https://github.com/bryan-era24)
 
@@ -254,6 +262,8 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Builds:** Needle shaders read from PACx405 archives.
 - **Graphics:** Pokémon Sword's opening crowd at 60 fps, and compressed render targets past 16 shapes. (#2209, #2382)
 - **Host:** RAM disks mount again after an unmount, so Paper Mario: The Thousand-Year Door goes on past the Glitz Pit. (#1871)
+- **Speed:** No submit scans before a list records a fence, no mesh shader keys formatted with the filter off, and frame generation that no longer waits forever after a rejected frame. (#1593, #2963, #2965)
+- **Builds:** Early Unreal version 8 paks, Telltale shader archives, modules in LZ4 containers (Super Mario Sunshine), Unreal shared shader paks only through their decoder (Pikmin 4), Breath of the Wild's clip depth, and Minecraft: Story Mode's thread stacks. (#1395, #1397, #2867, #2113, #1990, #1398)
 
 ### [ddagent](https://github.com/ddagent)
 
@@ -262,6 +272,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Host:** The two-part gesture call. (#912)
 - **Games:** Mega Man Star Force Legacy Collection's launch crash in 0.1.10. (#1527)
 - **Builds:** Oodle Kraken streams with up to 63 entropy arrays, and games made of several programs as one card. (#2368, #2370)
+- **Graphics:** Assassin's Creed Brotherhood and Revelations on the Vulkan replay: a BindProgram record keeps its own program, a handle that is no record is left out, a new swapchain after three acquire timeouts, and NVN's event memory getters. (#2037, #2038, #2126, #2127)
 
 ### [ArchOwlen](https://github.com/ArchOwlen)
 
@@ -275,6 +286,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Tools:** The control interface asks a game to stop itself, and answers the in-game menus question. (#2304, #2305)
 - **Host:** A .nup that holds one program alone starts (Hotline Miami). (#2531)
 - **App:** A collection whose games' updates hold their whole program gets a card for each game (Hotline Miami Collection). (#2710)
+- **Host:** Hotline Miami Collection's play history key without a user. (#1715)
 
 ### [raptaml](https://github.com/raptaml)
 
@@ -303,6 +315,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Mods:** Mods of a game added with the file picker reach the game, and a mod zip with a readme or a __MACOSX folder unpacks right. (#2636)
 - **Builds:** Shaders found in Crystal Dynamics' .tiger sets and in older Unreal Engine paks. (#1438, #1852)
 - **Host:** Friend lists for games that ask without a user, and an option that frees placed memory only after the GPU is done with it. (#1431, #1851)
+- **Graphics:** A game option that turns feedback loops off (Tomb Raider: Definitive Edition). (#1974)
 
 ### [joonhyuk](https://github.com/joonhyuk)
 
@@ -312,6 +325,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 - **Brought to Peanuts Native:** PICROSS S, PICROSS S GENESIS & Master System edition, PICROSS S2, PICROSS S3, PICROSS S4, PICROSS S5, PICROSS S6, PICROSS S7, PICROSS S8, PICROSS S9
 - **Host:** Play statistics without a user, so PICROSS S4 to S9 start. (#1064)
+- **App:** PanVK faux123 on the Immortalis-G925 in the GPU driver page. (#2449)
 
 ### [andradereyes](https://github.com/andradereyes)
 
@@ -319,6 +333,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Controls:** Rumble, and the focus after pause and continue. (#1245, #1246)
 - **Games:** Pokémon Legends: Z-A's physics timing. (#1247)
 - **App:** Home's split pane stays at the top through a theme switch. (#2123)
+- **App:** One console language for every game, in Settings › System. (#1282)
 
 ### [vhoxha08](https://github.com/vhoxha08)
 
@@ -334,6 +349,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Brought to Peanuts Native:** Monster Hunter Rise
 - **Graphics:** Combined-handle tables beyond 32 entries. (#1167)
 - **Tools:** Compressed Retro shader records (Metroid Prime). (#1163)
+- **Graphics:** The texture builder's stored swizzle (Metroid Prime 4: Beyond). (#1166)
 
 ### [catmona](https://github.com/catmona)
 
@@ -359,10 +375,12 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 ### [trefeon](https://github.com/trefeon)
 
 - **Import:** Shaders in a game's DLC. (#1032)
+- **Graphics:** The vertex input retype skips literal SPIR-V operands (Mario Kart 8 Deluxe and Super Mario Odyssey shaders). (#2229)
 
 ### [arlomonroe](https://github.com/arlomonroe)
 
 - **Tools:** The Mac host builds and boots again. (#1278)
+- **Tools:** DM_CTL drives another local player. (#1297)
 
 ### [beep124214eaw](https://github.com/beep124214eaw)
 
@@ -398,6 +416,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 - **Tools:** ZIP packages with mixed path separators. NeoStation artwork for Switch games, and short tools and deferred Prepare starts one at a time. (#1268, #1434, #2296)
 - **Games:** Alien: Isolation starts: the display service opens the "Default" display by name. (#1259)
+- **Import:** Builds directly from plaintext NSP files. (#2298)
 
 ### [SolberLight](https://github.com/SolberLight)
 
@@ -411,6 +430,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 - **Brought to Peanuts Native:** Mario Tennis Aces
 - **Host:** Movies of older SDK 4 games. (#1302)
+- **Host:** Mario Golf: Super Rush's boot NRO, its movies with SDK 11's priority, and linear textures copied back per run of rows. (#1405, #1417, #1507)
 
 ### [JosiahHumphrey](https://github.com/JosiahHumphrey)
 
@@ -425,6 +445,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Brought to Peanuts Native:** Batman: Arkham Asylum, Burnout Paradise Remastered, Outer Wilds
 - **Graphics:** Room past the command encoder's ring for Qualcomm's driver. (#2372)
 - **App:** A default picture for a user without one, so Burnout Paradise Remastered goes on after its intro. (#2584)
+- **Speed:** Three CPU costs of the Vulkan replay that Batman: Arkham Asylum found, cut. (#2307)
 
 ### [trustworthytroi](https://github.com/trustworthytroi)
 
@@ -444,15 +465,18 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Brought to Peanuts Native:** Monster Hunter Rise
 - **Controls:** The text input box: the game's A confirms and its B cancels. (#1234)
 - **Graphics:** A storage buffer over several runs of a pool is bound as one. (#2398)
+- **Builds:** TT Games DAT archives with index version -12 (LEGO DC Super-Villains), Unity 5.5 layouts (Ben 10), and Unreal paks kept away from Big Ant's reader (Biomutant). (#2233, #2247, #2237)
 
 ### [KylerN45](https://github.com/KylerN45)
 
 - **Brought to Peanuts Native:** DRAGON QUEST I & II HD-2D Remake
 - **Speed:** Patches that only limit the frame rate follow the cap you picked. (#1550)
+- **Games:** Hyrule Warriors: Definitive Edition's menus and Adventure cursor in step at 30 fps and the other frame limits. (#1551)
 
 ### [giftederic](https://github.com/giftederic)
 
 - **Brought to Peanuts Native:** DRAGON QUEST I & II HD-2D Remake
+- **Builds:** Stripped Unity 2020.1 shader type trees (the Danganronpa games). (#2836)
 
 ### [tarikbc](https://github.com/tarikbc)
 
@@ -471,10 +495,40 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Mods:** CTGP Deluxe's 16 extra cups back in Mario Kart 8 Deluxe on every start. (#2625)
 - **Import:** Load NSP / XCI directly where the phone refuses to rename the import's folder, and Bayonetta 3 with its update imports again. (#2547, #2852)
 - **Project:** Tests that pass on Linux and Windows, and the FAQ's answer for the Thor's keyboard under the companion. (#2606 to #2610)
+- **Builds:** A Frostbite game whose tables do not fit its files ends as a damaged game file (EA SPORTS FC 27), and the FAQ's answer for a GPU driver built for a newer Android. (#2631, #2639, #2856)
 
 ### [mooneyes299](https://github.com/mooneyes299)
 
 - **App:** Kingdom Hearts HD 1.5+2.5 ReMIX on the phone: a card for each game of a .nup of several games, and the phone builds a collection's games from a .nup or from its NSP. (#2626, #2683)
+
+### [JohnnyM93](https://github.com/JohnnyM93)
+
+- **Speed:** A refresh rate the game's frame rate divides evenly, whole frame steps that keep the game clock at real time, sound that follows the frame step (Super Mario Bros. Wonder), and less replay work: the completion thread, the upload query, the mesh look-ahead and shader-code pool lookups only when they are needed. (#1553, #2741, #3223, #1600, #1616, #1617)
+
+### [CerberusRev](https://github.com/CerberusRev)
+
+- **Graphics:** Linear NVN texture rows written on Android (Tsukihime's black movies). (#1433)
+
+### [blocker-3](https://github.com/blocker-3)
+
+- **Sound:** Opus voices and music no longer quiet and muffled (Minecraft Dungeons). (#2144)
+- **Graphics:** A block-compressed texture read back decoded (FINAL FANTASY VI's world map on the second screen). (#1641)
+
+### [EctoInkDev](https://github.com/EctoInkDev)
+
+- **Builds:** MT Framework ARC version 9 and headed SPK records (Resident Evil HD Remaster). (#1705)
+
+### [tronzop](https://github.com/tronzop)
+
+- **Graphics:** Texture upload parts claimed against the active batch, a race in parallel uploads. (#2282)
+
+### [AlexanderOttenhoff](https://github.com/AlexanderOttenhoff)
+
+- **Saves:** Saves on shared storage copy only what changed. (#3194)
+
+### [GeigeeTech](https://github.com/GeigeeTech)
+
+- **Builds:** Zstd blocks in Unreal paks (BRAVELY DEFAULT II). (#2858)
 
 ## Features
 

@@ -1456,6 +1456,19 @@ public final class PackService extends Service {
         PackEngine.setenv("DMSH_VK_WORKER", pyLib == null ? "" : "/system/bin/linker64 " + new File(PackNative.repo().getParentFile(), "python/bin/nxpack_worker").getPath());   // PEANUTS
         PackEngine.setenv("DMSH_VK_WORKERS", String.valueOf(pyLib == null ? 1 : shaderWorkers));   // PEANUTS
         PackEngine.setenv("PN_HOLD_FILE", holdFile().getPath());   // PEANUTS: the heat pause holds the tool where it is (hold, #803)
+        // PEANUTS begin: shaders the host saved on this phone (DM_NVN_SHDUMP=<app files>/nvn_shdump: <key>.ctl + <key>.code) go to the split, which reads them as
+        // nvn_dumps. A game may bind at run time shaders its own files do not hold in a form any reader decodes yet (Teenage Mutant Ninja Turtles: Shredder's
+        // Revenge, 0100BB8017F24000: 12 of its 17 shaders live in its .zxnb container, and without the save the split lacks them, so the library has no program for
+        // the frame and the game draws black over its own sound). The folder is where env-<title ID>.txt tells the game to save; env.txt below still wins.
+        File shd = new File(getExternalFilesDir(null), "nvn_shdump");
+        if (!PackEngine.ENV.containsKey("DM_NVN_SHDUMP_DIR")) {
+            String[] saved = shd.list();
+            if (shd.isDirectory() && saved != null && saved.length > 0) {
+                PackEngine.setenv("DM_NVN_SHDUMP_DIR", shd.getPath());
+                Files.write(log.toPath(), ("[shdump] DM_NVN_SHDUMP_DIR=" + shd.getPath() + " (" + saved.length + " files)\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
+            }
+        }
+        // PEANUTS end
         // Tests: ondevice/env.txt, KEY=VALUE lines, overrides any of the above for the tools (e.g. DMSH_VK_XLATE_J=6 to compare the translator's threads)
         File envFile = new File(od, "env.txt");
         if (envFile.isFile()) for (String l : Files.readAllLines(envFile.toPath(), StandardCharsets.UTF_8)) {

@@ -67,6 +67,7 @@ static void post(pop o) { assert(g_npost < 64); g_post[g_npost++] = o; }
 static void vka_draw_run_break(void) {}
 static int vka_rp_depth(uint32_t *w, uint32_t *h) { (void)w; (void)h; return 0; }
 static void vka_rp_end(void) {}
+static void dm_guest_write_prepare(void *p, size_t n) { (void)p; (void)n; }   // the host announces its own guest writes (dm_guest_write_prepare): nothing to release here
 static void vka_draw_stats(uint64_t *a, uint64_t *b, uint64_t *c, uint64_t *d) { (void)a; if (b) *b = 0; (void)c; (void)d; }
 '''
 

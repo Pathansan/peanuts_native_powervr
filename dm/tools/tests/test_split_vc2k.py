@@ -81,6 +81,36 @@ class Vc2kArchives(unittest.TestCase):
         ssr_vc2k.scan(ss._SS, job[0], job[1], b'', (job[0], job[1], ('VC2K', 'direct', ents)), again, None)
         self.assertEqual(again, found, 'a targeted run reads the same record from its offsets')
 
+    def test_targeted_later_version_scans_instead_of_direct(self):
+        """PEANUTS: a targeted split of a non-first version in a multi-version union map uses scan jobs rather than seeking to the first version's offsets."""
+        d = Path(self.dir.name)
+        m1 = d / 'main_v1'; m2 = d / 'main_v2'
+        b1, b2 = bytes(range(0x10, 0x20)), bytes(range(0x20, 0x30))
+        m1.write_bytes(b'NSO0' + bytes(0x3c) + b1 + bytes(0x10))
+        m2.write_bytes(b'NSO0' + bytes(0x3c) + b2 + bytes(0x10))
+        prof = d / 'prof'; prof.mkdir()
+        (prof / 'game.tsv').write_text(
+            f'title_id\t0100F00DF00E0001\nbuild\tv1\t1.0\tmain={b1.hex()}\nbuild\tv2\t2.0\tmain={b2.hex()}\nshader_versions\tv1 v2\n',
+            encoding='utf-8',
+        )
+        (prof / 'shader_map.tsv').write_text(
+            'package\tindex\tstage\tdm_ctl_sha16\tsource\nvs_other.bin\t0\tvertex\t0000000000000001\t/0C#VC2K@30+10+10+0\n',
+            encoding='utf-8',
+        )
+        old_game, old_mains = ss.GAME, os.environ.get('DM_SPLIT_MAINS')
+        try:
+            ss.GAME = ss._game.Game(prof)
+            os.environ['DM_SPLIT_MAINS'] = str(m1)
+            j1, _ = ssr_vc2k.jobs(ss._SS, self.files, want={'0C'})
+            self.assertEqual(j1[0][2][1], 'direct', 'first version uses recorded offsets')
+            os.environ['DM_SPLIT_MAINS'] = str(m2)
+            j2, _ = ssr_vc2k.jobs(ss._SS, self.files, want={'0C'})
+            self.assertEqual(j2[0][2][1], 'scan', 'later version scans ZIP entries instead of seeking to first version offsets')
+        finally:
+            ss.GAME = old_game
+            if old_mains is None: os.environ.pop('DM_SPLIT_MAINS', None)
+            else: os.environ['DM_SPLIT_MAINS'] = old_mains
+
 
 if __name__ == '__main__':
     unittest.main()
