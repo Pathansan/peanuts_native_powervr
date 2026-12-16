@@ -330,6 +330,7 @@ DM_VK_ADPF_AUTO	developer	Graphics			text			both
 DM_VK_ADPF_BOOST	developer	Performance			text			both						
 DM_VK_ADPF_CPU_FLOOR	developer	Performance			text			both						
 DM_VK_ADPF_GPU	developer	Graphics			text			both						
+DM_VK_ADPF_GUEST	developer	Performance			text			both						
 DM_VK_ADPF_PIPELINE	developer	Graphics			text			both						
 DM_VK_ADPF_SPAN	developer	Diagnostics			text			both						
 DM_VK_ADPF_SURFACE	developer	Graphics			text			both						

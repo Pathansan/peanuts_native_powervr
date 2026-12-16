@@ -41,12 +41,13 @@ static struct {
     int (*create_cfg)(APerformanceHintManager *, void *, APerformanceHintSession **); _Bool (*feature)(int); int (*max_pipe)(APerformanceHintManager *);
 } H;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
-static APerformanceHintSession *g_s; static int g_state;   // 0 not tried, 1 usable, -1 not available / off
+static APerformanceHintSession *g_s, *g_cpu_s; static int g_state;   // 0 not tried, 1 usable, -1 not available / off
 enum { MAXT = 16 };
-static int32_t g_tid[MAXT]; static uint8_t g_tprio[MAXT]; static int g_nt, g_dirty, g_recreate, g_is_pipe;
+static int32_t g_tid[MAXT], g_cpu_tid[MAXT]; static uint8_t g_tprio[MAXT];
+static int g_nt, g_dirty, g_recreate, g_is_pipe, g_cpu_nt, g_cpu_dirty;
 static int g_max_pipe, g_feat_surf, g_feat_auto_cpu, g_feat_auto_gpu, g_auto_cpu, g_auto_gpu;
 static ANativeWindow *g_win;
-static int64_t g_target = 16666667;
+static int64_t g_target = 16666667, g_cpu_target = 16666667;
 
 static int avail(void) {
     if (g_state) return g_state > 0;
@@ -123,6 +124,39 @@ static void session_update(void) {   // g_mu held
     if (!g_s) { static int n; if (n++ < 2) VRED("ADPF session of %d threads not made", g_nt); }
     else VLOG("ADPF session%s%s%s: %d threads, target %.2f ms", pipe ? " (graphics pipeline)" : "", surf ? " +surface" : "",
               g_auto_cpu && g_auto_gpu ? " +auto(cpu+gpu)" : g_auto_gpu ? " +auto(gpu)" : "", pipe ? nt_pipe : g_nt, g_target / 1e6);
+}
+// PEANUTS: separate plain ADPF session (no 5-thread GraphicsPipeline cap) for busy guest threads (main/update) so Tensor G5 PowerHAL boosts uclamp.min & big-core migration.
+static void cpu_session_update(void) {   // g_mu held
+    if (!g_cpu_dirty || !g_cpu_nt) return;
+    g_cpu_dirty = 0;
+    if (g_cpu_s && H.threads && !H.threads(g_cpu_s, g_cpu_tid, (size_t)g_cpu_nt)) return;
+    if (g_cpu_s && H.close) H.close(g_cpu_s);
+    g_cpu_s = H.create(H.get(), g_cpu_tid, (size_t)g_cpu_nt, g_cpu_target);
+    if (g_cpu_s) {
+        static int logged;
+        if (!logged++) VLOG("ADPF guest CPU session: %d thread(s), target %.2f ms", g_cpu_nt, g_cpu_target / 1e6);
+    }
+}
+void dm_perf_guest_thread(void) {
+    static __thread int in;
+    if (in) return;
+    in = 1;
+    if (!VKA_ENV("DM_VK_ADPF_GUEST", 1) || !avail()) return;
+    int32_t t = (int32_t)gettid();
+    pthread_mutex_lock(&g_mu);
+    int k = 0; while (k < g_cpu_nt && g_cpu_tid[k] != t) k++;
+    if (k == g_cpu_nt && g_cpu_nt < MAXT) { g_cpu_tid[g_cpu_nt++] = t; g_cpu_dirty = 1; }
+    cpu_session_update();
+    pthread_mutex_unlock(&g_mu);
+}
+void dm_perf_guest_thread_exit(void) {   // runs on guest thread exit stack: no logging
+    if (g_state <= 0) return;
+    int32_t t = (int32_t)gettid();
+    pthread_mutex_lock(&g_mu);
+    for (int k = 0; k < g_cpu_nt; k++) {
+        if (g_cpu_tid[k] == t) { g_cpu_tid[k] = g_cpu_tid[--g_cpu_nt]; g_cpu_dirty = 1; break; }
+    }
+    pthread_mutex_unlock(&g_mu);
 }
 void vka_perf_nice(int nice) { if (nice) setpriority(PRIO_PROCESS, 0, nice); }
 void vka_perf_window(ANativeWindow *w) {
@@ -216,25 +250,38 @@ void vka_perf_frame(double period_s) {
     static __thread int64_t wlast; clock_gettime(CLOCK_MONOTONIC, &ts); int64_t w = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec, w0 = wlast; wlast = w;
     int64_t gpu = 0;   // the newest frame whose GPU time is in (it comes in a few frames late)
     int64_t s_start = 0, s_total = 0;   // DM_VK_ADPF_SPAN: that frame's start (CLOCK_MONOTONIC) and its span
+    static __thread int64_t last_gpu;
     int with_gpu = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1), pct = with_gpu ? span_pct() : 0;   // (the span goes in the reports with GPU time only)
     if (with_gpu) {
         static __thread uint64_t reported; uint64_t f = vka_frame();
-        for (uint64_t k = 2; k < 14 && k < f; k++) {
+        for (uint64_t k = 1; k < 14 && k < f; k++) {
             uint64_t g = f - k; double gm = mtl_gpu_ms(g); if (!(gm > 0)) continue;
             if (!pct) { gpu = (int64_t)(gm * 1e6); break; }
             if (g <= reported) break;   // reported already: nothing newer is in
             uint64_t sp = vka_floor_span_of(g), st = vka_frame_start_ns(g), now = now_ns();
             if (!sp || !st || st > now || now - st > 2000000000ull) continue;
             gpu = (int64_t)(gm * 1e6); s_total = (int64_t)sp; s_start = w - (int64_t)(now - st); reported = g;
+            last_gpu = gpu;
             break;
         }
     }
     int64_t tgt = pct ? span_target(period_s, pct) : vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
     pthread_mutex_lock(&g_mu);
     session_update();
+    cpu_session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
+    if (g_cpu_s && tgt != g_cpu_target) { g_cpu_target = tgt; H.target(g_cpu_s, tgt); }
+    int64_t per_ns = period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 33333333ll;
+    int64_t guest_wall = w0 && w > w0 ? w - w0 : 0;
+    int64_t rep_total = s_total > 0 ? s_total : guest_wall;
+    int near_miss = (rep_total > tgt && rep_total > (per_ns * 85) / 100) || (guest_wall > tgt + 2000000ll);
+    int64_t guest_cpu_rep = cpu_work;
+    if (near_miss && VKA_ENV("DM_VK_ADPF_CPU_FLOOR", 1)) {
+        int64_t floor_ns = guest_wall > rep_total ? guest_wall : rep_total;
+        if (floor_ns > 500000000ll) floor_ns = 500000000ll;
+        if (guest_cpu_rep < floor_ns) guest_cpu_rep = floor_ns;
+    }
     if (g_s && !(g_auto_cpu && g_auto_gpu)) {
-        int64_t per_ns = period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 33333333ll;
         if (pct && !g_auto_gpu && gpu > 0 && s_total > 0 && s_start > 0) {
             if (s_total < gpu) s_total = gpu;
             if (s_total < cpu_work) s_total = cpu_work;
@@ -243,7 +290,6 @@ void vka_perf_frame(double period_s) {
             // uclamp.min at 480 (2 GHz mid cores), stretching replay+encoder from 5 ms to 10 ms. Elevate reported CPU duration to
             // s_total only while near/over deadline (DM_VK_ADPF_CPU_FLOOR=0 disables) and notify workload increase (DM_VK_ADPF_BOOST=0 disables).
             int64_t cpu_rep = cpu_work;
-            int near_miss = s_total > tgt && s_total > (per_ns * 85) / 100;
             if (near_miss && VKA_ENV("DM_VK_ADPF_CPU_FLOOR", 1) && cpu_rep < s_total) cpu_rep = s_total;
             if (near_miss && H.workload_inc && VKA_ENV("DM_VK_ADPF_BOOST", 1)) {
                 static __thread int64_t last_inc;
@@ -258,14 +304,26 @@ void vka_perf_frame(double period_s) {
             static void *wd; if (!wd) wd = H.wd_create();
             if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, cpu_rep); H.wd_gpu(wd, gpu);
                       int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, CPU %.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, cpu_rep / 1e6, gpu / 1e6, tgt / 1e6, pct); }
-        } else if (!g_auto_gpu && gpu > 0 && w0 && w > w0) {
+        } else if (!g_auto_gpu && (gpu > 0 || (pct && last_gpu > 0)) && w0 && w > w0) {
+            int64_t g_rep = gpu > 0 ? gpu : last_gpu;
             int64_t tot = w - w0;
-            if (tot < gpu) tot = gpu;
+            if (tot < g_rep) tot = g_rep;
             if (tot < cpu_work) tot = cpu_work;
+            int64_t cpu_rep = (near_miss && VKA_ENV("DM_VK_ADPF_CPU_FLOOR", 1) && cpu_work < tot) ? tot : cpu_work;
             static void *wd; if (!wd) wd = H.wd_create();
-            if (wd) { H.wd_start(wd, w0); H.wd_total(wd, tot); H.wd_cpu(wd, cpu_work); H.wd_gpu(wd, gpu);
-                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (CPU %.2f ms, GPU %.2f ms)", cpu_work / 1e6, gpu / 1e6); }
+            if (wd) { H.wd_start(wd, w0); H.wd_total(wd, tot); H.wd_cpu(wd, cpu_rep); H.wd_gpu(wd, g_rep);
+                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (CPU %.2f ms, GPU %.2f ms)", cpu_rep / 1e6, g_rep / 1e6); }
         } else if (!g_auto_cpu && cpu_work > 0) H.report(g_s, cpu_work);
+    }
+    if (g_cpu_s && guest_cpu_rep > 0) {
+        H.report(g_cpu_s, guest_cpu_rep);
+        if (near_miss && H.workload_inc && VKA_ENV("DM_VK_ADPF_BOOST", 1)) {
+            static __thread int64_t last_ginc;
+            if (!last_ginc || w - last_ginc >= 500000000ll) {
+                last_ginc = w;
+                H.workload_inc(g_cpu_s, 1, 0, "guest");
+            }
+        }
     }
     pthread_mutex_unlock(&g_mu);
 }

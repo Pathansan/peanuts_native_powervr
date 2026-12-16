@@ -2131,25 +2131,43 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
     for (;;) {
         op_hdr h; memcpy(&h, p, sizeof h);
         const void *a = p + 8;
+        switch (h.op) {
+        case OP_BIND_PROGRAM: case OP_BIND_STATE: case OP_BIND_VATTR: case OP_BIND_VSTREAM:
+        case OP_BIND_VBUF: case OP_BIND_VBUF1: case OP_BIND_UBO: case OP_BIND_UBO_SMALL:
+        case OP_BIND_SSBO: case OP_BIND_TEX: case OP_BIND_TEX1: case OP_BIND_SAMP:
+        case OP_BIND_IMG: case OP_STENCIL: case OP_POLY_OFFSET: case OP_VIEWPORTS:
+        case OP_DEPTH_RANGE: case OP_DEPTH_CLAMP: case OP_VP_SWIZZLE: case OP_BLEND_COLOR:
+        case OP_ALPHA_REF: case OP_PUSH_CONST: case OP_TF_BIND: case OP_PRIM_RESTART:
+        case OP_PATCH_SIZE: case OP_RAST_DISCARD: case OP_SET_TEX_POOL: case OP_SET_SAMP_POOL:
+            if (__builtin_expect(g_memu_cover, 0) && !memu_allowed(h.op)) g_memu_cover = 0;
+            vka_state_op(&S.d, h.op, a);
+            if (__builtin_expect(g_rcl != 0, 0)) rcl_op(h.op, a);
+            if (__builtin_expect(h.size < 8, 0)) { VRED("command record of size %u at %p (op %u): the list is cut here", h.size, (const void *)p, h.op); return 0; }
+            p += h.size;
+            continue;
+        default: break;
+        }
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
         if (g_memu_cover && !memu_allowed(h.op) && !(h.op == OP_BARRIER && memu_cross())) g_memu_cover = 0;   // (mesh draws through compute: the look-ahead stopped here)
         int bar_kept = 0;   // a game barrier taken inside the open pass (vka_rp_game_barrier): no pass end, no full barrier
         if (S.rcg.on && S.rcg.sub != g_n_sub && (h.op == OP_UPDATE_UB || h.op == OP_COPY_B2B || h.op == OP_CLEAR_BUF || h.op == OP_COPY_T2B || h.op == OP_TF_STATE)) rcg_settle();   // PEANUTS: DM_VK_RC_GPU: the predicate reads memory before the block's own writes
         switch (h.op) {   // GPU work other than a dispatch: after the barrier the dispatches before it left pending (vka_draw.c "Dispatch order"), and before a part ends at a draw
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF: case OP_COPY_B2B: case OP_COPY_B2T:
-        case OP_COPY_T2B: case OP_COPY_T2T: case OP_REPORT_COUNTER: vka_disp_settle(g_cb); break;   // PEANUTS: OP_UPDATE_UB settles only on fallback / flush
+        case OP_COPY_T2B: case OP_COPY_T2T: case OP_REPORT_COUNTER:
+            if (g_cb && atomic_load_explicit(&vka_disp_pend, memory_order_relaxed) == g_cb) vka_disp_settle(g_cb);
+            break;   // PEANUTS: OP_UPDATE_UB settles only on fallback / flush
         default: break;
         }
         // PEANUTS begin: flush outside-pass deferred inline uniform updates before the next GPU consumer.
         // OP_SIGNAL_EVENT / OP_FENCE_SYNC publish only on GPU completion (after sub_commit / submission end flush,
         // and any waiter goes through OP_WAIT_EVENT / OP_WAIT_SYNC); OP_REPORT_COUNTER only writes queries or posts
         // completion records; OP_RENDER_COND evaluates rc_known() on the CPU from completed report records.
-        if (h.op != OP_UPDATE_UB) {
+        if (vka_ub_outside_pend && h.op != OP_UPDATE_UB) {
             switch (h.op) {
             case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF:
             case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_DISPATCH: case OP_DLSS: case OP_BARRIER:
             case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE:
-                if (!vka_rp_is_open()) vka_ub_flush();
+                vka_ub_flush();
                 break;
             default: break;
             }
