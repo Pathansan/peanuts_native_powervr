@@ -1858,7 +1858,7 @@ static void mdx_scan(const uint8_t *p) {
 }
 // Before a draw record: the look-ahead when a pass is about to open, a pass split for an indirect mesh draw it did not cover
 static void mdx_before_draw(const uint8_t *p, const p_draw *d) {
-    if (!mdx_on()) return;
+    if (__builtin_expect(!V.mesh || V.memu, 1)) return;
     mdx_sub();
     int ind_mesh = d && d->prim == NVN_PRIM_MESH && d->ind;
     if (!vka_rp_on()) { if (g_mdx_scan_ep != g_mdx_ep || (ind_mesh && mdx_find(d->ind) < 0)) mdx_scan(p); return; }
@@ -1958,7 +1958,7 @@ static void memu_scan(const uint8_t *p) {
 }
 int nvn_mesh_recorded(void);   // hle_nvn.c
 static void memu_before_draw(const uint8_t *p, const p_draw *d) {
-    if (!vka_memu_look_ahead(vka_memu_on(), nvn_mesh_recorded(), VKA_ENV("DM_VK_MESH_SCAN_ALWAYS", 0))) return;   // vka_memu_ahead.h
+    if (__builtin_expect(!V.memu, 1) || !vka_memu_look_ahead(1, nvn_mesh_recorded(), VKA_ENV("DM_VK_MESH_SCAN_ALWAYS", 0))) return;   // vka_memu_ahead.h
     if (g_memu_sub != g_n_sub) { g_memu_sub = g_n_sub; g_memu_cover = 0; }
     int mesh = d && d->prim == NVN_PRIM_MESH;
     if (!vka_rp_on()) { if (!g_memu_cover || (mesh && !vka_memu_has(p))) memu_scan(p); }
@@ -2006,7 +2006,7 @@ uint32_t vka_exec_store_dc(vka_img *const im[9], uint32_t cand_mask, int *chunk_
     if (h0.size < 8) return 0;
     const uint8_t *q = g_exec_cur + h0.size;
     uint32_t elig = cand_mask, decided = 0;
-    p_set_rt cur_rt = S.rt; int cur_has_rt = S.has_rt, cur_rc_skip = S.rc_skip;
+    const p_set_rt *cur_rt = &S.rt; int cur_has_rt = S.has_rt, cur_rc_skip = S.rc_skip;
     p_scissor cur_sc = S.sc; int cur_has_sc = S.has_sc;
     int same_pass = 1;
     int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 0 : VKA_CHUNK_PASS_DEFAULT);
@@ -2032,8 +2032,8 @@ uint32_t vka_exec_store_dc(vka_img *const im[9], uint32_t cand_mask, int *chunk_
         }
         case OP_SET_RT: {
             if (plen < sizeof(p_set_rt)) return decided;
-            p_set_rt nrt; memcpy(&nrt, a, sizeof nrt);
-            if (!vka_pass_keep() || !rt_eq_exec(&cur_rt, cur_has_rt, &nrt)) same_pass = 0;
+            const p_set_rt *nrt = (const p_set_rt *)a;
+            if (!vka_pass_keep() || !rt_eq_exec(cur_rt, cur_has_rt, nrt)) same_pass = 0;
             cur_rt = nrt; cur_has_rt = 1;
             break;
         }
@@ -2051,8 +2051,8 @@ uint32_t vka_exec_store_dc(vka_img *const im[9], uint32_t cand_mask, int *chunk_
         case OP_CLEAR_COLOR:
             if (!same_pass && !cur_rc_skip && cur_has_rt && plen >= sizeof(p_clear_color)) {
                 p_clear_color c; memcpy(&c, a, sizeof c);
-                if (c.index >= 0 && c.index < 8 && cur_rt.color[c.index]) {
-                    const tex_t *ct = cur_rt.color[c.index];
+                if (c.index >= 0 && c.index < 8 && cur_rt->color[c.index]) {
+                    const tex_t *ct = cur_rt->color[c.index];
                     for (int i = 0; i < 8; i++) {
                         if (!(elig >> i & 1) || !tex_matches_im(ct, S.rt.color[i], im[i])) continue;
                         uint32_t has = fmt_chan_mask(im[i]->f.view);
@@ -2066,7 +2066,7 @@ uint32_t vka_exec_store_dc(vka_img *const im[9], uint32_t cand_mask, int *chunk_
             }
             break;
         case OP_CLEAR_DS:
-            if (!same_pass && !cur_rc_skip && cur_has_rt && cur_rt.depth && (elig & (3u << 8)) && plen >= sizeof(p_clear_ds) && tex_matches_im(cur_rt.depth, S.rt.depth, im[8])) {
+            if (!same_pass && !cur_rc_skip && cur_has_rt && cur_rt->depth && (elig & (3u << 8)) && plen >= sizeof(p_clear_ds) && tex_matches_im(cur_rt->depth, S.rt.depth, im[8])) {
                 p_clear_ds c; memcpy(&c, a, sizeof c);
                 int full = sc_covers_im(&cur_sc, cur_has_sc, im[8]) && (im[8]->levels <= 1 && im[8]->layers <= 1);
                 if (elig >> 8 & 1) {
@@ -2112,10 +2112,10 @@ uint32_t vka_exec_store_dc(vka_img *const im[9], uint32_t cand_mask, int *chunk_
             }
             if (!cur_rc_skip && !same_pass) {
                 if (cur_has_rt) {
-                    for (int j = 0; j < cur_rt.n && j < 8; j++) if (cur_rt.color[j]) {
-                        for (int i = 0; i < 8; i++) if ((elig >> i & 1) && tex_matches_im(cur_rt.color[j], S.rt.color[i], im[i])) elig &= ~(1u << i);
+                    for (int j = 0; j < cur_rt->n && j < 8; j++) if (cur_rt->color[j]) {
+                        for (int i = 0; i < 8; i++) if ((elig >> i & 1) && tex_matches_im(cur_rt->color[j], S.rt.color[i], im[i])) elig &= ~(1u << i);
                     }
-                    if (cur_rt.depth && (elig & (3u << 8)) && tex_matches_im(cur_rt.depth, S.rt.depth, im[8])) elig &= ~(3u << 8);
+                    if (cur_rt->depth && (elig & (3u << 8)) && tex_matches_im(cur_rt->depth, S.rt.depth, im[8])) elig &= ~(3u << 8);
                 }
                 for (int i = 0; i < 8; i++) if ((elig >> i & 1) && im[i]->ever_read) elig &= ~(1u << i);
                 if ((elig & (3u << 8)) && im[8]->ever_read) elig &= ~(3u << 8);
@@ -2141,10 +2141,14 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_PATCH_SIZE: case OP_RAST_DISCARD: case OP_SET_TEX_POOL: case OP_SET_SAMP_POOL:
             if (__builtin_expect(g_memu_cover, 0) && !memu_allowed(h.op)) g_memu_cover = 0;
             vka_state_op(&S.d, h.op, a);
+        fast_done:
             if (__builtin_expect(g_rcl != 0, 0)) rcl_op(h.op, a);
             if (__builtin_expect(h.size < 8, 0)) { VRED("command record of size %u at %p (op %u): the list is cut here", h.size, (const void *)p, h.op); return 0; }
             p += h.size;
             continue;
+        case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8);
+            if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) { if (!g_oq) g_oqs_reset++; else oq_reset(); }
+            goto fast_done; }
         default: break;
         }
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
@@ -2179,7 +2183,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_SCISSOR: case OP_COPY_STRIDE: case OP_UPDATE_UB: case OP_DRAW: case OP_DRAW_IDX: break;
         case OP_SET_RT: if (g_cb && !vka_pass_keep()) { vka_tbdr_end(8); vka_rp_end(); } else if (g_cb) vka_rp_set_rt((const p_set_rt *)a); break;
         case OP_BARRIER: if (g_cb) { int32_t bits; memcpy(&bits, a, 4); bar_kept = vka_rp_game_barrier((uint32_t)bits); if (!bar_kept) { vka_tbdr_end(7); vka_rp_end(); } }
-                         if (vka_memu_on()) { vka_memu_bar_met(bar_kept); if (!bar_kept) g_memu_cover = 0; }   // (the batch's entries past a barrier not taken in the pass go: vka_memu_draw.inc)
+                         if (__builtin_expect(V.memu, 0)) { vka_memu_bar_met(bar_kept); if (!bar_kept) g_memu_cover = 0; }   // (the batch's entries past a barrier not taken in the pass go: vka_memu_draw.inc)
                          break;
         case OP_CLEAR_COLOR: case OP_CLEAR_DS: break;   // the pass is ended by the next draw over other targets, or the clear (vka_rp_clear)
         default: if (g_cb && !vka_state_op(&S.d, h.op, a)) { vka_tbdr_end(8); vka_rp_end(); } else if (!g_cb) vka_state_op(&S.d, h.op, a); break;
@@ -2209,7 +2213,11 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                 if (!vka_enc_call(seg_write, &w, sizeof w)) seg_write(&w);
                 vka_rp_note_ts();
             }
-            int counted = t == NVN_COUNTER_TYPE_SAMPLES_PASSED && oq_report(ad, (uint32_t)t);   // (Occlusion queries: its record is written by oq_done)
+            int counted = 0;
+            if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) {
+                if (!g_oq) { g_oqs_rep++; g_oqs_const++; }
+                else counted = oq_report(ad, (uint32_t)t);   // (Occlusion queries: its record is written by oq_done)
+            }
             if (q) g_slot_nq[g_sq_base / SEGQ] = g_sq_n;
             if (!counted) post((pop){2, 0, q, (uint32_t)t, ad, q ? atomic_load(&g_slot_use[g_sq_base / SEGQ]) : 0});
             if (DM_GAME_RENDER_COND) rc_note(ad, t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? RCK_TS : counted ? RCK_OQ : RCK_CONST);
@@ -2223,7 +2231,6 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             else if (rcg_on()) rcg_cond(rc);   // PEANUTS: DM_VK_RC_GPU
             else { uint64_t x, y; int known = rc_known(rc->addr, &x) && rc_known(rc->addr + 16, &y); S.rc_skip = known && (rc->mode ? x == y : x != y); }
             break; }
-        case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8); if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) oq_reset(); break; }
         case OP_CLEAR_BUF: mdx_write(); if (g_cb) { const p_clear_buf *cb = a; vka_rw_pre(g_cb); buf_fill(cb->addr, cb->size, cb->value); vka_barrier(g_cb); vka_rw_point(g_cb, 'f', 0, cb->value, cb->addr); } break;
         case OP_COPY_B2B: mdx_write(); if (g_cb) { uint64_t s_, d, n; memcpy(&s_, a, 8); memcpy(&d, (const uint8_t *)a + 8, 8); memcpy(&n, (const uint8_t *)a + 16, 8); vka_rw_pre(g_cb); buf_copy(s_, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'c', 0, s_, d); } break;
         case OP_UPDATE_UB: mdx_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!n) break; /* PEANUTS */ if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end(); vka_ub_flush(); vka_disp_settle(g_cb); /* PEANUTS: flush outside-pass UBs and settle dispatches before fallback */ vka_rw_pre(g_cb); buf_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;

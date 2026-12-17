@@ -34,6 +34,9 @@ static inline int nvn_prog_is_program(const prog_t *p) { return p && (p->magic =
 // p that is no record's copy (the program object itself, which a finalize unbinds, or NULL) is bound as it is
 static inline const prog_t *nvn_prog_own(prog_snap_t *pool, unsigned npool, const prog_t *const *refs, unsigned n, const prog_t *p) {
     if (!p || p->magic != PROG_SNAP_MAGIC) return p;
+    if (p->serial) for (unsigned i = 0; i < n; i++)
+        if (refs[i] && refs[i]->magic == PROG_SNAP_MAGIC && refs[i]->serial == p->serial
+            && !memcmp(refs[i], p, sizeof(prog_snap_t))) return refs[i];
     for (unsigned k = 0; k < npool; k++) {
         unsigned i = 0; while (i < n && refs[i] != &pool[k].p) i++;
         if (i == n) { memcpy(&pool[k], (const prog_snap_t *)p, sizeof pool[k]); return &pool[k].p; }
