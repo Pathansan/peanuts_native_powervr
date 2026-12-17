@@ -121,4 +121,7 @@ enum {
     VKA_PVR_LEAN_ALL          = VKA_PVR_LEAN_ROUND | VKA_PVR_LEAN_FLUSH | VKA_PVR_LEAN_FTZCMP | VKA_PVR_LEAN_MINMAX,
 };
 uint32_t *vka_spv_pvr_lean(const uint32_t *w, size_t nw, unsigned rules, size_t *out_nw, int *out_rewrites);
+// PEANUTS: PowerVR DXT-48 UBO scalar -> vec4 load coalescing (runtime counterpart of vk_android_pvr.py pvr_ubo_vec4 + constant-row coalescing).
+// Returns NULL if nothing changed; else a malloc'd SPIR-V word buffer of *out_nw words.
+uint32_t *vka_spv_pvr_ubo_vec4(const uint32_t *w, size_t nw, size_t *out_nw, int *out_rewrites);
 // PEANUTS end

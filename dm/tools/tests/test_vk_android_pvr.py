@@ -369,6 +369,54 @@ class PvrLeanPure(unittest.TestCase):
         self.assertEqual(sum(1 for x in m.ins if x[0] & 0xffff == pvr.OP_ULESS_THAN), 0)
         self.assertEqual(pvr.pvr_lean(m), 0)
 
+    def test_binary_ubo_vec4_const_row(self):
+        import struct
+        words = [
+            0x07230203, 0x00010300, 0, 29, 0,
+            2 << 16 | 17, 1,
+            3 << 16 | 14, 0, 1,
+            6 << 16 | 15, 4, 2, 0x6e69616d, 0, 19,
+            3 << 16 | 16, 2, 7,
+            4 << 16 | 71, 11, 6, 16,
+            5 << 16 | 72, 12, 0, 35, 0,
+            3 << 16 | 71, 12, 2,
+            4 << 16 | 71, 17, 34, 0,
+            4 << 16 | 71, 17, 33, 0,
+            4 << 16 | 71, 19, 30, 0,
+            2 << 16 | 19, 3,
+            3 << 16 | 33, 3, 4,
+            3 << 16 | 22, 5, 32,
+            4 << 16 | 21, 6, 32, 0,
+            4 << 16 | 23, 8, 5, 4,
+            4 << 16 | 43, 6, 9, 8,
+            4 << 16 | 43, 6, 10, 0,
+            4 << 16 | 43, 6, 20, 1,
+            4 << 16 | 28, 11, 8, 9,
+            3 << 16 | 30, 12, 11,
+            4 << 16 | 32, 13, 2, 12,
+            4 << 16 | 32, 14, 2, 5,
+            4 << 16 | 32, 15, 3, 8,
+            4 << 16 | 59, 13, 17, 2,
+            4 << 16 | 59, 15, 19, 3,
+            5 << 16 | 54, 3, 2, 0, 4,
+            2 << 16 | 248, 21,
+            7 << 16 | 65, 14, 22, 17, 10, 20, 10,
+            4 << 16 | 61, 5, 23, 22,
+            7 << 16 | 65, 14, 24, 17, 10, 20, 20,
+            4 << 16 | 61, 5, 25, 24,
+            7 << 16 | 65, 14, 26, 17, 10, 10, 10,
+            4 << 16 | 61, 5, 27, 26,
+            7 << 16 | 80, 8, 28, 23, 25, 27, 27,
+            3 << 16 | 62, 19, 28,
+            1 << 16 | 253,
+            1 << 16 | 56,
+        ]
+        m = spv.Module(struct.pack('<%dI' % len(words), *words))
+        self.assertEqual(pvr.pvr_ubo_vec4(m), 2)
+        self.assertEqual(sum(1 for x in m.ins if x[0] & 0xffff == spv.OP_LOAD and x[1] == 8), 1)
+        self.assertEqual(sum(1 for x in m.ins if x[0] & 0xffff == spv.OP_LOAD and x[1] == 5), 1)
+        self.assertEqual(pvr.pvr_ubo_vec4(m), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

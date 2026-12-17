@@ -37,6 +37,7 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include <string.h>
 
 static VkCommandBuffer g_cb; static unsigned g_slot; static int g_prof, g_ubs_on, g_dyn_filter = 1, g_pass_keep = 1, g_vb_filter = 1, g_ub_spv_bound = 1, g_ub_sub_cache = 1;   // g_prof: this draw is timed (vka_draw)
+static int g_nan_sub, g_tstats_sub, g_blend_copy = 1, g_dloop_keep, g_dfeed_split = 1, g_tbdr_load_dc, g_tbdr_store_dc, g_tbdr_log, g_tbdr_barrier, g_ds_pass = 1, g_rp_area = 1;   // PEANUTS: submission-cached per-draw switches
 static VkPipelineStageFlags g_pbar_vs_src; static VkAccessFlags g_pbar_vs_acc;   // PEANUTS: attachment writes synced to fragment/compute/transfer only; deferred pre-fragment flush (DM_VK_TBDR_BARRIER)
 static int g_prof_all, g_prof_every;   // DM_VK_PROF: every draw timed; the pace line's sample (DM_VK_PACE_PROF): one draw in g_prof_every
 static int g_vin_skip = 1;             // DM_VK_VIN_SKIP (vin_build_kept)
@@ -228,6 +229,17 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_vin_skip = VKA_ENV("DM_VK_VIN_SKIP", 1);
     g_vattr_clear = VKA_ENV("DM_VK_VATTR_CLEAR", 1);
     vka_texu_elem = VKA_ENV("DM_VK_TEXU_ELEM", 1);
+    g_nan_sub = vka_nan_on();
+    g_tstats_sub = vka_texstats_on();
+    g_blend_copy = VKA_ENV("DM_VK_BLEND_COPY", 1);
+    g_dloop_keep = VKA_ENV("DM_VK_DLOOP_KEEP", 0);
+    g_dfeed_split = VKA_ENV("DM_VK_DEPTH_FEEDBACK_SPLIT", 1);
+    g_tbdr_load_dc = VKA_ENV("DM_VK_TBDR_LOAD_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 2 : 0);
+    g_tbdr_store_dc = VKA_ENV("DM_VK_TBDR_STORE_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY);
+    g_tbdr_log = VKA_ENV("DM_VK_TBDR_LOG", 0);
+    g_tbdr_barrier = VKA_ENV("DM_VK_TBDR_BARRIER", 0);
+    g_ds_pass = VKA_ENV("DM_VK_DS_PASS", 1);
+    g_rp_area = VKA_ENV("DM_VK_RP_AREA", 1);
     for (int i = 0; i < g_ndp[g_slot]; i++) vk.vkResetDescriptorPool(V.dev, g_dp[g_slot][i], 0);   // the slot's last submission is done (mtl_sub_begin waited for it)
     g_cur_dp[g_slot] = 0;
     vka_pso_save(0);
@@ -570,7 +582,7 @@ void vka_rp_end(void) {
         src |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT; acc |= VK_ACCESS_SHADER_WRITE_BIT;
         vka_barrier_stages(g_cb, src, acc, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
         g_pbar_vs_src = 0; g_pbar_vs_acc = 0;
-    } else if (VKA_ENV("DM_VK_TBDR_BARRIER", 0)) {
+    } else if (g_tbdr_barrier) {
         VkPipelineStageFlags dst = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
             VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -1019,7 +1031,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     uint32_t aw = w, ah = h;
     // Passes on very large targets (>= 16M pixels: Splatoon Raiders' 6400x6400 ink map) that load the attachments (no pending clears) and draw inside a scissor covering at most
     // half the target area bound their renderArea to the scissor's far corner (DM_VK_RP_AREA, default 1); a later draw or clear outside that area ends the pass
-    if (VKA_ENV("DM_VK_RP_AREA", 1) && (uint64_t)w * h >= (16ull << 20) && !(g_miss_n >= 2 && has_rt && rt_same(rt, 1, &g_miss_rt, 1)) && !PC.n && has_sc && !d->rast_discard) {
+    if (g_rp_area && (uint64_t)w * h >= (16ull << 20) && !(g_miss_n >= 2 && has_rt && rt_same(rt, 1, &g_miss_rt, 1)) && !PC.n && has_sc && !d->rast_discard) {
         int64_t x0, y0, x1, y1; rs_sc(sc, R.rsc, &x0, &y0, &x1, &y1);   // PEANUTS: in the pass's pixels (DM_RES_SCALE)
         if (x1 > w) x1 = w; if (y1 > h) y1 = h;
         if (x1 > x0 && y1 > y0 && (uint64_t)x1 * y1 * 2 <= (uint64_t)w * h && ((uint32_t)x1 < w || (uint32_t)y1 < h)) {
@@ -1068,11 +1080,11 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (dp) { load_dc |= 1u << 8; store_dc |= 1u << 8; }
         if (sp) { load_dc |= 1u << 9; store_dc |= 1u << 9; }
     } else {
-        int tbdr_log = VKA_ENV("DM_VK_TBDR_LOG", 0);
+        int tbdr_log = g_tbdr_log;
         // PEANUTS: mode 2 (default on PowerVR) only enables LOAD_OP_DONT_CARE when the vertex shader is
         // mathematically proven to cover full NDC [-1,1] (3-vertex gl_VertexIndex triangle, zero vertex inputs),
         // preventing sub-tile atlas corruption (e.g. BOTW terrain heightmap/albedo). Mode 1 = heuristic 3..6 verts.
-        int load_dc_mode = VKA_ENV("DM_VK_TBDR_LOAD_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 2 : 0);
+        int load_dc_mode = g_tbdr_load_dc;
         if (load_dc_mode) {
             int any_load = (dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) || (sp && sa.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
             for (int i = 0; !any_load && i < n; i++) if (ca[i].imageView && ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) any_load = 1;
@@ -1119,7 +1131,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         for (int i = 0; i < n; i++) if (ca[i].imageView && s_im[i] && ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) s_im[i]->ever_loaded |= 4;
         if (dp && s_im[8] && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) s_im[8]->ever_loaded |= 1;
         if (sp && s_im[8] && sa.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) s_im[8]->ever_loaded |= 2;
-        if (VKA_ENV("DM_VK_TBDR_STORE_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY)) {
+        if (g_tbdr_store_dc) {
             uint32_t cand = 0;
             for (int i = 0; i < n; i++) if (ca[i].imageView && s_im[i]) cand |= 1u << i;
             if (dp && s_im[8]) cand |= 1u << 8;
@@ -1139,7 +1151,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
             }
         }
     }
-    if (VKA_ENV("DM_VK_TBDR_LOG", 0)) {
+    if (g_tbdr_log) {
         uint64_t vka_frame(void); uint64_t fr = vka_frame();
         if (!g_tbdr.f0) g_tbdr.f0 = fr;
         g_tbdr.passes++;
@@ -1230,7 +1242,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     }
     if (!R.classic) vk.vkCmdBeginRendering(g_cb, &ri);
     R.on = 1; vka_n_rp++; g_rp_epoch++; if (g_dyn_filter == 2) vka_dyn_invalidate();   // DM_VK_DYN_FILTER=2: the dynamic state set again at each pass (bisect)
-    else if (VKA_ENV("DM_VK_DS_PASS", 1)) ds_forget();   // PEANUTS(upstream-candidate): the depth / stencil state set again in each pass (ds_forget)
+    else if (g_ds_pass) ds_forget();   // PEANUTS(upstream-candidate): the depth / stencil state set again in each pass (ds_forget)
     g_zdir = 0;
     if (dp) { g_zs.npb++; if (dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) g_zs.nlc++; for (int k = 0; k < nlate; k++) if (late[k]->asp & VK_IMAGE_ASPECT_DEPTH_BIT) g_zs.ncl++; }
     // PEANUTS: a depth or stencil clear at the pass's begin is a write of the pass (vka_dfeed_split)
@@ -2717,7 +2729,7 @@ static void cs_img_alias_prep(const vka_shader *cs) {
 static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t ts[5]) {
     static const int st_of[] = {0, 1, 2, 3, 4, 6, 7};
     for (size_t j = 0; j < sizeof st_of / sizeof *st_of; j++) {
-        int st = st_of[j]; vka_shader *s = sh[st]; if (!s) continue;
+        int st = st_of[j]; vka_shader *s = sh[st]; if (!s || !s->reads_tex_or_mem) continue;
         int rg = vka_shader_tex_range(s); if (rg < 0 || rg >= 5) continue;
         vka_res *r = g_wk.r[st]; uint64_t um = 0, sm = 0, fm = 0, lo = (uint64_t)rg * DMSH_VK_STAGE_BINDINGS;
         for (int i = 0; i < g_wk.n[st]; i++) {
@@ -4028,8 +4040,8 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         // PEANUTS begin: depth feedback loops kept in the pass (R.dloop / DM_VK_DLOOP_KEEP)
         int dw_d = depth_writes_d(d);
         int dw_ = depth_writes(d);
-        vka_dread_act act = vka_dloop_action(ds, dw_d, V.fb_loop, VKA_ENV("DM_VK_DLOOP_KEEP", 0));
-        int dfs = !(ds && R.rt_cont) && !(dw_ && R.dread) && vka_dfeed_split(ds, R.dwrote, act, VKA_ENV("DM_VK_DEPTH_FEEDBACK_SPLIT", 1));   // PEANUTS: the depth it samples was written in this pass
+        vka_dread_act act = vka_dloop_action(ds, dw_d, V.fb_loop, g_dloop_keep);
+        int dfs = !(ds && R.rt_cont) && !(dw_ && R.dread) && vka_dfeed_split(ds, R.dwrote, act, g_dfeed_split);   // PEANUTS: the depth it samples was written in this pass
         if (dfs) dfeed_note(sh[1]);
         if ((ds && R.rt_cont) || (dw_ && R.dread) || dfs) { vka_tbdr_end(3); vka_rp_end(); }
         else {
@@ -4039,7 +4051,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         // PEANUTS end
     }
     uint64_t tstats = 0;   // DM_VK_TEX_STATS: this draw's fragment shader, its inputs' level 0 scanned and logged
-    if (sh[1] && !d->rast_discard && ((vka_nan_on() >= 2 && vka_nan_probe(sh[1]->key)) || (vka_texstats_probe(sh[1]->key) && (tstats = sh[1]->key)))) {   // DM_VK_NANSCAN_FS: this draw's sampled textures, scanned before it
+    if (sh[1] && !d->rast_discard && ((g_nan_sub >= 2 && vka_nan_probe(sh[1]->key)) || (g_tstats_sub && vka_texstats_probe(sh[1]->key) && (tstats = sh[1]->key)))) {   // DM_VK_NANSCAN_FS: this draw's sampled textures, scanned before it
         char why[8]; int n = vka_walk(&d->b, 1, sh[1]->e, sh[1]->b, sh[1]->lib->h->ssbo_align, 0, rd_cb, NULL, g_res, 512, NULL, why, sizeof why), m = 0;
         static vka_img *ims[64]; static int bs[64], ts[64];
         for (int i = 0; i < n && m < 64; i++) if (g_res[i].what == VKA_R_TEX && g_res[i].tid) { ims[m] = vka_tex_id_img(g_res[i].tid, g_cb); bs[m] = g_res[i].binding; ts[m++] = g_res[i].tid;
@@ -4079,9 +4091,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     }
     if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, same_targets, full_prim)) { g_skipped++; return; }   // PEANUTS(upstream-candidate): reuse the target comparison & colour store-op check
     if ((R.df || R.sf) && !R.dread && depth_checked_pass != vka_n_rp && depth_sampled(sh, d)) {   // PEANUTS(upstream-candidate): a new pass needs its own scan
-        vka_dread_act act = vka_dloop_action(1, depth_writes_d(d), V.fb_loop, VKA_ENV("DM_VK_DLOOP_KEEP", 0));   // PEANUTS: R.dloop / DM_VK_DLOOP_KEEP
+        vka_dread_act act = vka_dloop_action(1, depth_writes_d(d), V.fb_loop, g_dloop_keep);   // PEANUTS: R.dloop / DM_VK_DLOOP_KEEP
         // PEANUTS begin: a pass just begun with a depth / stencil clear (its load op or a late clear) whose first draw samples that depth: the clear is ended first (vka_dfeed_split)
-        if (vka_dfeed_split(1, R.dwrote, act, VKA_ENV("DM_VK_DEPTH_FEEDBACK_SPLIT", 1))) {
+        if (vka_dfeed_split(1, R.dwrote, act, g_dfeed_split)) {
             dfeed_note(sh[1]); vka_rp_end();
             if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, 0, full_prim)) { g_skipped++; return; }
         }
@@ -4154,7 +4166,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             // PEANUTS: blending ONE, ZERO with ADD means the source, but on Adreno ZERO times a NaN in the target is NaN, so a NaN once in a target outlives every such
             // copy over it (Ori and the Will of the Wisps' characters on Qualcomm's driver: magenta blocks). Drawn without blending, the target takes the source.
             // DM_VK_BLEND_COPY=0 (live): blended as the game asks (peanuts-docs/reference/rendering.md, "A NaN kept in a target by ONE, ZERO blending")
-            if (VKA_ENV("DM_VK_BLEND_COPY", 1) && k.att[i].src == VK_BLEND_FACTOR_ONE && k.att[i].dst == VK_BLEND_FACTOR_ZERO && k.att[i].op == VK_BLEND_OP_ADD &&
+            if (g_blend_copy && k.att[i].src == VK_BLEND_FACTOR_ONE && k.att[i].dst == VK_BLEND_FACTOR_ZERO && k.att[i].op == VK_BLEND_OP_ADD &&
                 k.att[i].srca == VK_BLEND_FACTOR_ONE && k.att[i].dsta == VK_BLEND_FACTOR_ZERO && k.att[i].opa == VK_BLEND_OP_ADD) k.att[i] = (typeof(k.att[i])){.mask = (uint8_t)(m & fs->fcomp[i])};   // as an unblended target's state, so the pipelines are shared
         }
         int diag_za = VKA_ENV("PN_PVRC_ZERO_ATT", -1);
@@ -4210,7 +4222,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (RUN.open) inst_close();
         if (!DY.valid || !g_dyn_filter || DY.pipe != p) { vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); DY.pipe = p; VB.vin_stale = 1; }
     }
-    if (vka_nan_on()) vka_nan_draw(mesh ? sh[7]->key : sh[0]->key, fs ? fs->key : 0);
+    if (g_nan_sub) vka_nan_draw(mesh ? sh[7]->key : sh[0]->key, fs ? fs->key : 0);
     PT(5);
     int istart = 0; uint32_t i_wv = 0, i_wp = 0; int64_t i_d = 0; vka_span i_ta = {0}, i_aa = {0};
     if (V.fb_loop) vka_tex_fb_loop_take();   // PEANUTS: feedback loops: from this draw's views only

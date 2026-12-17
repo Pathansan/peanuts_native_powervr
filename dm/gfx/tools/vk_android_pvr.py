@@ -269,7 +269,11 @@ def pvr_ubo_vec4(m):
         if op != OP_LOAD or x[3] not in defs: continue
         ac = defs[x[3]]
         if ac[0] & 0xffff not in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) or len(ac) != 7 or not rows.get(ac[3]) or cval(ac[4]) is None: continue
-        lo, hi = defs.get(strip(ac[6])), defs.get(strip(ac[5]))
+        rr, cr = strip(ac[5]), strip(ac[6])
+        if cval(rr) is not None and cval(cr) is not None and 0 <= cval(cr) < 4:
+            groups.setdefault((block, ac[3], ac[4], 'c', cval(rr)), []).append((i, cval(cr), rr))
+            continue
+        lo, hi = defs.get(cr), defs.get(rr)
         if not lo or not hi or lo[0] & 0xffff != OP_BITWISE_AND or hi[0] & 0xffff not in (OP_SHR_LOGICAL, OP_SHR_ARITH) or cval(hi[4]) != 2: continue
         if cval(lo[4]) == 3: wl = strip(lo[3])
         elif cval(lo[3]) == 3: wl = strip(lo[4])

@@ -2936,6 +2936,316 @@ static int pvl_droppable(const pvl_ctx_t *c, const pvl_ins_t *in) {
     if (c->bias_dead[res]) return 1;
     return 0;
 }
+
+// PEANUTS: PowerVR DXT-48 UBO scalar -> vec4 load coalescing (runtime counterpart of vk_android_pvr.py pvr_ubo_vec4
+// plus constant-row scalar load coalescing). Coalesces 2+ scalar loads from the same {vec4 [N]} Uniform row
+// within a basic block into one vec4 OpLoad + OpCompositeExtract per scalar load.
+enum {
+    UV4_OpTypeInt = 21, UV4_OpTypeVector = 23, UV4_OpTypeArray = 28, UV4_OpTypeStruct = 30, UV4_OpTypePointer = 32,
+    UV4_OpConstant = 43, UV4_OpConstantNull = 46, UV4_OpFunction = 54, UV4_OpVariable = 59, UV4_OpLoad = 61,
+    UV4_OpAccessChain = 65, UV4_OpInBoundsAccessChain = 66, UV4_OpDecorate = 71, UV4_OpCompositeExtract = 81,
+    UV4_OpCopyObject = 83, UV4_OpBitcast = 124, UV4_OpIAdd = 128, UV4_OpISub = 130, UV4_OpIMul = 132,
+    UV4_OpShiftRightLogical = 194, UV4_OpShiftRightArithmetic = 195, UV4_OpShiftLeftLogical = 196,
+    UV4_OpBitwiseOr = 197, UV4_OpBitwiseAnd = 199, UV4_OpLabel = 248,
+    UV4_SCUniform = 2, UV4_DecBufferBlock = 3
+};
+
+static uint32_t uv4_strip(const uint32_t *w, const uint32_t *def_off, uint32_t bound, uint32_t v) {
+    for (int step = 0; step < 32 && v < bound && def_off[v]; step++) {
+        uint32_t off = def_off[v], op = w[off] & 0xffffu, len = w[off] >> 16;
+        if ((op == UV4_OpBitcast || op == UV4_OpCopyObject) && len >= 4) v = w[off + 3];
+        else break;
+    }
+    return v;
+}
+
+static int uv4_tz(const uint32_t *w, const uint32_t *def_off, const uint8_t *has_c, const uint32_t *cval,
+                  int8_t *tz_memo, uint32_t bound, uint32_t v, int d) {
+    if (v >= bound) return 0;
+    if (has_c[v]) { uint32_t k = cval[v]; return k == 0 ? 32 : __builtin_ctz(k); }
+    if (tz_memo[v] >= 0) return tz_memo[v];
+    if (d >= 64 || !def_off[v]) return 0;
+    uint32_t off = def_off[v], op = w[off] & 0xffffu, len = w[off] >> 16;
+    if (len < 4) return 0;
+    uint32_t a = w[off + 3], b = len >= 5 ? w[off + 4] : 0;
+    int r = 0;
+    if (op == UV4_OpBitcast || op == UV4_OpCopyObject) r = uv4_tz(w, def_off, has_c, cval, tz_memo, bound, a, d + 1);
+    else if (op == UV4_OpIMul && len >= 5) r = uv4_tz(w, def_off, has_c, cval, tz_memo, bound, a, d + 1) + uv4_tz(w, def_off, has_c, cval, tz_memo, bound, b, d + 1);
+    else if (op == UV4_OpShiftLeftLogical && len >= 5 && b < bound && has_c[b] && cval[b] < 32u) r = uv4_tz(w, def_off, has_c, cval, tz_memo, bound, a, d + 1) + (int)cval[b];
+    else if ((op == UV4_OpShiftRightLogical || op == UV4_OpShiftRightArithmetic) && len >= 5 && b < bound && has_c[b] && cval[b] < 32u) {
+        int t = uv4_tz(w, def_off, has_c, cval, tz_memo, bound, a, d + 1) - (int)cval[b];
+        r = t > 0 ? t : 0;
+    } else if ((op == UV4_OpIAdd || op == UV4_OpISub || op == UV4_OpBitwiseOr) && len >= 5) {
+        int ta = uv4_tz(w, def_off, has_c, cval, tz_memo, bound, a, d + 1), tb = uv4_tz(w, def_off, has_c, cval, tz_memo, bound, b, d + 1);
+        r = ta < tb ? ta : tb;
+    } else if (op == UV4_OpBitwiseAnd && len >= 5) {
+        int ta = uv4_tz(w, def_off, has_c, cval, tz_memo, bound, a, d + 1), tb = uv4_tz(w, def_off, has_c, cval, tz_memo, bound, b, d + 1);
+        r = ta > tb ? ta : tb;
+    }
+    if (r > 32) r = 32;
+    if (r < 0) r = 0;
+    tz_memo[v] = (int8_t)r;
+    return r;
+}
+
+static void uv4_split(const uint32_t *w, const uint32_t *def_off, const uint8_t *has_c, const uint32_t *cval,
+                      int8_t *tz_memo, uint32_t bound, uint32_t v, int d, uint32_t *out_base, int8_t *out_shr, uint32_t *out_c) {
+    v = uv4_strip(w, def_off, bound, v);
+    uint32_t c = 0;
+    for (int step = 0; step < 128 && v < bound && def_off[v]; step++) {
+        uint32_t off = def_off[v], op = w[off] & 0xffffu, len = w[off] >> 16;
+        if (op != UV4_OpIAdd || len < 5) break;
+        uint32_t a = w[off + 3], b = w[off + 4];
+        if (b < bound && has_c[b] && cval[b] < (1u << 16)) { c += cval[b]; v = uv4_strip(w, def_off, bound, a); }
+        else if (a < bound && has_c[a] && cval[a] < (1u << 16)) { c += cval[a]; v = uv4_strip(w, def_off, bound, b); }
+        else break;
+    }
+    if (d < 4 && v < bound && def_off[v]) {
+        uint32_t off = def_off[v], op = w[off] & 0xffffu, len = w[off] >> 16;
+        if (op == UV4_OpShiftRightLogical && len >= 5 && w[off + 4] < bound && has_c[w[off + 4]] && cval[w[off + 4]] > 0 && cval[w[off + 4]] < 31u) {
+            uint32_t k = cval[w[off + 4]], bb = 0, cb = 0; int8_t bs = -1;
+            uv4_split(w, def_off, has_c, cval, tz_memo, bound, w[off + 3], d + 1, &bb, &bs, &cb);
+            int btz = bs >= 0 ? (uv4_tz(w, def_off, has_c, cval, tz_memo, bound, bb, 0) - bs) : uv4_tz(w, def_off, has_c, cval, tz_memo, bound, bb, 0);
+            if (bs < 0 && (cb % (1u << k)) == 0 && btz >= (int)k) {
+                *out_base = bb; *out_shr = (int8_t)k; *out_c = c + (cb >> k);
+                return;
+            }
+        }
+    }
+    *out_base = v; *out_shr = -1; *out_c = c;
+}
+
+typedef struct {
+    size_t ins_off;
+    uint32_t block_id, var, i0_val, i0_id, res_type, res_id, row_id, base_id, key_hi, comp, vec_id;
+    uint8_t is_const;
+    int8_t shr_k;
+} uv4_cand_t;
+
+typedef struct {
+    size_t first_off;
+    uint32_t ptr_vec4, row_t, ac_id, vec_id, var, i0_id, row_id;
+} uv4_grp_t;
+
+static int uv4_cmp_group(const void *pa, const void *pb) {
+    const uv4_cand_t *a = pa, *b = pb;
+    if (a->block_id != b->block_id) return (a->block_id > b->block_id) - (a->block_id < b->block_id);
+    if (a->var != b->var) return (a->var > b->var) - (a->var < b->var);
+    if (a->i0_val != b->i0_val) return (a->i0_val > b->i0_val) - (a->i0_val < b->i0_val);
+    if (a->is_const != b->is_const) return (a->is_const > b->is_const) - (a->is_const < b->is_const);
+    if (a->shr_k != b->shr_k) return (a->shr_k > b->shr_k) - (a->shr_k < b->shr_k);
+    if (a->base_id != b->base_id) return (a->base_id > b->base_id) - (a->base_id < b->base_id);
+    if (a->key_hi != b->key_hi) return (a->key_hi > b->key_hi) - (a->key_hi < b->key_hi);
+    return (a->ins_off > b->ins_off) - (a->ins_off < b->ins_off);
+}
+
+static int uv4_cmp_off(const void *pa, const void *pb) {
+    const uv4_cand_t *a = pa, *b = pb;
+    return (a->ins_off > b->ins_off) - (a->ins_off < b->ins_off);
+}
+
+static int uv4_cmp_grp_off(const void *pa, const void *pb) {
+    const uv4_grp_t *a = pa, *b = pb;
+    return (a->first_off > b->first_off) - (a->first_off < b->first_off);
+}
+
+uint32_t *vka_spv_pvr_ubo_vec4(const uint32_t *w, size_t nw, size_t *out_nw, int *out_rewrites) {
+    if (out_nw) *out_nw = 0;
+    if (out_rewrites) *out_rewrites = 0;
+    if (!w || nw < 5 || w[0] != 0x07230203u || w[3] == 0 || w[3] > (1u << 24)) return NULL;
+    uint32_t bound = w[3];
+    size_t first_fn = nw;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        if (!len || len > nw - i) return NULL;
+        if (op == UV4_OpFunction && first_fn == nw) first_fn = i;
+        i += len;
+    }
+    if (first_fn == nw) return NULL;
+
+    uint8_t *is_i32 = calloc(bound, 1);
+    uint8_t *is_bufblk = calloc(bound, 1);
+    uint8_t *ptr_sc_u = calloc(bound, 1);
+    uint8_t *has_c = calloc(bound, 1);
+    uint32_t *vec4_elem = calloc(bound, 4);
+    uint32_t *arr_elem = calloc(bound, 4);
+    uint32_t *st_m0 = calloc(bound, 4);
+    uint32_t *ptr_pt = calloc(bound, 4);
+    uint32_t *ptr_to_row = calloc(bound, 4);
+    uint32_t *need_ptr = calloc(bound, 4);
+    uint32_t *cval = calloc(bound, 4);
+    uint32_t *var_row = calloc(bound, 4);
+    uint32_t *def_off = calloc(bound, 4);
+    int8_t *tz_memo = malloc(bound);
+    uv4_cand_t *cands = NULL; size_t ncands = 0, cand_cap = 0;
+    uv4_grp_t *grps = NULL; size_t ngrps = 0, grp_cap = 0;
+    uint32_t *ret = NULL;
+
+    if (!is_i32 || !is_bufblk || !ptr_sc_u || !has_c || !vec4_elem || !arr_elem || !st_m0 || !ptr_pt ||
+        !ptr_to_row || !need_ptr || !cval || !var_row || !def_off || !tz_memo) goto clean;
+    memset(tz_memo, -1, bound);
+
+    for (size_t i = 5; i < first_fn;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        if (op == UV4_OpDecorate && len >= 3 && w[i + 2] == UV4_DecBufferBlock && w[i + 1] < bound) is_bufblk[w[i + 1]] = 1;
+        else if (op == UV4_OpTypeInt && len >= 4 && w[i + 2] == 32u && w[i + 1] < bound) is_i32[w[i + 1]] = 1;
+        else if (op == UV4_OpTypeVector && len >= 4 && w[i + 3] == 4u && w[i + 1] < bound) vec4_elem[w[i + 1]] = w[i + 2];
+        else if (op == UV4_OpTypeArray && len >= 4 && w[i + 1] < bound) arr_elem[w[i + 1]] = w[i + 2];
+        else if (op == UV4_OpTypeStruct && len == 3 && w[i + 1] < bound) st_m0[w[i + 1]] = w[i + 2];
+        else if (op == UV4_OpTypePointer && len >= 4 && w[i + 2] == UV4_SCUniform && w[i + 1] < bound) {
+            ptr_sc_u[w[i + 1]] = 1; ptr_pt[w[i + 1]] = w[i + 3];
+            if (w[i + 3] < bound && !ptr_to_row[w[i + 3]]) ptr_to_row[w[i + 3]] = w[i + 1];
+        } else if (op == UV4_OpConstant && len == 4 && w[i + 1] < bound && is_i32[w[i + 1]] && w[i + 2] < bound) {
+            has_c[w[i + 2]] = 1; cval[w[i + 2]] = w[i + 3];
+        } else if (op == UV4_OpConstantNull && len == 3 && w[i + 1] < bound && is_i32[w[i + 1]] && w[i + 2] < bound) {
+            has_c[w[i + 2]] = 1; cval[w[i + 2]] = 0;
+        } else if (op == UV4_OpVariable && len >= 4 && w[i + 3] == UV4_SCUniform && w[i + 1] < bound && w[i + 2] < bound && ptr_sc_u[w[i + 1]]) {
+            uint32_t st = ptr_pt[w[i + 1]];
+            if (st < bound && !is_bufblk[st] && st_m0[st] < bound) {
+                uint32_t arr = st_m0[st], row = arr_elem[arr];
+                if (row && row < bound && vec4_elem[row]) var_row[w[i + 2]] = row;
+            }
+        }
+        i += len;
+    }
+
+    int any_ubo = 0;
+    for (uint32_t v = 1; v < bound; v++) if (var_row[v]) { any_ubo = 1; break; }
+    if (!any_ubo) goto clean;
+
+    uint32_t cur_block = 0;
+    for (size_t i = first_fn; i < nw;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        if (op == UV4_OpLabel && len >= 2) { cur_block = w[i + 1]; i += len; continue; }
+        switch (op) {
+        case UV4_OpLoad: case UV4_OpAccessChain: case UV4_OpInBoundsAccessChain: case UV4_OpCopyObject: case UV4_OpBitcast:
+        case UV4_OpIAdd: case UV4_OpISub: case UV4_OpIMul: case UV4_OpShiftRightLogical: case UV4_OpShiftRightArithmetic:
+        case UV4_OpShiftLeftLogical: case UV4_OpBitwiseOr: case UV4_OpBitwiseAnd:
+            if (len >= 3 && w[i + 2] < bound) def_off[w[i + 2]] = (uint32_t)i;
+            break;
+        default: break;
+        }
+        if (op == UV4_OpLoad && len == 4 && cur_block && w[i + 3] < bound && def_off[w[i + 3]]) {
+            uint32_t ac_off = def_off[w[i + 3]], ac_op = w[ac_off] & 0xffffu, ac_len = w[ac_off] >> 16;
+            if ((ac_op == UV4_OpAccessChain || ac_op == UV4_OpInBoundsAccessChain) && ac_len == 7) {
+                uint32_t var = w[ac_off + 3], i0_id = w[ac_off + 4], row_id = w[ac_off + 5], col_id = w[ac_off + 6];
+                uint32_t row_t = var < bound ? var_row[var] : 0;
+                if (row_t && w[i + 1] == vec4_elem[row_t] && i0_id < bound && has_c[i0_id]) {
+                    uint32_t rr = uv4_strip(w, def_off, bound, row_id), cr = uv4_strip(w, def_off, bound, col_id);
+                    int matched = 0; uv4_cand_t c = {0};
+                    c.ins_off = i; c.block_id = cur_block; c.var = var; c.i0_val = cval[i0_id]; c.i0_id = i0_id;
+                    c.res_type = w[i + 1]; c.res_id = w[i + 2]; c.vec_id = 0;
+                    if (rr < bound && has_c[rr] && cr < bound && has_c[cr] && cval[cr] < 4u) {
+                        c.is_const = 1; c.shr_k = -1; c.row_id = rr; c.key_hi = cval[rr]; c.comp = cval[cr];
+                        matched = 1;
+                    } else if (rr < bound && def_off[rr] && cr < bound && def_off[cr]) {
+                        uint32_t lo_off = def_off[cr], hi_off = def_off[rr];
+                        uint32_t lo_op = w[lo_off] & 0xffffu, hi_op = w[hi_off] & 0xffffu;
+                        if (lo_op == UV4_OpBitwiseAnd && (w[lo_off] >> 16) >= 5 &&
+                            (hi_op == UV4_OpShiftRightLogical || hi_op == UV4_OpShiftRightArithmetic) && (w[hi_off] >> 16) >= 5 &&
+                            w[hi_off + 4] < bound && has_c[w[hi_off + 4]] && cval[w[hi_off + 4]] == 2u) {
+                            uint32_t wl_lo = 0;
+                            if (w[lo_off + 4] < bound && has_c[w[lo_off + 4]] && cval[w[lo_off + 4]] == 3u) wl_lo = uv4_strip(w, def_off, bound, w[lo_off + 3]);
+                            else if (w[lo_off + 3] < bound && has_c[w[lo_off + 3]] && cval[w[lo_off + 3]] == 3u) wl_lo = uv4_strip(w, def_off, bound, w[lo_off + 4]);
+                            if (wl_lo && wl_lo == uv4_strip(w, def_off, bound, w[hi_off + 3])) {
+                                uint32_t base = 0, coff = 0; int8_t shr_k = -1;
+                                uv4_split(w, def_off, has_c, cval, tz_memo, bound, wl_lo, 0, &base, &shr_k, &coff);
+                                int btz = shr_k >= 0 ? (uv4_tz(w, def_off, has_c, cval, tz_memo, bound, base, 0) - shr_k)
+                                                     : uv4_tz(w, def_off, has_c, cval, tz_memo, bound, base, 0);
+                                if (btz >= 2) {
+                                    c.is_const = 0; c.shr_k = shr_k; c.base_id = base; c.key_hi = coff >> 2; c.comp = coff & 3u; c.row_id = row_id;
+                                    matched = 1;
+                                }
+                            }
+                        }
+                    }
+                    if (matched) {
+                        if (ncands == cand_cap) {
+                            size_t nc = cand_cap ? cand_cap * 2 : 64;
+                            uv4_cand_t *tmp = realloc(cands, nc * sizeof *cands);
+                            if (!tmp) goto clean;
+                            cands = tmp; cand_cap = nc;
+                        }
+                        cands[ncands++] = c;
+                    }
+                }
+            }
+        }
+        i += len;
+    }
+
+    if (ncands < 2) goto clean;
+    qsort(cands, ncands, sizeof *cands, uv4_cmp_group);
+
+    uint32_t next_id = bound;
+    size_t n_kept = 0;
+    for (size_t s = 0; s < ncands;) {
+        size_t e = s + 1;
+        while (e < ncands && cands[e].block_id == cands[s].block_id && cands[e].var == cands[s].var &&
+               cands[e].i0_val == cands[s].i0_val && cands[e].is_const == cands[s].is_const &&
+               cands[e].shr_k == cands[s].shr_k && cands[e].base_id == cands[s].base_id &&
+               cands[e].key_hi == cands[s].key_hi) e++;
+        if (e - s >= 2) {
+            uint32_t row_t = var_row[cands[s].var];
+            if (!ptr_to_row[row_t]) { need_ptr[row_t] = next_id; ptr_to_row[row_t] = next_id++; }
+            if (ngrps == grp_cap) {
+                size_t nc = grp_cap ? grp_cap * 2 : 32;
+                uv4_grp_t *tmp = realloc(grps, nc * sizeof *grps);
+                if (!tmp) goto clean;
+                grps = tmp; grp_cap = nc;
+            }
+            uint32_t ac_id = next_id++, vec_id = next_id++;
+            grps[ngrps++] = (uv4_grp_t){
+                cands[s].ins_off, ptr_to_row[row_t], row_t, ac_id, vec_id,
+                cands[s].var, cands[s].i0_id, cands[s].row_id
+            };
+            for (size_t k = s; k < e; k++) cands[k].vec_id = vec_id;
+            n_kept += e - s;
+        }
+        s = e;
+    }
+    if (!ngrps) goto clean;
+
+    size_t widx = 0;
+    for (size_t k = 0; k < ncands; k++) if (cands[k].vec_id) cands[widx++] = cands[k];
+    qsort(cands, n_kept, sizeof *cands, uv4_cmp_off);
+    qsort(grps, ngrps, sizeof *grps, uv4_cmp_grp_off);
+
+    vec_t o = {0};
+    if (!put_n(&o, w, 5)) { free(o.w); goto clean; }
+    size_t gc = 0, cc = 0;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        while (gc < ngrps && grps[gc].first_off == i) {
+            const uv4_grp_t *g = &grps[gc++];
+            uint32_t ac[6] = {6u << 16 | UV4_OpAccessChain, g->ptr_vec4, g->ac_id, g->var, g->i0_id, g->row_id};
+            uint32_t ld[4] = {4u << 16 | UV4_OpLoad, g->row_t, g->vec_id, g->ac_id};
+            if (!put_n(&o, ac, 6) || !put_n(&o, ld, 4)) { free(o.w); goto clean; }
+        }
+        if (cc < n_kept && cands[cc].ins_off == i) {
+            const uv4_cand_t *c = &cands[cc++];
+            uint32_t ex[5] = {5u << 16 | UV4_OpCompositeExtract, c->res_type, c->res_id, c->vec_id, c->comp};
+            if (!put_n(&o, ex, 5)) { free(o.w); goto clean; }
+            i += len;
+            continue;
+        }
+        if (!put_n(&o, w + i, len)) { free(o.w); goto clean; }
+        if (op == UV4_OpTypeVector && len >= 4 && w[i + 1] < bound && need_ptr[w[i + 1]]) {
+            uint32_t tp[4] = {4u << 16 | UV4_OpTypePointer, need_ptr[w[i + 1]], UV4_SCUniform, w[i + 1]};
+            if (!put_n(&o, tp, 4)) { free(o.w); goto clean; }
+        }
+        i += len;
+    }
+    o.w[3] = next_id;
+    ret = o.w;
+    if (out_nw) *out_nw = o.n;
+    if (out_rewrites) *out_rewrites = (int)n_kept;
+clean:
+    free(is_i32); free(is_bufblk); free(ptr_sc_u); free(has_c); free(vec4_elem); free(arr_elem);
+    free(st_m0); free(ptr_pt); free(ptr_to_row); free(need_ptr); free(cval); free(var_row);
+    free(def_off); free(tz_memo); free(cands); free(grps);
+    return ret;
+}
 uint32_t *vka_spv_pvr_lean(const uint32_t *w, size_t nw, unsigned rules, size_t *out_nw, int *out_rewrites) {
     if (out_nw) *out_nw = 0;
     if (out_rewrites) *out_rewrites = 0;

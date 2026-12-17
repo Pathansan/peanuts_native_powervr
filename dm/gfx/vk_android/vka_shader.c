@@ -851,6 +851,28 @@ static void pvr_lean(uint64_t key, uint32_t **words, size_t *bytes) {
     *bytes = nw * sizeof **words;
 }
 
+// Coalesces scalar 4-byte uniform buffer loads into 16-byte vec4 loads + OpCompositeExtract on PowerVR DXT-48
+// so existing pre-translated shader libraries cut dma.ld scalar fetches with zero precision/visual change.
+static void pvr_ubo_vec4(uint64_t key, uint32_t **words, size_t *bytes) {
+    if (!VKA_ENV("DM_VK_PVR_VEC4", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY)) return;
+    size_t nw = 0; int rew = 0;
+    uint32_t *out = vka_spv_pvr_ubo_vec4(*words, *bytes / sizeof **words, &nw, &rew);
+    if (!out) return;
+    static _Atomic uint64_t total_shaders, total_rew, total_saved_loads;
+    uint64_t sc = atomic_fetch_add(&total_shaders, 1) + 1;
+    atomic_fetch_add(&total_rew, (uint64_t)rew);
+    if (*bytes / sizeof **words > nw) {}
+    (void)total_saved_loads;
+    if (sc == 1 || sc == 16 || sc == 64 || sc == 256 || (sc & 511) == 0) {
+        VLOG("pvr vec4 (DM_VK_PVR_VEC4=1): %llu shaders coalesced (latest %016llx: %d scalar UBO loads -> vec4, %zu->%zu words; total %llu loads)",
+             (unsigned long long)sc, (unsigned long long)key, rew, *bytes / sizeof **words, nw,
+             (unsigned long long)atomic_load(&total_rew));
+    }
+    free(*words);
+    *words = out;
+    *bytes = nw * sizeof **words;
+}
+
 static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_t *nb) {
     if (e->stage == DMSH_VK_STAGE_FS) {   // PEANUTS(upstream-candidate): apply depth precision to existing packs and every derived pixel module.
         size_t count = 0;
@@ -865,6 +887,7 @@ static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_
     pvr_unorm_trunc(key, w, nb);
     if (e->stage == DMSH_VK_STAGE_FS) pvr_invert_frontfacing(key, w, nb);
     pvr_lean(key, w, nb);
+    pvr_ubo_vec4(key, w, nb);
     if (e->stage == DMSH_VK_STAGE_FS) pvr_relaxed_precision(key, w, nb);
 }
 // PEANUTS begin: tables of texture handles read through the texture pool (vka_spv_table_pool has the why: the translator's 32-element arrays over Hogwarts Legacy's
@@ -1346,6 +1369,7 @@ static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, con
     }
     if (no_kill) *no_kill = spv_kill_kind(w, nb / 4, (e->flags & DMSH_VK_F_ALPHA_TEST) != 0);
     if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw.c)
+    prep_words(e, key, &w, &nb);
     if (ub_sh) {
         vka_spv_ub_bound ubb[64];
         uint32_t lo = (uint32_t)vka_shader_tex_range(ub_sh) * DMSH_VK_STAGE_BINDINGS;
@@ -1353,7 +1377,6 @@ static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, con
         vka_spv_ub_bounds(w, nb / 4, lo, ubb);
         for (int ui = 0; ui < 64; ui++) { ub_sh->ub_read[ui] = ubb[ui].read_bytes; ub_sh->ub_struct[ui] = ubb[ui].struct_bytes; }
     }
-    prep_words(e, key, &w, &nb);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nb, .pCode = w};
     VkShaderModule mod = VK_NULL_HANDLE; VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
     free(w);
@@ -1615,10 +1638,6 @@ VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t sma
 // class_twin, converts them). Made on top of what the pipeline would use: the library variant, the vertex input or pixel output retype, the folded specialization constants.
 // Made once per key; VK_NULL_HANDLE when it cannot be made (logged once per shader): the caller keeps the module without it
 struct vka_texmod { struct vka_texmod *next; vka_texmod_key k; VkShaderModule mod; };
-int vka_shader_tex_range(const vka_shader *s) {
-    int st = s->e->stage;
-    return st == DMSH_VK_STAGE_TS ? DMSH_VK_STAGE_TCS : st == DMSH_VK_STAGE_MS || st == DMSH_VK_STAGE_CS ? DMSH_VK_STAGE_VS : st;
-}
 VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     vka_texmod_key k; memset(&k, 0, sizeof k); k.variant = key->variant; k.vin_u = key->vin_u; k.vin_s = key->vin_s; k.fout_u = key->fout_u; k.fout_s = key->fout_s;
     k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s;

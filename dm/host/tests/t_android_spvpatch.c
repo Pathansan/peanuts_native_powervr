@@ -1374,6 +1374,85 @@ int main(void) {
                   "vka_spv_pvr_lean kept lookalike and rewrote ftzcmp (uless=%d isub=%d le=%d negminn=%d sel=%d)", n_uless, n_isub, n_le, n_neg_minn, n_sel);
             free(out);
         }
+        // vka_spv_pvr_ubo_vec4: test constant-row + dynamic (idx >> 2, idx & 3) coalescing and single-load preservation
+        const uint32_t ubo_spv[] = {
+            0x07230203u, 0x00010300u, 0u, 45u, 0u,
+            2u << 16 | 17u, 1u,                                        // OpCapability Shader
+            3u << 16 | 14u, 0u, 1u,                                    // OpMemoryModel Logical GLSL450
+            6u << 16 | 15u, 4u, 2u, 0x6e69616du, 0u, 19u,              // OpEntryPoint Fragment %2 "main" %19
+            3u << 16 | 16u, 2u, 7u,                                    // OpExecutionMode %2 OriginUpperLeft
+            4u << 16 | 71u, 11u, 6u, 16u,                              // OpDecorate %11 ArrayStride 16
+            5u << 16 | 72u, 12u, 0u, 35u, 0u,                          // OpMemberDecorate %12 0 Offset 0
+            3u << 16 | 71u, 12u, 2u,                                   // OpDecorate %12 Block
+            4u << 16 | 71u, 17u, 34u, 0u,                              // OpDecorate %17 DescriptorSet 0
+            4u << 16 | 71u, 17u, 33u, 0u,                              // OpDecorate %17 Binding 0
+            4u << 16 | 71u, 19u, 30u, 0u,                              // OpDecorate %19 Location 0
+            2u << 16 | 19u, 3u,                                        // %3 = OpTypeVoid
+            3u << 16 | 33u, 3u, 4u,                                    // %4 = OpTypeFunction %3
+            3u << 16 | 22u, 5u, 32u,                                   // %5 = OpTypeFloat 32
+            4u << 16 | 21u, 6u, 32u, 0u,                               // %6 = OpTypeInt 32 0
+            4u << 16 | 23u, 8u, 5u, 4u,                                // %8 = OpTypeVector %5 4
+            4u << 16 | 43u, 6u, 9u, 8u,                                // %9 = OpConstant %6 8
+            4u << 16 | 43u, 6u, 10u, 0u,                               // %10 = OpConstant %6 0
+            4u << 16 | 43u, 6u, 20u, 1u,                               // %20 = OpConstant %6 1
+            4u << 16 | 43u, 6u, 21u, 2u,                               // %21 = OpConstant %6 2
+            4u << 16 | 43u, 6u, 22u, 3u,                               // %22 = OpConstant %6 3
+            4u << 16 | 28u, 11u, 8u, 9u,                               // %11 = OpTypeArray %8 %9
+            3u << 16 | 30u, 12u, 11u,                                  // %12 = OpTypeStruct %11
+            4u << 16 | 32u, 13u, 2u, 12u,                              // %13 = OpTypePointer Uniform %12
+            4u << 16 | 32u, 14u, 2u, 5u,                               // %14 = OpTypePointer Uniform %5
+            4u << 16 | 32u, 15u, 3u, 8u,                               // %15 = OpTypePointer Output %8
+            4u << 16 | 59u, 13u, 17u, 2u,                              // %17 = OpVariable %13 Uniform
+            4u << 16 | 59u, 15u, 19u, 3u,                              // %19 = OpVariable %15 Output
+            5u << 16 | 54u, 3u, 2u, 0u, 4u,                            // %2 = OpFunction %3 None %4
+            2u << 16 | 248u, 23u,                                      // OpLabel %23
+            // 1 scalar load (single in row 0): base index
+            7u << 16 | 65u, 14u, 24u, 17u, 10u, 10u, 10u,              // %24 = OpAccessChain %14 %17 %0 %0 %0
+            4u << 16 | 61u, 5u, 25u, 24u,                              // %25 = OpLoad %5 %24
+            4u << 16 | 124u, 6u, 26u, 25u,                             // %26 = OpBitcast %6 %25
+            5u << 16 | 196u, 6u, 27u, 26u, 21u,                        // %27 = OpShiftLeftLogical %6 %26 %2 (tz>=2)
+            // Dynamic pair at %27 (word 0 and 1): coalesced into 1 vec4 load
+            5u << 16 | 194u, 6u, 28u, 27u, 21u,                        // %28 = OpShiftRightLogical %6 %27 %2
+            5u << 16 | 199u, 6u, 29u, 27u, 22u,                        // %29 = OpBitwiseAnd %6 %27 %3
+            7u << 16 | 65u, 14u, 30u, 17u, 10u, 28u, 29u,              // %30 = OpAccessChain %14 %17 %0 %28 %29
+            4u << 16 | 61u, 5u, 31u, 30u,                              // %31 = OpLoad %5 %30
+            5u << 16 | 128u, 6u, 32u, 27u, 20u,                        // %32 = OpIAdd %6 %27 %1
+            5u << 16 | 194u, 6u, 33u, 32u, 21u,                        // %33 = OpShiftRightLogical %6 %32 %2
+            5u << 16 | 199u, 6u, 34u, 32u, 22u,                        // %34 = OpBitwiseAnd %6 %32 %3
+            7u << 16 | 65u, 14u, 35u, 17u, 10u, 33u, 34u,              // %35 = OpAccessChain %14 %17 %0 %33 %34
+            4u << 16 | 61u, 5u, 36u, 35u,                              // %36 = OpLoad %5 %35
+            // Constant row 1 pair (.x and .y): coalesced into 1 vec4 load
+            7u << 16 | 65u, 14u, 37u, 17u, 10u, 20u, 10u,              // %37 = OpAccessChain %14 %17 %0 %1 %0
+            4u << 16 | 61u, 5u, 38u, 37u,                              // %38 = OpLoad %5 %37
+            7u << 16 | 65u, 14u, 39u, 17u, 10u, 20u, 20u,              // %39 = OpAccessChain %14 %17 %0 %1 %1
+            4u << 16 | 61u, 5u, 40u, 39u,                              // %40 = OpLoad %5 %39
+            // Store sum of %31, %36, %38, %40
+            7u << 16 | 80u, 8u, 41u, 31u, 36u, 38u, 40u,               // %41 = OpCompositeConstruct %8 %31 %36 %38 %40
+            3u << 16 | 62u, 19u, 41u,                                  // OpStore %19 %41
+            1u << 16 | 253u,                                           // OpReturn
+            1u << 16 | 56u                                             // OpFunctionEnd
+        };
+        size_t u_nw = 0; int u_rew = 0;
+        uint32_t *u_out = vka_spv_pvr_ubo_vec4(ubo_spv, sizeof ubo_spv / 4, &u_nw, &u_rew);
+        CHECK(u_out != NULL && u_rew == 4, "vka_spv_pvr_ubo_vec4 rewrote %d loads (want 4)", u_rew);
+        if (u_out) {
+            if (val) CHECK(validate(u_out, u_nw, "pvr_ubo_vec4"), "vka_spv_pvr_ubo_vec4 valid");
+            int n_load_v4 = 0, n_load_f = 0, n_ext = 0;
+            for (size_t i = 5; i < u_nw;) {
+                uint32_t op = u_out[i] & 0xffffu, len = u_out[i] >> 16;
+                if (op == 61u && u_out[i + 1] == 8u) n_load_v4++;
+                if (op == 61u && u_out[i + 1] == 5u) n_load_f++;
+                if (op == 81u) n_ext++;
+                i += len;
+            }
+            CHECK(n_load_v4 == 2 && n_load_f == 1 && n_ext == 4,
+                  "vka_spv_pvr_ubo_vec4 (v4=%d f=%d ext=%d)", n_load_v4, n_load_f, n_ext);
+            size_t u_nw2 = 0; int u_rew2 = 0;
+            uint32_t *u_out2 = vka_spv_pvr_ubo_vec4(u_out, u_nw, &u_nw2, &u_rew2);
+            CHECK(u_out2 == NULL && u_rew2 == 0, "vka_spv_pvr_ubo_vec4 idempotent");
+            free(u_out2);
+            free(u_out);
+        }
     }
     // PEANUTS end
     printf("t_android_spvpatch: %s%s\n", g_fail ? "FAILED" : "ok", val ? "" : " (no spirv-val: structure only)");
