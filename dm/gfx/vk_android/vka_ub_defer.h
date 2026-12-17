@@ -51,7 +51,7 @@ static inline void vka_ub_reset(vka_ub_q *q) {
 
 static inline uint64_t vka_ub_blk_bits(uint64_t lo, uint64_t hi) {
     if (lo >= hi) return 0;
-    uint64_t p0 = lo >> 12, p1 = (hi - 1) >> 12;
+    uint64_t p0 = lo >> 16, p1 = (hi - 1) >> 16;
     if (p1 - p0 >= 63) return ~0ull;
     uint64_t m = 0;
     for (uint64_t p = p0; p <= p1; p++) m |= 1ull << (p & 63u);
