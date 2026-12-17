@@ -763,7 +763,7 @@ void vka_rp_bar_stats(char *b, size_t n, double frames);
 void vka_rp_dfeed_stats(char *b, size_t n, double frames);   // PEANUTS: depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics
 void vka_rp_prep_clear(const p_set_rt *rt, int has_rt); // before a clear of these targets: a pass or pending clears of other targets end
 // A clear of a bound target: everything the clear outside a pass needs (vka_clear_outside, vka_exec.c), and the value for the attachment inside one
-typedef struct { int ci; vka_img *im; VkFormat fmt; VkImageAspectFlags asp; uint32_t lv, l0, nl; VkRect2D rc; int whole; VkClearValue out, in; } vka_pclear;
+typedef struct { int ci; vka_img *im; VkFormat fmt, vfmt; VkImageAspectFlags asp; uint32_t lv, l0, nl; VkRect2D rc; int whole; VkClearValue out, in; } vka_pclear;
 void vka_clear_outside(const vka_pclear *c);         // the clear on the image, outside any pass, then a barrier
 void vka_clear_outside_batch(const vka_pclear *c, int n);   // PEANUTS: batch N independent outside clears with one shared trailing barrier
 // A clear of bound target c->ci (< 0: depth / stencil) into the render pass over those targets: an open one takes it as vkCmdClearAttachments; with none open it waits for
@@ -772,6 +772,7 @@ int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_
 int vka_rp_clear_tex(const vka_pclear *c);           // PEANUTS: defer OP_CLEAR_TEX for target-keyed LOAD_OP_CLEAR folding (0 = clear outside)
 int vka_rp_uses_img(const vka_img *im);              // PEANUTS: 1 if im is attached to the currently open render pass
 void vka_pc_flush(void);                             // PEANUTS: flush any pending deferred image clears outside any pass
+void vka_pc_flush_img(const vka_img *im);            // PEANUTS: flush PC only if it holds a pending clear on im
 void vka_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp);
 // Whether the game is a Switch 2 one (NVN2: its compute reads the group counts at c0 + DMSH_C0_DISPATCH_NVN2): dm_sdk_ounce() unless set (the replayer sets it from the capture)

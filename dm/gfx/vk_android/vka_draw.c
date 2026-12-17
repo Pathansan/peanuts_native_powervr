@@ -414,7 +414,11 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
 enum { NPC = 32 };
 static struct { int n; vka_pclear c[NPC]; } PC;
 static void pc_flush(void) { int n = PC.n; PC.n = 0; if (n) vka_clear_outside_batch(PC.c, n); }
-void vka_pc_flush(void) { if (PC.n) pc_flush(); }
+void vka_pc_flush(void) { if (PC.n) { if (R.on) { vka_tbdr_end(6); rp_end_opt(1); } pc_flush(); } }
+void vka_pc_flush_img(const vka_img *im) {
+    if (!PC.n || !im) return;
+    for (int i = 0; i < PC.n; i++) if (PC.c[i].im == im) { vka_pc_flush(); return; }
+}
 int vka_rp_uses_img(const vka_img *im) {
     if (!R.on || !im) return 0;
     for (int i = 0; i < R.nci; i++) if (R.cim[i] == im) return 1;
@@ -1086,7 +1090,8 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (c->im) {
             if (c->asp == VK_IMAGE_ASPECT_COLOR_BIT) {
                 ci = -2;
-                for (int i = 0; i < n; i++) if (s_im[i] == c->im) { ci = i; break; }
+                for (int i = 0; i < n; i++) if (s_im[i] == c->im && s_lv[i] == c->lv && s_l0[i] == c->l0) { ci = i; break; }
+                if (ci < 0) for (int i = 0; i < n; i++) if (s_im[i] == c->im) { ci = i; break; }
                 if (ci < 0 && c->ci >= 0 && c->ci < 8 && s_im[c->ci] == c->im) ci = c->ci;
             } else {
                 ci = (s_im[8] == c->im) ? -1 : -2;
@@ -1094,13 +1099,13 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         }
         if (ci == -2) { keep[nkeep++] = *c; continue; }   // clear belongs to another target not in this pass
         if (ci >= 0 && ci < 8 && R.dup_of[ci] >= 0) ci = R.dup_of[ci];   // PEANUTS: redirect clear of duplicate colour slot to its first attached slot
-        int fmt_ok = ci >= 0 ? (ci < n && (R.cf[ci] == c->fmt || (c->ci >= 0 && ci == c->ci))) : 1;
+        int fmt_ok = ci >= 0 ? (ci < n && ((c->ci >= 0 && ci == c->ci) || (c->vfmt && R.cf[ci] == c->vfmt))) : 1;
         int att = ci >= 0 ? ci < n && ca[ci].imageView && fmt_ok && s_lv[ci] == c->lv && s_l0[ci] == c->l0 && R.cnl[ci] == layers && R.cnl[ci] == c->nl
                           : s_im[8] == c->im && s_lv[8] == c->lv && s_l0[8] == c->l0 && R.dnl == layers && R.dnl == c->nl &&
                             (!(c->asp & VK_IMAGE_ASPECT_DEPTH_BIT) || dp) && (!(c->asp & VK_IMAGE_ASPECT_STENCIL_BIT) || sp);
         VkExtent2D e = ci >= 0 ? (ci < 8 ? R.cext[ci] : (VkExtent2D){0, 0}) : R.dext;
-        int whole = att && !c->rc.offset.x && !c->rc.offset.y && c->rc.extent.width == w && c->rc.extent.height == h && e.width == w && e.height == h;
-        int inarea = att && (uint32_t)c->rc.offset.x + c->rc.extent.width <= w && (uint32_t)c->rc.offset.y + c->rc.extent.height <= h;
+        int whole = att && !R.area_cut && aw == w && ah == h && !c->rc.offset.x && !c->rc.offset.y && c->rc.extent.width == w && c->rc.extent.height == h && e.width == w && e.height == h;
+        int inarea = att && (uint32_t)c->rc.offset.x + c->rc.extent.width <= aw && (uint32_t)c->rc.offset.y + c->rc.extent.height <= ah;
         if (whole && !nlate) {   // (after a late one it would come first: late too)
             if (ci >= 0) { ca[ci].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; ca[ci].clearValue = c->in; R.bc_full = 1; /* PEANUTS */ }
             else { if (c->asp & VK_IMAGE_ASPECT_DEPTH_BIT) { da.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; da.clearValue.depthStencil.depth = c->in.depthStencil.depth; }
@@ -3899,7 +3904,7 @@ static void pc_flush_if_read(const vka_dstate *d, vka_shader *const sh[VKA_NSTAG
                 if (!im) { need = 1; break; }
                 for (int k = 0; k < PC.n; k++) if (PC.c[k].im == im) { need = 1; break; }
                 if (need) break;
-            } else if (w == VKA_R_TEX_UBO || w == VKA_R_TEX_C2A || w == VKA_R_TEX_POOL || w == VKA_R_TEX_DYN || w == VKA_R_IMG_UBO || w == VKA_R_GMEM_MAP) {
+            } else if (w == VKA_R_GMEM_MAP) {
                 need = 1; break;
             }
         }
@@ -3963,13 +3968,6 @@ static int tri_covers_pt(const float px[6], const float py[6], int i0, int i1, i
     }
     return 1;
 }
-enum { VIN_FC_N = 32 };
-static struct {
-    uint64_t sh, vb0, vb1, ibuf, gw_seq, ub_seq;
-    uint32_t fmt0, off0, str0, fmt1, off1, str1, first, vc, prim;
-    int32_t bv; uint8_t itype, valid; vka_gmem_gen_t mg;
-} g_vin_fc[VIN_FC_N];
-static uint32_t g_vin_fc_next;
 static int vin_proves_fullscreen(const vka_dstate *d, const vka_shader *vs, const p_draw *dw, const p_draw_idx *di, int prim_raw) {
     if (!vs || !vs->full_vin) return 0;
     uint32_t vc = dw ? dw->count : di->count;
@@ -3988,18 +3986,6 @@ static int vin_proves_fullscreen(const vka_dstate *d, const vka_shader *vs, cons
     if (!vb0 || !vb1) return 0;
     uint32_t first = dw ? dw->first : 0; int32_t bv = di ? di->base_vertex : 0;
     uint64_t ib = di ? di->ibuf : 0; uint8_t itype = di ? (uint8_t)di->itype : 0;
-    vka_gmem_gen_t mg = vka_gmem_gen();
-    uint64_t gw_s = vka_tex_gw_seq(), ub_s = UB.q.seq;
-    for (int i = 0; i < VIN_FC_N; i++) {
-        const typeof(g_vin_fc[0]) *c = &g_vin_fc[i];
-        if (c->valid && c->sh == vs->key && c->vb0 == vb0 && c->vb1 == vb1 && c->ibuf == ib &&
-            c->fmt0 == (uint32_t)a0->fmt && c->off0 == a0->offset && c->str0 == str0 &&
-            c->fmt1 == (uint32_t)a1->fmt && c->off1 == a1->offset && c->str1 == str1 &&
-            c->first == first && c->vc == vc && c->prim == (uint32_t)prim_raw &&
-            c->bv == bv && c->itype == itype && c->gw_seq == gw_s && c->ub_seq == ub_s &&
-            vka_gmem_gen_eq(c->mg, mg))
-            return 1;
-    }
     uint32_t idx[6];
     if (dw) { for (uint32_t k = 0; k < vc; k++) idx[k] = first + k; }
     else {
@@ -4042,12 +4028,6 @@ static int vin_proves_fullscreen(const vka_dstate *d, const vka_shader *vs, cons
             if (!tri_covers_pt(px, py, a0_i, a1_i, a2_i, x, y, 1.99f) &&
                 !tri_covers_pt(px, py, b0_i, b1_i, b2_i, x, y, 1.99f)) ok = 0;
         }
-    }
-    if (ok) {
-        g_vin_fc[g_vin_fc_next++ % VIN_FC_N] = (typeof(g_vin_fc[0])){
-            vs->key, vb0, vb1, ib, gw_s, ub_s, (uint32_t)a0->fmt, a0->offset, str0,
-            (uint32_t)a1->fmt, a1->offset, str1, first, vc, (uint32_t)prim_raw, bv, itype, 1, mg
-        };
     }
     return ok;
 }
@@ -4299,7 +4279,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if ((sh[0]->full_ndc == 1 && vc == 3) ||
             (sh[0]->full_ndc == 2 && vc == 4 && (prim_raw == NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP || prim_raw == NVN_DRAW_PRIMITIVE_QUADS)))
             full_prim = 2;
-    } else if (full_prim && !R.on && g_tbdr_load_dc >= 2 && sh[0] && sh[0]->full_vin && fs && fs->no_kill &&
+    } else if (full_prim && (!R.on || !same_targets) && !d->rast_discard && g_tbdr_load_dc >= 2 && sh[0] && sh[0]->full_vin && sh[1] && sh[1]->no_kill &&
                d->poly.mode == NVN_POLYGON_MODE_FILL && d->poly.cull == NVN_FACE_NONE && !d->ms.a2c) {
         if (vin_proves_fullscreen(d, sh[0], dw, di, prim_raw)) full_prim = 2;
     }

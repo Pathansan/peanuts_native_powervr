@@ -1052,9 +1052,10 @@ static void clear_color(const p_clear_color *c) {
     VkRect2D rc; int part = scissored(im, lv, &rc);
     if (!rc.extent.width) return;
     vka_fmt fl = f; fl.srgb = 0;   // in a pass the attachment is the sRGB view: the clear colour stays linear there
-    vka_pclear pc = {c->index, im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, rc, !part, {.color = color_value(&f, c->rgba)}, {.color = color_value(&fl, c->rgba)}};
+    vka_pclear pc = {c->index, im, f.vk, f.view, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, rc, !part, {.color = color_value(&f, c->rgba)}, {.color = color_value(&fl, c->rgba)}};
     if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + (f.srgb != 0));   // PEANUTS: texture readback: a colour clear counts as a use as a colour target, as a pass does (noted with the write on the next line: vka_readback.inc)
     vka_img_written(im); g_stat_ops++;
+    vka_pc_flush_img(im);
     // PEANUTS: a channel-masked clear is drawn outside the pass (color_masked)
     uint32_t has = fmt_chan_mask(f.view);   // PEANUTS: a mask that covers every channel of the format is a whole clear
     if ((c->mask & has) != has) { vka_tbdr_op(1); vka_tbdr_end(6); vka_rp_end(); color_masked(im, f.vk, f.kind, lv, l0, nl, rc, c->mask, &pc.out.color); vka_barrier(g_cb); return; }
@@ -1203,7 +1204,7 @@ static void clear_ds(const p_clear_ds *c) {
     VkRect2D rc; int part = scissored(im, lv, &rc);
     if (!rc.extent.width) return;
     VkClearValue val = {.depthStencil = {c->depth, (uint32_t)c->stencil & 0xff}};
-    vka_pclear pc = {-1, im, im->f.vk, asp, lv, l0, nl, rc, !part, val, val};
+    vka_pclear pc = {-1, im, im->f.vk, im->f.vk, asp, lv, l0, nl, rc, !part, val, val};
     vka_tbdr_op(2);
     if (!masked && asp && clear_in_pass(&pc)) { vka_img_written(im); g_stat_ops++; return; }
     vka_tbdr_end(6); vka_rp_end();
@@ -1247,10 +1248,14 @@ static void clear_tex(const p_clear_tex *c) {
     // PEANUTS: defer whole 2D/2DArray OP_CLEAR_TEX so a following pass over the same target folds it into LOAD_OP_CLEAR (or batches outside clears)
     if (whole && !is3d && !im->f.dec && !f.dec && VKA_ENV("DM_VK_CLEAR_DEFER_TEX", 1) && VKA_ENV("DM_VK_PASS_CLEARS", 1)) {
         if (vka_rp_uses_img(im)) { vka_tbdr_end(6); vka_rp_end(); }
-        vka_pclear pc = {-2, im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, {{0, 0}, {w, h}}, 1, val, val};
+        vka_fmt fl = f; fl.srgb = 0;
+        VkClearValue val_in = val;
+        if (!c->is_uint && f.srgb) val_in.color = color_value(&fl, c->c.f);
+        vka_pclear pc = {-2, im, f.vk, f.view, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, {{0, 0}, {w, h}}, 1, val, val_in};
         if (vka_rp_clear_tex(&pc)) { vka_img_written(im); g_stat_ops++; return; }
     }
     if (vka_rp_on()) { vka_tbdr_end(6); vka_rp_end(); }
+    vka_pc_flush_img(im);
     if (whole) {
         VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, is3d ? 0 : l0, is3d ? 1 : nl}; vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
     } else clear_rect(im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, (VkRect2D){{c->r.xoffset, c->r.yoffset}, {(uint32_t)c->r.width, (uint32_t)c->r.height}}, &val);
@@ -1276,6 +1281,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     if (!c->tex) return;
     vka_img *im = to_tex ? vka_tex_get(c->tex, g_cb) : vka_tex_get_src(c->tex, g_cb);   // PEANUTS: a texture → buffer copy reads it (vka_tex_get_src)
     if (!im) return;
+    vka_pc_flush_img(im);
     if (to_tex) vka_tex_own(im, g_cb);
     // PEANUTS: DM_RES_SCALE: the buffer's texels are the texture's size, so a scaled image is made 1x first (and its shape stays 1x: vka_resscale.inc)
     if (im->rsc && !vka_tex_rs_down(im, g_cb, to_tex ? RS_WHY_B2T : RS_WHY_T2B)) { vka_rs_st.skip++; VRED_ONCE("res scale: a buffer copy with scaled texture serial %llu was left out (it could not be made 1x then)", (unsigned long long)im->serial); return; }
@@ -1439,6 +1445,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (!c->src || !c->dst) return;
     vka_img *s = vka_tex_get_src(c->src, g_cb), *d = vka_tex_get(c->dst, g_cb);   // PEANUTS: the source is read (vka_tex_get_src)
     if (!s || !d) return;
+    vka_pc_flush_img(s); vka_pc_flush_img(d);
     vka_tex_own(d, g_cb);
     // PEANUTS: the copy goes by the formats of the two textures the game named, not by their images'. A texture may be a view of an image of another format (textures of
     // two formats over one memory share an image: vka_tex.c, Learned view formats), and judged by the images a copy between two R11G11B10 textures, the second sharing an
@@ -2201,7 +2208,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (!need) {
                 switch (h.op) {
                 case OP_DRAW_TEX: case OP_CLEAR_BUF: case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B:
-                case OP_COPY_T2T: case OP_DISPATCH: case OP_DLSS: case OP_WAIT_EVENT: case OP_WAIT_SYNC:
+                case OP_COPY_T2T: case OP_DISPATCH: case OP_DLSS: case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE:
                     need = 1; break;
                 case OP_REPORT_COUNTER: {
                     uint64_t ad; memcpy(&ad, (const uint8_t *)a + 8, 8);
@@ -2230,7 +2237,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_END: case OP_BEGIN: case OP_JUMP: case OP_CALL: case OP_SIGNAL_EVENT: case OP_REPORT_COUNTER: case OP_FENCE_SYNC: case OP_RENDER_COND: case OP_RESET_COUNTER: case OP_WAIT_EVENT: case OP_WAIT_SYNC:
         case OP_SCISSOR: case OP_COPY_STRIDE: case OP_UPDATE_UB: case OP_DRAW: case OP_DRAW_IDX: break;
         case OP_SET_RT: if (g_cb && !vka_pass_keep()) { vka_tbdr_end(8); vka_rp_end(); } else if (g_cb) vka_rp_set_rt((const p_set_rt *)a); break;
-        case OP_BARRIER: if (g_cb) { int32_t bits; memcpy(&bits, a, 4); bar_kept = vka_rp_game_barrier((uint32_t)bits); if (!bar_kept && vka_rp_on()) { vka_tbdr_end(7); vka_rp_end(); } }
+        case OP_BARRIER: if (g_cb) { int32_t bits; memcpy(&bits, a, 4); bar_kept = vka_rp_game_barrier((uint32_t)bits); if (!bar_kept) { if (vka_rp_on()) { vka_tbdr_end(7); vka_rp_end(); } vka_pc_flush(); } }
                          if (__builtin_expect(V.memu, 0)) { vka_memu_bar_met(bar_kept); if (!bar_kept) g_memu_cover = 0; }   // (the batch's entries past a barrier not taken in the pass go: vka_memu_draw.inc)
                          break;
         case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: break;   // the pass is ended by the next draw over other targets, or the clear (vka_rp_clear / clear_tex)
@@ -2247,6 +2254,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_SIGNAL_EVENT: { vka_ub_sub_clear(); uint64_t val; uint32_t m, v; memcpy(&val, a, 8); memcpy(&m, (const uint8_t *)a + 8, 4); memcpy(&v, (const uint8_t *)a + 12, 4); post((pop){1, m, v, 0, val});
             vka_event_replayed((volatile uint32_t *)(uintptr_t)val, m, v); break; }
         case OP_WAIT_EVENT: case OP_WAIT_SYNC:
+            if (g_cb) vka_pc_flush();
             vka_ub_sub_clear();
             if (g_pk && !vka_wait_pass(h.op, a, p)) {
                 if (g_nxret > QS_NRET) { VRED_ONCE("a wait inside command lists nested deeper than %d: passed", QS_NRET); break; }
@@ -2292,7 +2300,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_COPY_B2T: if (g_cb) { vka_tbdr_op(4); copy_bt(a, 1); } break;
         case OP_COPY_T2B: mdx_write(); if (g_cb) { vka_tbdr_op(5); vka_rw_pre(g_cb); copy_bt(a, 0); vka_rw_point(g_cb, 't', 0, 0, 0); } break;
         case OP_COPY_T2T: if (g_cb) { vka_tbdr_op(6); copy_t2t(a); } break;
-        case OP_DLSS: if (!S.rc_skip && g_cb) dlss_eval(a); break;
+        case OP_DLSS: if (g_cb) vka_pc_flush(); if (!S.rc_skip && g_cb) dlss_eval(a); break;
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
         case OP_DRAW: rcg_settle(); if (draw_skip()) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");   // PEANUTS: draw_skip, rcg_*: DM_VK_RC_GPU
                       if (!draw_skip() && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; mdx_before_draw(p, d); memu_before_draw(p, d); vka_rp_exec_pos(p); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
@@ -2300,9 +2308,9 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_DRAW_IDX: rcg_settle(); if (draw_skip()) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");
                           if (!draw_skip() && g_cb) { p_draw_idx t; g_stat_draws++; mdx_before_draw(p, NULL); memu_before_draw(p, NULL); vka_rp_exec_pos(p); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
                           rcg_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, NULL, draw_idx_rec(a, h.size, &t)); rcg_draw_end(); vka_rp_exec_pos(NULL); oq_lost(sk); } else if (!draw_skip() && g_oq_count) g_oq_lost++; break;
-        case OP_DISPATCH: mdx_write(); rcg_settle(); if (!draw_skip() && g_cb) { rcg_draw_begin(); vka_dispatch(&S.d, a); rcg_draw_end(); } break;
+        case OP_DISPATCH: if (g_cb) vka_pc_flush(); mdx_write(); rcg_settle(); if (!draw_skip() && g_cb) { rcg_draw_begin(); vka_dispatch(&S.d, a); rcg_draw_end(); } break;
         case OP_TF_STATE: vka_tf_state(a, g_cb); break;   // PEANUTS: transform feedback's byte counts, and what was captured copied out at End / Pause (vka_tf.c); the state itself: vka_state_op above
-        case OP_DRAW_TEX: not_yet(h.op); if (!draw_skip() && g_oq_count) { g_oq_lost++; g_oqs_skip++; } break;
+        case OP_DRAW_TEX: if (g_cb) vka_pc_flush(); not_yet(h.op); if (!draw_skip() && g_oq_count) { g_oq_lost++; g_oqs_skip++; } break;
         default: break;   // state: taken by vka_state_op above
         }
         if (g_rcl) rcl_op(h.op, a);
