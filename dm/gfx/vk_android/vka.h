@@ -625,6 +625,7 @@ typedef struct vka_shader {
     uint8_t no_kill;                    // PEANUTS: FS kill kind (1=none, 2=alpha-test epilogue only, 0=shader kill; TBDR LOAD_OP_DONT_CARE)
     uint8_t full_ndc;                   // PEANUTS: VS mathematically proven to cover full [-1,1]x[-1,1] NDC for 3-vertex draw
     uint8_t reads_tex_or_mem;           // PEANUTS: stage reads textures, images, storage buffers, or gmem (TBDR barrier scoping)
+    uint32_t ub_lo, ub_read[64], ub_struct[64];   // PEANUTS: SPIR-V CBUF read/declared byte bounds per Set 0 slot in [ub_lo, ub_lo + 64)
 } vka_shader;
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
 // binding it was made for, which a pipeline key does not record: the prewarm list records the base key and the binding instead (pwrec.inst)

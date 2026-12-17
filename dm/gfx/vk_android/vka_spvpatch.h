@@ -104,4 +104,9 @@ typedef struct { size_t nwords; int lowered; char why[160]; } vka_addr64_res;
 uint32_t *vka_spv_lower_addr64(vka_addr64_res *lo, const uint32_t *spv, size_t nspv);
 // Whether every module made goes through vka_spv_lower_addr64: sw the DM_VK_I64_ADDR_LOWER value (-1 unset, 0 off, else on), has_int64 the device's shaderInt64
 static inline int vka_spv_addr64_wanted(int sw, int has_int64) { return sw < 0 ? !has_int64 : sw != 0; }
+// PEANUTS: upper bound (in bytes, 16-byte aligned) of each Set 0 Uniform block binding in [base_binding, base_binding + 64).
+// struct_bytes: declared Block size (0 if unknown / unbounded / runtime array). read_bytes: tighter accessed byte end when every
+// OpAccessChain/OpInBoundsAccessChain from that variable uses constant indices and its pointer never escapes; else struct_bytes.
+typedef struct { uint32_t struct_bytes, read_bytes; } vka_spv_ub_bound;
+int vka_spv_ub_bounds(const uint32_t *w, size_t nw, uint32_t base_binding, vka_spv_ub_bound out[64]);
 // PEANUTS end

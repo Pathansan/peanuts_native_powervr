@@ -2592,4 +2592,223 @@ done:
     if (why) { snprintf(lo->why, sizeof lo->why, "%s", why); free(o.w); lo->lowered = 0; lo->nwords = 0; return NULL; }
     return o.w;   // NULL when the module declares no Int64
 }
+
+enum { UBK_INT = 1, UBK_FLT, UBK_VEC, UBK_MAT, UBK_ARR, UBK_RARR, UBK_STR, UBK_PTR };
+enum { UBOp_TypeMatrix = 24, UBOp_TypeArray = 28, UBOp_ConstantNull = 46, UBOp_Line = 8, UBOp_NoLine = 317 };
+enum { UBDec_RowMajor = 4, UBDec_ColMajor = 5, UBDec_MatrixStride = 7 };
+
+typedef struct { uint32_t st, mem, off, mstride; uint8_t has_off, row_maj; } ub_mdec;
+
+typedef struct {
+    uint32_t bound;
+    const uint32_t *w;
+    const uint8_t *kind, *has_cval;
+    const uint32_t *ta, *tb, *cval, *arr_stride;
+    const ub_mdec *md;
+    int nmd;
+} ub_tctx;
+
+static const ub_mdec *ub_find_md(const ub_tctx *c, uint32_t st, uint32_t mem) {
+    for (int i = 0; i < c->nmd; i++) if (c->md[i].st == st && c->md[i].mem == mem) return &c->md[i];
+    return NULL;
+}
+
+static uint64_t ub_type_size(const ub_tctx *c, uint32_t id, uint32_t mstride, uint8_t row_maj, int depth) {
+    if (!id || id >= c->bound || depth > 16) return 0;
+    uint8_t k = c->kind[id];
+    if (k == UBK_INT || k == UBK_FLT) { uint32_t bits = c->ta[id]; return (bits == 8 || bits == 16 || bits == 32 || bits == 64) ? bits / 8 : 0; }
+    if (k == UBK_VEC) { uint64_t es = ub_type_size(c, c->ta[id], 0, 0, depth + 1); return es ? es * c->tb[id] : 0; }
+    if (k == UBK_MAT) {
+        if (row_maj || !mstride) return 0;
+        uint64_t cs = ub_type_size(c, c->ta[id], 0, 0, depth + 1);
+        uint32_t cols = c->tb[id];
+        if (!cs || !cols) return 0;
+        return (uint64_t)(cols - 1) * mstride + cs;
+    }
+    if (k == UBK_ARR) {
+        uint32_t lid = c->tb[id], s = c->arr_stride[id];
+        if (!s || lid >= c->bound || !c->has_cval[lid] || !c->cval[lid]) return 0;
+        uint64_t es = ub_type_size(c, c->ta[id], mstride, row_maj, depth + 1);
+        if (!es) return 0;
+        return (uint64_t)(c->cval[lid] - 1) * s + es;
+    }
+    if (k == UBK_STR) {
+        size_t si = c->ta[id];
+        uint32_t len = c->w[si] >> 16, nm = len > 2 ? len - 2 : 0;
+        if (!nm) return 0;
+        uint64_t max_end = 0;
+        for (uint32_t m = 0; m < nm; m++) {
+            const ub_mdec *md = ub_find_md(c, id, m);
+            if (!md || !md->has_off) return 0;
+            uint64_t ms = ub_type_size(c, c->w[si + 2 + m], md->mstride, md->row_maj, depth + 1);
+            if (!ms) return 0;
+            uint64_t end = (uint64_t)md->off + ms;
+            if (end > max_end) max_end = end;
+        }
+        return max_end;
+    }
+    return 0;
+}
+
+int vka_spv_ub_bounds(const uint32_t *w, size_t nw, uint32_t base_binding, vka_spv_ub_bound out[64]) {
+    memset(out, 0, 64 * sizeof *out);
+    if (!w || nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > 0x3fffff) return 0;
+    uint32_t bound = w[3];
+    size_t first_fn = nw; int n_md = 0, has_group = 0;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || len > nw - i) return 0;
+        if (op == OpFunction) { first_fn = i; break; }
+        if (op == OpMemberDecorate) n_md++;
+        else if (op == OpGroupDecorate || op == OpGroupMemberDecorate) has_group = 1;
+        i += len;
+    }
+    if (first_fn == nw || has_group) return 0;
+
+    uint8_t *kind = calloc(bound, 1), *has_cval = calloc(bound, 1), *ptr_bind = calloc(bound, 1), *ptr_rm = calloc(bound, 1);
+    uint32_t *ta = calloc(bound, 4), *tb = calloc(bound, 4), *cval = calloc(bound, 4), *arr_stride = calloc(bound, 4);
+    uint32_t *dset = calloc(bound, 4), *dbind = calloc(bound, 4), *ptr_ty = calloc(bound, 4), *ptr_ms = calloc(bound, 4);
+    uint64_t *ptr_off = calloc(bound, 8);
+    ub_mdec *md = n_md ? calloc((size_t)n_md, sizeof *md) : NULL;
+    uint32_t pos_stk[64], *pos_heap = NULL; size_t pos_cap = 64;
+    if (!kind || !has_cval || !ptr_bind || !ptr_rm || !ta || !tb || !cval || !arr_stride || !dset || !dbind || !ptr_ty || !ptr_ms || !ptr_off || (n_md && !md)) {
+        free(kind); free(has_cval); free(ptr_bind); free(ptr_rm); free(ta); free(tb); free(cval); free(arr_stride);
+        free(dset); free(dbind); free(ptr_ty); free(ptr_ms); free(ptr_off); free(md);
+        return 0;
+    }
+
+    uint32_t var_ids[64] = {0}; uint8_t var_seen[64] = {0}, esc[64] = {0};
+    uint64_t used_max[64] = {0};
+    int cur_md = 0, found = 0;
+
+    for (size_t i = 5; i < first_fn;) {
+        const uint32_t *in = w + i; uint32_t op = in[0] & 0xffff, len = in[0] >> 16;
+        if (op == OpDecorate && len >= 4 && in[1] < bound) {
+            if (in[2] == DecDescriptorSet) dset[in[1]] = in[3] + 1;
+            else if (in[2] == DecBinding) dbind[in[1]] = in[3] + 1;
+            else if (in[2] == DecArrayStride) arr_stride[in[1]] = in[3];
+        } else if (op == OpMemberDecorate && len >= 4 && in[1] < bound && md) {
+            uint32_t st = in[1], mem = in[2], dec = in[3]; int idx = -1;
+            for (int k = 0; k < cur_md; k++) if (md[k].st == st && md[k].mem == mem) { idx = k; break; }
+            if (idx < 0 && cur_md < n_md) { idx = cur_md++; md[idx].st = st; md[idx].mem = mem; }
+            if (idx >= 0) {
+                if (dec == DecOffset && len >= 5) { md[idx].off = in[4]; md[idx].has_off = 1; }
+                else if (dec == UBDec_RowMajor) md[idx].row_maj = 1;
+                else if (dec == UBDec_MatrixStride && len >= 5) md[idx].mstride = in[4];
+            }
+        } else if (op == OpTypeInt && len >= 4 && in[1] < bound) {
+            kind[in[1]] = UBK_INT; ta[in[1]] = in[2];
+        } else if (op == OpTypeFloat && len >= 3 && in[1] < bound) {
+            kind[in[1]] = UBK_FLT; ta[in[1]] = in[2];
+        } else if (op == OpTypeVector && len >= 4 && in[1] < bound) {
+            kind[in[1]] = UBK_VEC; ta[in[1]] = in[2]; tb[in[1]] = in[3];
+        } else if (op == UBOp_TypeMatrix && len >= 4 && in[1] < bound) {
+            kind[in[1]] = UBK_MAT; ta[in[1]] = in[2]; tb[in[1]] = in[3];
+        } else if (op == UBOp_TypeArray && len >= 4 && in[1] < bound) {
+            kind[in[1]] = UBK_ARR; ta[in[1]] = in[2]; tb[in[1]] = in[3];
+        } else if (op == OpTypeRuntimeArray && len >= 3 && in[1] < bound) {
+            kind[in[1]] = UBK_RARR;
+        } else if (op == OpTypeStruct && len >= 2 && in[1] < bound) {
+            kind[in[1]] = UBK_STR; ta[in[1]] = (uint32_t)i;
+        } else if (op == OpTypePointer && len >= 4 && in[1] < bound) {
+            kind[in[1]] = UBK_PTR; ta[in[1]] = in[2]; tb[in[1]] = in[3];
+        } else if (op == OpConstant && len >= 4 && in[2] < bound && in[1] < bound && kind[in[1]] == UBK_INT && ta[in[1]] == 32) {
+            has_cval[in[2]] = 1; cval[in[2]] = in[3];
+        } else if (op == UBOp_ConstantNull && len >= 3 && in[2] < bound && in[1] < bound && kind[in[1]] == UBK_INT && ta[in[1]] == 32) {
+            has_cval[in[2]] = 1; cval[in[2]] = 0;
+        } else if (op == OpVariable && len >= 4 && in[2] < bound && in[3] == SCUniform && dset[in[2]] == 1 && dbind[in[2]] >= 1) {
+            uint32_t b = dbind[in[2]] - 1;
+            if (b >= base_binding && b - base_binding < 64) {
+                uint32_t slot = b - base_binding;
+                if (var_seen[slot]) esc[slot] = 1;   // more than one variable at this binding: leave unbounded
+                else {
+                    var_seen[slot] = 1; var_ids[slot] = in[2]; found++;
+                    uint32_t pt = in[1] < bound && kind[in[1]] == UBK_PTR ? tb[in[1]] : 0;
+                    ptr_bind[in[2]] = (uint8_t)(slot + 1); ptr_ty[in[2]] = pt;
+                }
+            }
+        }
+        i += len;
+    }
+    if (!found) goto out;
+
+    ub_tctx ctx = {bound, w, kind, has_cval, ta, tb, cval, arr_stride, md, cur_md};
+    for (int s = 0; s < 64; s++) if (var_seen[s]) {
+        uint64_t sb = ptr_ty[var_ids[s]] ? ub_type_size(&ctx, ptr_ty[var_ids[s]], 0, 0, 0) : 0;
+        if (sb > 0 && sb <= 0x10000000ull && !esc[s]) out[s].struct_bytes = (uint32_t)((sb + 15ull) & ~15ull);
+        else esc[s] = 1;
+    }
+
+    for (size_t i = first_fn; i < nw;) {
+        const uint32_t *in = w + i; uint32_t op = in[0] & 0xffff, len = in[0] >> 16;
+        if (!len || len > nw - i) break;
+        if (op == UBOp_Line || op == UBOp_NoLine) { i += len; continue; }
+        uint32_t *pos = pos_stk;
+        if (len > pos_cap) {
+            uint32_t *np_h = realloc(pos_heap, (size_t)len * 4);
+            if (!np_h) { for (int s = 0; s < 64; s++) esc[s] = 1; break; }
+            pos_heap = np_h; pos_cap = len;
+        }
+        if (len > 64) pos = pos_heap;
+        size_t np = 0, res = 0, rtype = 0;
+        vka_spv_ids(in, len, pos, &np, &res, &rtype);
+
+        if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && in[3] < bound && ptr_bind[in[3]]) {
+            uint8_t b1 = ptr_bind[in[3]], s = b1 - 1;
+            for (size_t k = 0; k < np; k++) if (pos[k] != 3 && in[pos[k]] < bound && ptr_bind[in[pos[k]]]) esc[ptr_bind[in[pos[k]]] - 1] = 1;
+            if (!esc[s]) {
+                uint32_t cur_t = ptr_ty[in[3]], cur_ms = ptr_ms[in[3]]; uint64_t cur_o = ptr_off[in[3]]; uint8_t cur_rm = ptr_rm[in[3]];
+                for (uint32_t k = 4; k < len; k++) {
+                    uint32_t idx_id = in[k];
+                    if (idx_id >= bound || !has_cval[idx_id]) { esc[s] = 1; break; }
+                    uint32_t idx = cval[idx_id];
+                    uint8_t tk = cur_t < bound ? kind[cur_t] : 0;
+                    if (tk == UBK_STR) {
+                        size_t si = ta[cur_t]; uint32_t nm = (w[si] >> 16) > 2 ? (w[si] >> 16) - 2 : 0;
+                        const ub_mdec *m = idx < nm ? ub_find_md(&ctx, cur_t, idx) : NULL;
+                        if (!m || !m->has_off) { esc[s] = 1; break; }
+                        cur_o += m->off; cur_rm = m->row_maj; cur_ms = m->mstride; cur_t = w[si + 2 + idx];
+                    } else if (tk == UBK_ARR) {
+                        uint32_t lid = tb[cur_t], st = arr_stride[cur_t];
+                        if (!st || lid >= bound || !has_cval[lid] || idx >= cval[lid]) { esc[s] = 1; break; }
+                        cur_o += (uint64_t)idx * st; cur_t = ta[cur_t];
+                    } else if (tk == UBK_VEC) {
+                        uint64_t es = ub_type_size(&ctx, ta[cur_t], 0, 0, 0);
+                        if (!es || idx >= tb[cur_t]) { esc[s] = 1; break; }
+                        cur_o += (uint64_t)idx * es; cur_t = ta[cur_t]; cur_rm = 0; cur_ms = 0;
+                    } else if (tk == UBK_MAT) {
+                        if (cur_rm || !cur_ms || idx >= tb[cur_t]) { esc[s] = 1; break; }
+                        cur_o += (uint64_t)idx * cur_ms; cur_t = ta[cur_t];
+                    } else { esc[s] = 1; break; }
+                }
+                if (!esc[s] && res && in[res] < bound) {
+                    ptr_bind[in[res]] = b1; ptr_ty[in[res]] = cur_t; ptr_off[in[res]] = cur_o; ptr_rm[in[res]] = cur_rm; ptr_ms[in[res]] = cur_ms;
+                }
+            }
+        } else if (op == OpLoad && len >= 4 && in[3] < bound && ptr_bind[in[3]]) {
+            uint8_t s = ptr_bind[in[3]] - 1;
+            for (size_t k = 0; k < np; k++) if (pos[k] != 3 && in[pos[k]] < bound && ptr_bind[in[pos[k]]]) esc[ptr_bind[in[pos[k]]] - 1] = 1;
+            if (!esc[s]) {
+                uint64_t lsz = ub_type_size(&ctx, ptr_ty[in[3]], ptr_ms[in[3]], ptr_rm[in[3]], 0);
+                if (!lsz) esc[s] = 1;
+                else if (ptr_off[in[3]] + lsz > used_max[s]) used_max[s] = ptr_off[in[3]] + lsz;
+            }
+        } else {
+            for (size_t k = 0; k < np; k++) if (in[pos[k]] < bound && ptr_bind[in[pos[k]]]) esc[ptr_bind[in[pos[k]]] - 1] = 1;
+        }
+        i += len;
+    }
+
+    for (int s = 0; s < 64; s++) if (var_seen[s] && out[s].struct_bytes) {
+        if (!esc[s]) {
+            uint64_t rb = used_max[s] ? ((used_max[s] + 15ull) & ~15ull) : 16ull;
+            if (rb > out[s].struct_bytes) rb = out[s].struct_bytes;
+            out[s].read_bytes = (uint32_t)rb;
+        } else out[s].read_bytes = out[s].struct_bytes;
+    }
+out:
+    free(pos_heap); free(kind); free(has_cval); free(ptr_bind); free(ptr_rm); free(ta); free(tb); free(cval); free(arr_stride);
+    free(dset); free(dbind); free(ptr_ty); free(ptr_ms); free(ptr_off); free(md);
+    return found;
+}
 // PEANUTS end

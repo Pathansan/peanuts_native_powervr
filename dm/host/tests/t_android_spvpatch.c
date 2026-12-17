@@ -1233,6 +1233,57 @@ int main(void) {
             printf("t_android_spvpatch: %d modules with Int64 in %s: %d rewritten (%d conversions), %d refused, %d invalid\n", with, idir, done, conv, refused, bad);
         }
     }
+    // PEANUTS: vka_spv_ub_bounds unit check
+    {
+        static const uint32_t ub_spv[] = {
+            0x07230203u, 0x00010000u, 0u, 26u, 0u,
+            2u << 16 | 17u, 1u,                                       // OpCapability Shader
+            3u << 16 | 14u, 0u, 1u,                                   // OpMemoryModel Logical GLSL450
+            4u << 16 | 15u, 0u, 19u, 0x0000006du,                     // OpEntryPoint Vertex %19 "m"
+            4u << 16 | 71u, 10u, 6u, 16u,                             // OpDecorate %10 ArrayStride 16
+            3u << 16 | 71u, 11u, 2u,                                  // OpDecorate %11 Block
+            5u << 16 | 72u, 11u, 0u, 35u, 0u,                         // OpMemberDecorate %11 0 Offset 0
+            4u << 16 | 71u, 13u, 6u, 16u,                             // OpDecorate %13 ArrayStride 16
+            3u << 16 | 71u, 14u, 2u,                                  // OpDecorate %14 Block
+            5u << 16 | 72u, 14u, 0u, 35u, 0u,                         // OpMemberDecorate %14 0 Offset 0
+            4u << 16 | 71u, 17u, 34u, 0u,                             // OpDecorate %17 DescriptorSet 0
+            4u << 16 | 71u, 17u, 33u, 64u,                            // OpDecorate %17 Binding 64
+            4u << 16 | 71u, 18u, 34u, 0u,                             // OpDecorate %18 DescriptorSet 0
+            4u << 16 | 71u, 18u, 33u, 65u,                            // OpDecorate %18 Binding 65
+            2u << 16 | 19u, 1u,                                       // OpTypeVoid %1
+            3u << 16 | 33u, 2u, 1u,                                   // OpTypeFunction %2 %1
+            3u << 16 | 22u, 3u, 32u,                                  // OpTypeFloat %3 32
+            4u << 16 | 23u, 4u, 3u, 4u,                               // OpTypeVector %4 %3 4
+            4u << 16 | 21u, 5u, 32u, 0u,                              // OpTypeInt %5 32 0
+            4u << 16 | 43u, 5u, 6u, 4096u,                            // OpConstant %5 %6 4096
+            4u << 16 | 43u, 5u, 7u, 16u,                              // OpConstant %5 %7 16
+            4u << 16 | 43u, 5u, 8u, 0u,                               // OpConstant %5 %8 0
+            4u << 16 | 43u, 5u, 9u, 1u,                               // OpConstant %5 %9 1
+            4u << 16 | 28u, 10u, 4u, 6u,                              // OpTypeArray %10 %4 %6
+            3u << 16 | 30u, 11u, 10u,                                 // OpTypeStruct %11 %10
+            4u << 16 | 32u, 12u, 2u, 11u,                             // OpTypePointer %12 Uniform %11
+            4u << 16 | 28u, 13u, 4u, 7u,                              // OpTypeArray %13 %4 %7
+            3u << 16 | 30u, 14u, 13u,                                 // OpTypeStruct %14 %13
+            4u << 16 | 32u, 15u, 2u, 14u,                             // OpTypePointer %15 Uniform %14
+            4u << 16 | 32u, 16u, 2u, 4u,                              // OpTypePointer %16 Uniform %4
+            4u << 16 | 59u, 12u, 17u, 2u,                             // OpVariable %12 %17 Uniform
+            4u << 16 | 59u, 15u, 18u, 2u,                             // OpVariable %15 %18 Uniform
+            5u << 16 | 54u, 1u, 19u, 0u, 2u,                          // OpFunction %1 %19 None %2
+            2u << 16 | 248u, 20u,                                     // OpLabel %20
+            6u << 16 | 65u, 16u, 21u, 17u, 8u, 9u,                    // OpAccessChain %16 %21 %17 %8 %9 (offset 16..32)
+            4u << 16 | 61u, 4u, 22u, 21u,                             // OpLoad %4 %22 %21
+            3u << 16 | 1u, 5u, 23u,                                   // OpUndef %5 %23
+            6u << 16 | 65u, 16u, 24u, 18u, 8u, 23u,                   // OpAccessChain %16 %24 %18 %8 %23 (dynamic)
+            4u << 16 | 61u, 4u, 25u, 24u,                             // OpLoad %4 %25 %24
+            1u << 16 | 253u,                                          // OpReturn
+            1u << 16 | 56u,                                           // OpFunctionEnd
+        };
+        vka_spv_ub_bound ub[64];
+        int n = vka_spv_ub_bounds(ub_spv, sizeof ub_spv / 4, 64u, ub);
+        CHECK(n == 2, "ub_bounds found 2 uniform bindings (got %d)", n);
+        CHECK(ub[0].struct_bytes == 65536u && ub[0].read_bytes == 32u, "static UBO access shrunk to 32 bytes (struct=%u read=%u)", ub[0].struct_bytes, ub[0].read_bytes);
+        CHECK(ub[1].struct_bytes == 256u && ub[1].read_bytes == 256u, "dynamic UBO access falls back to struct size 256 (struct=%u read=%u)", ub[1].struct_bytes, ub[1].read_bytes);
+    }
     // PEANUTS end
     printf("t_android_spvpatch: %s%s\n", g_fail ? "FAILED" : "ok", val ? "" : " (no spirv-val: structure only)");
     return g_fail != 0;
