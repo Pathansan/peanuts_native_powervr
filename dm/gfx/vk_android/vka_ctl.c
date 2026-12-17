@@ -90,7 +90,7 @@ static const char *const g_live[] = {"DM_VK_TABLE_PREMAKE", /* PEANUTS: a table'
                                      "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
                                      "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER",
                                      "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_CRT", "DM_VK_CRT_LINES", /* PEANUTS: the CRT filter (vka_present.c crt_copy) */
-                                     "DM_VK_PRESENT_SGSR", "DM_VK_PSO_STEAL", "DM_VK_UB_SPV_BOUND", "DM_VK_UB_SUB_CACHE", "DM_VK_WRITE_MEMO", /* PEANUTS: SGSR 1, PSO queue steal, SPIR-V UBO bound, submission UBO cache, descriptor write memo */ NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth)
+                                     "DM_VK_PRESENT_SGSR", "DM_VK_PSO_STEAL", "DM_VK_UB_SPV_BOUND", "DM_VK_UB_SUB_CACHE", "DM_VK_WRITE_MEMO", "DM_VK_UB_DEFER_PERSIST", "DM_VK_CLEAR_DEFER_TEX", /* PEANUTS: SGSR 1, PSO queue steal, SPIR-V UBO bound, submission UBO cache, descriptor write memo, persistent deferred UBs, deferred OP_CLEAR_TEX */ NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth)
 static int in(const char *const *t, const char *k) { for (; *t; t++) if (!strcmp(*t, k)) return 1; return 0; }
 
 void dm_gfx_ctl_env(const char *key, const char *val) {   // the control thread

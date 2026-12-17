@@ -1359,6 +1359,184 @@ static uint8_t vs_proves_fullscreen(const uint32_t *w, size_t nw) {
     }
     return 0;
 }
+// PEANUTS: detect vertex shaders whose gl_Position.{x,y,w} is a pure affine transform of vertex input attribute(s)
+// (e.g. BOTW fullscreen quad/tri draws with pos = vec4(in_attr.xy * 2.0, z, 1.0)) so draw-time vertex inspection
+// can prove full [-1,1]x[-1,1] NDC coverage for LOAD_OP_DONT_CARE.
+static void vs_proves_vin_fullscreen(const uint32_t *w, size_t nw, vka_shader *s) {
+    if (nw < 5 || w[0] != 0x07230203u) return;
+    uint32_t bound = w[3];
+    if (!bound || bound > (1u << 16)) return;
+    uint32_t f32_ty = 0, v4f_ty = 0, pv_type = 0, pv_var = 0, pos_var = 0;
+    uint8_t *kind = calloc(bound, 1);
+    uint8_t *loc = calloc(bound, 1), *comp = calloc(bound, 1);
+    float *sc_f = calloc(bound, sizeof(float)), *bi_f = calloc(bound, sizeof(float));
+    uint32_t *val = calloc((size_t)bound * 4u, sizeof *val);
+    if (!kind || !loc || !comp || !sc_f || !bi_f || !val) {
+        free(kind); free(loc); free(comp); free(sc_f); free(bi_f); free(val); return;
+    }
+    enum { K_UNK = 0, K_CONST = 1, K_AFF = 2, K_VEC = 3, K_IN_VAR = 4, K_IN_PTR = 5, K_POS_PTR = 6, K_FN_PTR = 7, K_POS_VEC = 8 };
+    size_t fn_start = nw, fn_end = nw;
+    for (size_t i = 5; i < nw;) {
+        uint32_t wc = w[i] >> 16, op = w[i] & 0xffffu;
+        if (!wc || i + wc > nw) break;
+        if (op == 22u && wc == 3u && w[i + 2] == 32u) f32_ty = w[i + 1];
+        else if (op == 23u && wc == 4u && w[i + 2] == f32_ty && w[i + 3] == 4u) v4f_ty = w[i + 1];
+        else if (op == 71u && wc >= 4u && w[i + 1] < bound) {
+            if (w[i + 2] == 11u && w[i + 3] == 0u) pos_var = w[i + 1];
+            else if (w[i + 2] == 30u && w[i + 3] < 16u) { kind[w[i + 1]] = K_IN_VAR; loc[w[i + 1]] = (uint8_t)w[i + 3]; }
+        } else if (op == 72u && wc >= 5u && w[i + 2] == 0u && w[i + 3] == 11u && w[i + 4] == 0u) pv_type = w[i + 1];
+        else if (op == 43u && wc == 4u && w[i + 2] < bound) { kind[w[i + 2]] = K_CONST; val[w[i + 2] * 4] = w[i + 3]; }
+        else if (op == 44u && wc == 7u && w[i + 2] < bound) {
+            kind[w[i + 2]] = K_VEC;
+            for (int k = 0; k < 4; k++) val[w[i + 2] * 4 + k] = w[i + 3 + k];
+        } else if (op == 54u) { fn_start = i; break; }
+        i += wc;
+    }
+    if (!pv_var && pv_type) {
+        uint32_t ptr_struct = 0;
+        for (size_t i = 5; i < fn_start;) {
+            uint32_t wc = w[i] >> 16, op = w[i] & 0xffffu;
+            if (!wc) break;
+            if (op == 32u && wc == 4u && w[i + 2] == 3u && w[i + 3] == pv_type) ptr_struct = w[i + 1];
+            else if (op == 59u && wc >= 4u && w[i + 3] == 3u && w[i + 1] == ptr_struct) pv_var = w[i + 2];
+            i += wc;
+        }
+    }
+    if (!pv_var) pv_var = pos_var;
+    for (size_t pc = fn_start; pc < nw;) {
+        uint32_t wc = w[pc] >> 16, op = w[pc] & 0xffffu;
+        if (!wc || pc + wc > nw) break;
+        if (op == 56u) { fn_end = pc; break; }
+        pc += wc;
+    }
+    if (fn_start < fn_end && f32_ty && pv_var && pv_var < bound) {
+        for (size_t i = 5; i < fn_start;) {
+            uint32_t wc = w[i] >> 16, op = w[i] & 0xffffu;
+            if (!wc) break;
+            if (op == 59u && wc >= 4u && w[i + 3] == 1u && w[i + 2] < bound && kind[w[i + 2]] != K_IN_VAR)
+                kind[w[i + 2]] = K_UNK;
+            i += wc;
+        }
+        kind[pv_var] = K_POS_PTR; val[pv_var * 4] = 4u;
+        uint8_t pos_k[4] = {0}; uint8_t pos_l[4] = {0}; uint8_t pos_c[4] = {0};
+        float pos_s[4] = {0}, pos_b[4] = {0}; uint32_t pos_u[4] = {0};
+        enum { MAX_FN_VARS = 64 };
+        uint8_t fn_k[MAX_FN_VARS] = {0}, fn_l[MAX_FN_VARS] = {0}, fn_c[MAX_FN_VARS] = {0};
+        float fn_s[MAX_FN_VARS] = {0}, fn_b[MAX_FN_VARS] = {0}; uint32_t fn_u[MAX_FN_VARS] = {0};
+        uint32_t n_fn = 0;
+        for (size_t pc = fn_start; pc < fn_end;) {
+            uint32_t wc = w[pc] >> 16, op = w[pc] & 0xffffu;
+            if (!wc || pc + wc > nw) break;
+            if (op == 59u && wc >= 4u && w[pc + 3] == 7u && w[pc + 2] < bound && n_fn < MAX_FN_VARS) {
+                kind[w[pc + 2]] = K_FN_PTR; val[w[pc + 2] * 4] = n_fn++;
+            } else if (op == 65u && wc >= 5u && w[pc + 2] < bound && w[pc + 3] < bound) { // OpAccessChain
+                uint32_t rid = w[pc + 2], base = w[pc + 3];
+                if (kind[base] == K_IN_VAR && w[pc + 4] < bound && kind[w[pc + 4]] == K_CONST && val[w[pc + 4] * 4] < 4u) {
+                    kind[rid] = K_IN_PTR; loc[rid] = loc[base]; comp[rid] = (uint8_t)val[w[pc + 4] * 4];
+                } else if (kind[base] == K_POS_PTR && val[base * 4] == 4u && w[pc + 4] < bound && kind[w[pc + 4]] == K_CONST) {
+                    uint32_t m0 = val[w[pc + 4] * 4];
+                    if (m0 == 0u) {
+                        if (wc == 5u) { kind[rid] = K_POS_PTR; val[rid * 4] = 4u; }
+                        else if (wc >= 6u && w[pc + 5] < bound && kind[w[pc + 5]] == K_CONST && val[w[pc + 5] * 4] < 4u) {
+                            kind[rid] = K_POS_PTR; val[rid * 4] = val[w[pc + 5] * 4];
+                        }
+                    }
+                }
+            } else if (op == 61u && wc >= 4u && w[pc + 2] < bound && w[pc + 3] < bound) { // OpLoad
+                uint32_t rid = w[pc + 2], p = w[pc + 3];
+                if (kind[p] == K_IN_PTR) {
+                    kind[rid] = K_AFF; loc[rid] = loc[p]; comp[rid] = comp[p]; sc_f[rid] = 1.0f; bi_f[rid] = 0.0f;
+                } else if (kind[p] == K_FN_PTR) {
+                    uint32_t sl = val[p * 4];
+                    kind[rid] = fn_k[sl]; loc[rid] = fn_l[sl]; comp[rid] = fn_c[sl];
+                    sc_f[rid] = fn_s[sl]; bi_f[rid] = fn_b[sl]; val[rid * 4] = fn_u[sl];
+                } else if (kind[p] == K_POS_PTR && val[p * 4] == 4u) {
+                    kind[rid] = K_POS_VEC;
+                }
+            } else if (op == 62u && wc >= 3u && w[pc + 1] < bound && w[pc + 2] < bound) { // OpStore
+                uint32_t p = w[pc + 1], v = w[pc + 2];
+                if (kind[p] == K_FN_PTR) {
+                    uint32_t sl = val[p * 4];
+                    fn_k[sl] = kind[v]; fn_l[sl] = loc[v]; fn_c[sl] = comp[v];
+                    fn_s[sl] = sc_f[v]; fn_b[sl] = bi_f[v]; fn_u[sl] = val[v * 4];
+                } else if (kind[p] == K_POS_PTR) {
+                    uint32_t c = val[p * 4];
+                    if (c < 4u) {
+                        pos_k[c] = kind[v]; pos_l[c] = loc[v]; pos_c[c] = comp[v];
+                        pos_s[c] = sc_f[v]; pos_b[c] = bi_f[v]; pos_u[c] = val[v * 4];
+                    } else if (c == 4u && kind[v] == K_POS_VEC) {
+                        // z-only depth epilogue store preserves pos_k[0], pos_k[1], pos_k[3]
+                    } else if (c == 4u && kind[v] == K_VEC) {
+                        for (int k = 0; k < 4; k++) {
+                            uint32_t el = val[v * 4 + k];
+                            if (el < bound) {
+                                pos_k[k] = kind[el]; pos_l[k] = loc[el]; pos_c[k] = comp[el];
+                                pos_s[k] = sc_f[el]; pos_b[k] = bi_f[el]; pos_u[k] = val[el * 4];
+                            } else pos_k[k] = K_UNK;
+                        }
+                    } else if (c == 4u) {
+                        for (int k = 0; k < 4; k++) pos_k[k] = K_UNK;
+                    }
+                }
+            } else if (op == 249u || op == 250u) {
+                for (int k = 0; k < 4; k++) pos_k[k] = K_UNK;
+                break;
+            } else if (wc >= 4u && w[pc + 2] < bound) {
+                uint32_t ty = w[pc + 1], rid = w[pc + 2];
+                if (op == 83u && wc == 4u && w[pc + 3] < bound) { // OpCopyObject
+                    uint32_t s1 = w[pc + 3];
+                    kind[rid] = kind[s1]; loc[rid] = loc[s1]; comp[rid] = comp[s1];
+                    sc_f[rid] = sc_f[s1]; bi_f[rid] = bi_f[s1];
+                    for (int k = 0; k < 4; k++) val[rid * 4 + k] = val[s1 * 4 + k];
+                } else if (op == 82u && wc == 6u && w[pc + 4] < bound && w[pc + 5] == 2u) { // OpCompositeInsert .z (idx=2) into K_POS_VEC
+                    if (kind[w[pc + 4]] == K_POS_VEC) kind[rid] = K_POS_VEC;
+                } else if (op == 169u && wc == 6u && ty == v4f_ty && w[pc + 4] < bound && w[pc + 5] < bound) { // OpSelect vec4
+                    if (kind[w[pc + 4]] == K_POS_VEC && kind[w[pc + 5]] == K_POS_VEC) kind[rid] = K_POS_VEC;
+                } else if (op == 80u && wc == 7u && ty == v4f_ty) { // OpCompositeConstruct vec4
+                    kind[rid] = K_VEC;
+                    for (int k = 0; k < 4; k++) val[rid * 4 + k] = w[pc + 3 + k];
+                } else if (ty == f32_ty && op == 148u && wc == 4u && w[pc + 3] < bound) { // OpFNegate
+                    uint32_t a = w[pc + 3];
+                    if (kind[a] == K_AFF) { kind[rid] = K_AFF; loc[rid] = loc[a]; comp[rid] = comp[a]; sc_f[rid] = -sc_f[a]; bi_f[rid] = -bi_f[a]; }
+                    else if (kind[a] == K_CONST) { float f; memcpy(&f, &val[a * 4], 4); f = -f; kind[rid] = K_CONST; memcpy(&val[rid * 4], &f, 4); }
+                } else if (ty == f32_ty && (op == 129u || op == 131u || op == 133u) && wc == 5u &&
+                           w[pc + 3] < bound && w[pc + 4] < bound) { // OpFAdd / OpFSub / OpFMul
+                    uint32_t a = w[pc + 3], b = w[pc + 4];
+                    if (kind[a] == K_CONST && kind[b] == K_CONST) {
+                        float fa, fb, r; memcpy(&fa, &val[a * 4], 4); memcpy(&fb, &val[b * 4], 4);
+                        r = op == 129u ? fa + fb : op == 131u ? fa - fb : fa * fb;
+                        kind[rid] = K_CONST; memcpy(&val[rid * 4], &r, 4);
+                    } else if ((op == 129u || op == 133u) && (kind[a] == K_CONST || kind[b] == K_CONST)) {
+                        uint32_t c_id = kind[a] == K_CONST ? a : b, v_id = kind[a] == K_CONST ? b : a;
+                        if (kind[v_id] == K_AFF) {
+                            float k; memcpy(&k, &val[c_id * 4], 4);
+                            kind[rid] = K_AFF; loc[rid] = loc[v_id]; comp[rid] = comp[v_id];
+                            if (op == 133u) { sc_f[rid] = sc_f[v_id] * k; bi_f[rid] = bi_f[v_id] * k; }
+                            else { sc_f[rid] = sc_f[v_id]; bi_f[rid] = bi_f[v_id] + k; }
+                        }
+                    } else if (op == 131u && kind[a] == K_AFF && kind[b] == K_CONST) {
+                        float k; memcpy(&k, &val[b * 4], 4);
+                        kind[rid] = K_AFF; loc[rid] = loc[a]; comp[rid] = comp[a]; sc_f[rid] = sc_f[a]; bi_f[rid] = bi_f[a] - k;
+                    }
+                }
+            }
+            pc += wc;
+        }
+        if (pos_k[0] == K_AFF && pos_k[1] == K_AFF && pos_k[3] == K_CONST && pos_l[0] < 16 && pos_l[1] < 16 && pos_c[0] < 4 && pos_c[1] < 4) {
+            float ww; memcpy(&ww, &pos_u[3], 4);
+            if (ww > 0.0f && (pos_u[3] & 0x7f800000u) != 0x7f800000u && pos_s[0] != 0.0f && pos_s[1] != 0.0f) {
+                s->full_vin = 1;
+                s->full_loc[0] = pos_l[0]; s->full_loc[1] = pos_l[1];
+                s->full_comp[0] = pos_c[0]; s->full_comp[1] = pos_c[1];
+                s->full_sx[0] = pos_s[0]; s->full_sx[1] = pos_s[1];
+                s->full_bx[0] = pos_b[0]; s->full_bx[1] = pos_b[1];
+                s->full_ww = ww;
+            }
+        }
+    }
+    free(kind); free(loc); free(comp); free(sc_f); free(bi_f); free(val);
+}
+
 static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, uint8_t *no_kill, vka_shader *ub_sh, int variant) {
     size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
     if (!w) { *why = err; return VK_NULL_HANDLE; }
@@ -1719,9 +1897,13 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
         memset(s->fcomp, 0xf, sizeof s->fcomp);
         if (m && V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) {}   // drawn through compute: its converted modules are made at its first draw (vka_memu.c)
         else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, e->stage == DMSH_VK_STAGE_FS ? &s->no_kill : NULL, s, DMSH_VK_MOD_BASE); // PEANUTS (PR #164)
-        if (e->stage == DMSH_VK_STAGE_VS && !e->vin_mask) {
+        if (e->stage == DMSH_VK_STAGE_VS && (!e->vin_mask || V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY)) {
             size_t vnb = 0; char e4[96]; uint32_t *vw = vka_shlib_spirv(L, m, &vnb, e4, sizeof e4);
-            if (vw) { s->full_ndc = vs_proves_fullscreen(vw, vnb / 4); free(vw); }
+            if (vw) {
+                if (!e->vin_mask) s->full_ndc = vs_proves_fullscreen(vw, vnb / 4);
+                if (!s->full_ndc) vs_proves_vin_fullscreen(vw, vnb / 4, s);
+                free(vw);
+            }
         }
         if (m && !why && vka_rs_on() && s->mods[DMSH_VK_MOD_BASE]) rs_scan(s, L, s->e, m);   // PEANUTS: DM_RES_SCALE: its use of the translator's scale code (above)
         // PEANUTS: the formats its shader images declare (vka_imgdecl.h), when it has any. Not on Qualcomm's driver (512.676, Adreno 740): an R32_UINT / R32G32_UINT view

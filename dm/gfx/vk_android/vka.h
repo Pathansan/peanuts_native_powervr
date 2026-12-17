@@ -563,6 +563,7 @@ uint32_t vka_tex_fb_loop_take(void);   // PEANUTS: the attachment aspects (VkIma
 void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n);   // the open pass's attachments and their levels (n 0: none), for vka_tex_id_view
 int vka_tex_id_in_pass(int id);   // texture ID id's image is an attachment of the open pass (1 = colour, 2 = depth / stencil, 0 = neither)
 int vka_tex_id_in_pass_rec(int id, uint8_t dim);
+vka_img *vka_tex_im_by_id_rec(int id, uint8_t dim);   // PEANUTS: lock-free vmemo lookup for PC clear hazard check (NULL = miss)
 int vka_tex_id_target(int id);                      // the NVN target texture ID id stands for (its view's), -1 = not registered
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format);   // a buffer texture: its storage's guest address, elements and NVN format; 0 = not one
 int vka_tex_id_is_buffer(int id);                   // texture ID id was registered as a buffer texture (no lock)
@@ -624,6 +625,9 @@ typedef struct vka_shader {
     uint8_t rs_fetch;                   // PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on
     uint8_t no_kill;                    // PEANUTS: FS kill kind (1=none, 2=alpha-test epilogue only, 0=shader kill; TBDR LOAD_OP_DONT_CARE)
     uint8_t full_ndc;                   // PEANUTS: VS mathematically proven to cover full [-1,1]x[-1,1] NDC for 3-vertex draw
+    uint8_t full_vin;                   // PEANUTS: VS gl_Position.{x,y,w} is affine in vertex input attributes full_loc[0..1].full_comp[0..1]
+    uint8_t full_loc[2], full_comp[2];  // PEANUTS: vertex attribute location & component for NDC X and Y
+    float full_sx[2], full_bx[2], full_ww;   // PEANUTS: gl_Position.x = attr0*sx[0]+bx[0], .y = attr1*sx[1]+bx[1], .w = full_ww
     uint8_t reads_tex_or_mem;           // PEANUTS: stage reads textures, images, storage buffers, or gmem (TBDR barrier scoping)
     uint32_t ub_lo, ub_read[64], ub_struct[64];   // PEANUTS: SPIR-V CBUF read/declared byte bounds per Set 0 slot in [ub_lo, ub_lo + 64)
 } vka_shader;
@@ -741,6 +745,8 @@ void vka_rp_set_rt(const p_set_rt *rt);              // OP_SET_RT while a pass s
 extern int vka_ub_outside_pend;
 int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data);   // OP_UPDATE_UB while a pass is open (PEANUTS: or outside with DM_VK_UB_DEFER_OUTSIDE): 1 = kept for the pass's UBOs and flushed at vka_rp_end / vka_ub_flush
 void vka_ub_flush(void);   // PEANUTS: flush deferred inline uniform updates when no pass is open
+int vka_ub_defer_persist_on(void);   // PEANUTS: DM_VK_UB_DEFER_PERSIST (live, default 1): keep UB.q deferred across passes
+int vka_ub_overlaps_pend(uint64_t addr, uint64_t size);   // PEANUTS: 1 if pending UB.q overlaps [addr, addr + size)
 void vka_ub_sub_clear(void);   // PEANUTS: invalidate submission-scoped UBO shadow cache (sync/commit boundary)
 void vka_ub_sub_touch(uint64_t dst, uint64_t n);   // PEANUTS: invalidate overlapping entries on un-deferred OP_UPDATE_UB
 int vka_rp_open_for(const p_set_rt *rt, int has_rt);   // a pass is open over these targets
@@ -759,9 +765,13 @@ void vka_rp_prep_clear(const p_set_rt *rt, int has_rt); // before a clear of the
 // A clear of a bound target: everything the clear outside a pass needs (vka_clear_outside, vka_exec.c), and the value for the attachment inside one
 typedef struct { int ci; vka_img *im; VkFormat fmt; VkImageAspectFlags asp; uint32_t lv, l0, nl; VkRect2D rc; int whole; VkClearValue out, in; } vka_pclear;
 void vka_clear_outside(const vka_pclear *c);         // the clear on the image, outside any pass, then a barrier
+void vka_clear_outside_batch(const vka_pclear *c, int n);   // PEANUTS: batch N independent outside clears with one shared trailing barrier
 // A clear of bound target c->ci (< 0: depth / stencil) into the render pass over those targets: an open one takes it as vkCmdClearAttachments; with none open it waits for
 // the next draw's pass (loadOp CLEAR), or is done outside when anything else comes first (vka_rp_end). 0 = not taken: the caller ends the pass and clears outside
 int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_pclear *c);
+int vka_rp_clear_tex(const vka_pclear *c);           // PEANUTS: defer OP_CLEAR_TEX for target-keyed LOAD_OP_CLEAR folding (0 = clear outside)
+int vka_rp_uses_img(const vka_img *im);              // PEANUTS: 1 if im is attached to the currently open render pass
+void vka_pc_flush(void);                             // PEANUTS: flush any pending deferred image clears outside any pass
 void vka_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp);
 // Whether the game is a Switch 2 one (NVN2: its compute reads the group counts at c0 + DMSH_C0_DISPATCH_NVN2): dm_sdk_ounce() unless set (the replayer sets it from the capture)
