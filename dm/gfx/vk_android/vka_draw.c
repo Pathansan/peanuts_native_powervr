@@ -1599,24 +1599,7 @@ static inline void bufc_put(ubo_cache_ent cache[BUFC_SETS][2], uint64_t addr, ui
     set[0] = (ubo_cache_ent){addr, size, gen, run, bi, 1};
 }
 static vka_shader *const *g_draw_sh; static int g_draw_discard;
-static void draw_ub_max(uint64_t addr, uint64_t *read_sz, uint64_t *desc_sz) {
-    if (!g_draw_sh) return;
-    for (int s2 = 0; s2 < VKA_NSTAGE; s2++) {
-        const vka_shader *sh2 = g_draw_sh[s2];
-        if (!sh2 || (s2 == 1 && g_draw_discard) || g_wk.n[s2] <= 0) continue;
-        const vka_res *r2 = g_wk.r[s2];
-        for (int j = 0; j < g_wk.n[s2]; j++) {
-            if (r2[j].what != VKA_R_BUF || r2[j].desc != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || r2[j].addr != addr) continue;
-            uint64_t raw = !r2[j].size || r2[j].size > V.ub_range ? (r2[j].size ? V.ub_range : (65536 < V.ub_range ? 65536 : V.ub_range)) : r2[j].size;
-            uint32_t ur = (g_ub_spv_bound && r2[j].binding >= sh2->ub_lo && r2[j].binding - sh2->ub_lo < 64) ? sh2->ub_read[r2[j].binding - sh2->ub_lo] : 0;
-            uint32_t us = (g_ub_spv_bound && r2[j].binding >= sh2->ub_lo && r2[j].binding - sh2->ub_lo < 64) ? sh2->ub_struct[r2[j].binding - sh2->ub_lo] : 0;
-            uint64_t rr = (ur && ur < raw) ? ur : raw;
-            uint64_t dd = (us && us < raw) ? (us > rr ? us : rr) : raw;
-            if (rr > *read_sz) *read_sz = rr;
-            if (dd > *desc_sz) *desc_sz = dd;
-        }
-    }
-}
+static void draw_ub_max(uint64_t addr, uint64_t *read_sz, uint64_t *desc_sz);   // (below, after g_wk)
 static int ubo_desc(uint64_t addr, uint64_t size, uint32_t spv_read, uint32_t spv_struct, const vka_shader *dbg_sh, uint32_t dbg_bind, VkDescriptorBufferInfo *bi) {
     uint64_t raw_sz = !size || size > V.ub_range ? (size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range) : size;
     uint64_t read_sz = (spv_read && spv_read < raw_sz) ? spv_read : raw_sz;
@@ -2835,6 +2818,24 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
     return 1;
 }
 static void memu_bind_arena(void);
+static void draw_ub_max(uint64_t addr, uint64_t *read_sz, uint64_t *desc_sz) {
+    if (!g_draw_sh) return;
+    for (int s2 = 0; s2 < VKA_NSTAGE; s2++) {
+        const vka_shader *sh2 = g_draw_sh[s2];
+        if (!sh2 || (s2 == 1 && g_draw_discard) || g_wk.n[s2] <= 0) continue;
+        const vka_res *r2 = g_wk.r[s2];
+        for (int j = 0; j < g_wk.n[s2]; j++) {
+            if (r2[j].what != VKA_R_BUF || r2[j].desc != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || r2[j].addr != addr) continue;
+            uint64_t raw = !r2[j].size || r2[j].size > V.ub_range ? (r2[j].size ? V.ub_range : (65536 < V.ub_range ? 65536 : V.ub_range)) : r2[j].size;
+            uint32_t ur = (g_ub_spv_bound && r2[j].binding >= sh2->ub_lo && r2[j].binding - sh2->ub_lo < 64) ? sh2->ub_read[r2[j].binding - sh2->ub_lo] : 0;
+            uint32_t us = (g_ub_spv_bound && r2[j].binding >= sh2->ub_lo && r2[j].binding - sh2->ub_lo < 64) ? sh2->ub_struct[r2[j].binding - sh2->ub_lo] : 0;
+            uint64_t rr = (ur && ur < raw) ? ur : raw;
+            uint64_t dd = (us && us < raw) ? (us > rr ? us : rr) : raw;
+            if (rr > *read_sz) *read_sz = rr;
+            if (dd > *desc_sz) *desc_sz = dd;
+        }
+    }
+}
 static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, VkPipelineBindPoint bp, c0_at *c0) {
     uint64_t vka_frame(void);   // PEANUTS
     g_w.n = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_fence_last();   // PEANUTS
