@@ -413,6 +413,7 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
 // unrelated clears prematurely; non-folded entries flush together with one shared barrier before a pass/copy/dispatch that reads or collides with them.
 enum { NPC = 32 };
 static struct { int n; vka_pclear c[NPC]; } PC;
+static void rp_end_opt(int keep_pc);
 static void pc_flush(void) { int n = PC.n; PC.n = 0; if (n) vka_clear_outside_batch(PC.c, n); }
 void vka_pc_flush(void) { if (PC.n) { if (R.on) { vka_tbdr_end(6); rp_end_opt(1); } pc_flush(); } }
 void vka_pc_flush_img(const vka_img *im) {
