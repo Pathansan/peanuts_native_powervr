@@ -5234,7 +5234,7 @@ int vka_tex_id_storage_pending(int id) {
     smap_ent *e = id > 0 && te->t.serial ? map_get(te->t.serial) : NULL;
     int r = e && e->im && ((!(e->im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(e->im, VK_FORMAT_UNDEFINED) && !(e->im->holds - (int)e->im->rb_holds)) || e->im->m.z || e->im->rsc);   // (a zero-shared image gets memory of its own: outside the pass too)   // PEANUTS: rsc (a scaled image is made 1x for the binding: outside the pass too); - rb_holds: a texture readback's hold does not put the upgrade off (img_storage_upgrade), so the pass is ended for it as for an image nobody holds
     if (!r && id > 0 && id < (1 << 20) && g_tver && e && e->im && (e->im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !e->im->m.z && !e->im->rsc) {
-        g_st_memo[(unsigned)id & 1023u] = (st_memo_ent){id, atomic_load_explicit(&g_tver[id], memory_order_relaxed), atomic_load_explicit(&g_tgen, memory_order_relaxed), e->stamp};
+        g_st_memo[(unsigned)id & 1023u] = (st_memo_ent){id, atomic_load_explicit(&g_tver[id], memory_order_relaxed), atomic_load_explicit(&g_tgen, memory_order_relaxed), vksm_stamp_of(g_tmap_gen, te->t.serial)};
     }
     pthread_mutex_unlock(&g_tmu);
     return r;

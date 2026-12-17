@@ -37,7 +37,7 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include <string.h>
 
 static VkCommandBuffer g_cb; static unsigned g_slot; static int g_prof, g_ubs_on, g_dyn_filter = 1, g_pass_keep = 1, g_vb_filter = 1, g_ub_spv_bound = 1, g_ub_sub_cache = 1;   // g_prof: this draw is timed (vka_draw)
-static int g_nan_sub, g_tstats_sub, g_blend_copy = 1, g_dloop_keep, g_dfeed_split = 1, g_tbdr_load_dc, g_tbdr_store_dc, g_tbdr_log, g_tbdr_barrier, g_ds_pass = 1, g_rp_area = 1;   // PEANUTS: submission-cached per-draw switches
+static int g_nan_sub, g_tstats_sub, g_blend_copy = 1, g_dloop_keep, g_dfeed_split_on = 1, g_tbdr_load_dc, g_tbdr_store_dc, g_tbdr_log, g_tbdr_barrier, g_ds_pass = 1, g_rp_area = 1;   // PEANUTS: submission-cached per-draw switches
 static VkPipelineStageFlags g_pbar_vs_src; static VkAccessFlags g_pbar_vs_acc;   // PEANUTS: attachment writes synced to fragment/compute/transfer only; deferred pre-fragment flush (DM_VK_TBDR_BARRIER)
 static int g_prof_all, g_prof_every;   // DM_VK_PROF: every draw timed; the pace line's sample (DM_VK_PACE_PROF): one draw in g_prof_every
 static int g_vin_skip = 1;             // DM_VK_VIN_SKIP (vin_build_kept)
@@ -233,7 +233,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_tstats_sub = vka_texstats_on();
     g_blend_copy = VKA_ENV("DM_VK_BLEND_COPY", 1);
     g_dloop_keep = VKA_ENV("DM_VK_DLOOP_KEEP", 0);
-    g_dfeed_split = VKA_ENV("DM_VK_DEPTH_FEEDBACK_SPLIT", 1);
+    g_dfeed_split_on = VKA_ENV("DM_VK_DEPTH_FEEDBACK_SPLIT", 1);
     g_tbdr_load_dc = VKA_ENV("DM_VK_TBDR_LOAD_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 2 : 0);
     g_tbdr_store_dc = VKA_ENV("DM_VK_TBDR_STORE_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY);
     g_tbdr_log = VKA_ENV("DM_VK_TBDR_LOG", 0);
@@ -4041,7 +4041,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         int dw_d = depth_writes_d(d);
         int dw_ = depth_writes(d);
         vka_dread_act act = vka_dloop_action(ds, dw_d, V.fb_loop, g_dloop_keep);
-        int dfs = !(ds && R.rt_cont) && !(dw_ && R.dread) && vka_dfeed_split(ds, R.dwrote, act, g_dfeed_split);   // PEANUTS: the depth it samples was written in this pass
+        int dfs = !(ds && R.rt_cont) && !(dw_ && R.dread) && vka_dfeed_split(ds, R.dwrote, act, g_dfeed_split_on);   // PEANUTS: the depth it samples was written in this pass
         if (dfs) dfeed_note(sh[1]);
         if ((ds && R.rt_cont) || (dw_ && R.dread) || dfs) { vka_tbdr_end(3); vka_rp_end(); }
         else {
@@ -4093,7 +4093,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if ((R.df || R.sf) && !R.dread && depth_checked_pass != vka_n_rp && depth_sampled(sh, d)) {   // PEANUTS(upstream-candidate): a new pass needs its own scan
         vka_dread_act act = vka_dloop_action(1, depth_writes_d(d), V.fb_loop, g_dloop_keep);   // PEANUTS: R.dloop / DM_VK_DLOOP_KEEP
         // PEANUTS begin: a pass just begun with a depth / stencil clear (its load op or a late clear) whose first draw samples that depth: the clear is ended first (vka_dfeed_split)
-        if (vka_dfeed_split(1, R.dwrote, act, g_dfeed_split)) {
+        if (vka_dfeed_split(1, R.dwrote, act, g_dfeed_split_on)) {
             dfeed_note(sh[1]); vka_rp_end();
             if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, 0, full_prim)) { g_skipped++; return; }
         }

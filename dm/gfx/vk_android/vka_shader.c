@@ -858,11 +858,9 @@ static void pvr_ubo_vec4(uint64_t key, uint32_t **words, size_t *bytes) {
     size_t nw = 0; int rew = 0;
     uint32_t *out = vka_spv_pvr_ubo_vec4(*words, *bytes / sizeof **words, &nw, &rew);
     if (!out) return;
-    static _Atomic uint64_t total_shaders, total_rew, total_saved_loads;
+    static _Atomic uint64_t total_shaders, total_rew;
     uint64_t sc = atomic_fetch_add(&total_shaders, 1) + 1;
     atomic_fetch_add(&total_rew, (uint64_t)rew);
-    if (*bytes / sizeof **words > nw) {}
-    (void)total_saved_loads;
     if (sc == 1 || sc == 16 || sc == 64 || sc == 256 || (sc & 511) == 0) {
         VLOG("pvr vec4 (DM_VK_PVR_VEC4=1): %llu shaders coalesced (latest %016llx: %d scalar UBO loads -> vec4, %zu->%zu words; total %llu loads)",
              (unsigned long long)sc, (unsigned long long)key, rew, *bytes / sizeof **words, nw,
