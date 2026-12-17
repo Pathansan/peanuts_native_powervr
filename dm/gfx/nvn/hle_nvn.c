@@ -3552,15 +3552,23 @@ uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *physical) {
         uint64_t cap = v->len < v->size ? v->len : v->size;
         uint64_t limit = offset < cap ? cap - offset : 0;
         if (n > limit) n = limit;
-        while (run < n) {
-            uint64_t page_off = (offset + run) & 0xfff;
-            const vpte *entry = vpt_get(v, offset + run);
-            if (!entry || !entry->phys) break;
-            uint64_t ptr = (uint64_t)(uintptr_t)entry->phys + page_off;
-            if (!run) *physical = ptr;
-            else if (ptr != *physical + run) break;
-            uint64_t bytes = 0x1000 - page_off;
-            run += bytes < n - run ? bytes : n - run;
+        int stop_scan = 0;
+        while (run < n && !stop_scan) {
+            uint64_t off = offset + run;
+            const vpte *leaf = v->pt[off >> 21];
+            if (!leaf) break;
+            uint64_t p_idx = (off >> 12) & (VPT_LEAF - 1), leaf_end = (off & ~(uint64_t)((2u << 20) - 1)) + (2u << 20);
+            uint64_t stop = n < leaf_end - offset ? n : leaf_end - offset;
+            while (run < stop) {
+                uint64_t page_off = (offset + run) & 0xfff;
+                const vpte *entry = &leaf[p_idx++];
+                if (!entry->phys) { stop_scan = 1; break; }
+                uint64_t ptr = (uint64_t)(uintptr_t)entry->phys + page_off;
+                if (!run) *physical = ptr;
+                else if (ptr != *physical + run) { stop_scan = 1; break; }
+                uint64_t bytes = 0x1000 - page_off;
+                run += bytes < n - run ? bytes : n - run;
+            }
         }
     }
     pthread_mutex_unlock(&g_vp_mu);
