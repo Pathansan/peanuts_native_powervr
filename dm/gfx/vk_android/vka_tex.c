@@ -1223,6 +1223,18 @@ int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+int vka_tex_gw_other_since(uint64_t addr, uint64_t n, uint64_t seq) {
+    if (atomic_load_explicit(&g_gwseq_atom, memory_order_acquire) - 1 <= seq || !atomic_load_explicit(&g_ngw_atom, memory_order_acquire) || !gwf_may_hit(&g_gwf, addr, n)) return 0;
+    int r = 0;
+    pthread_mutex_lock(&g_tmu);
+    const uint64_t *cand = gwix_query(GWIX_ALL, 0, addr, addr + n);
+    for (int i = vksx_prev(cand, g_ngw - 1); i >= 0 && !r; i = vksx_prev(cand, i - 1)) {
+        if (g_gw[i].seq <= seq) break;
+        if (g_gw[i].kind != GW_UPDATE && g_gw[i].lo < addr + n && addr < g_gw[i].hi) r = 1;
+    }
+    pthread_mutex_unlock(&g_tmu);
+    return r;
+}
 // PEANUTS end
 // Stores through raw global memory (an address the shader loaded: dmsh_abi.h DMSH_GMEM_LOG_*) land where only the GPU knows: each draw or dispatch with such stores gets a write
 // log of its own, read once its submission is done; its pools (or, in an older ABI's page-hash log, its pages) become writes of unknown bytes, done (the images over them are

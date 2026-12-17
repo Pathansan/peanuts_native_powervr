@@ -738,6 +738,8 @@ void vka_rp_set_rt(const p_set_rt *rt);              // OP_SET_RT while a pass s
 extern int vka_ub_outside_pend;
 int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data);   // OP_UPDATE_UB while a pass is open (PEANUTS: or outside with DM_VK_UB_DEFER_OUTSIDE): 1 = kept for the pass's UBOs and flushed at vka_rp_end / vka_ub_flush
 void vka_ub_flush(void);   // PEANUTS: flush deferred inline uniform updates when no pass is open
+void vka_ub_sub_clear(void);   // PEANUTS: invalidate submission-scoped UBO shadow cache (sync/commit boundary)
+void vka_ub_sub_touch(uint64_t dst, uint64_t n);   // PEANUTS: invalidate overlapping entries on un-deferred OP_UPDATE_UB
 int vka_rp_open_for(const p_set_rt *rt, int has_rt);   // a pass is open over these targets
 int vka_rp_on(void);                                 // a pass is open
 int vka_mesh_on(void);                               // VK_EXT_mesh_shader is on (and its draws are not drawn through compute)
@@ -812,6 +814,7 @@ uint64_t vka_tex_gw_other(void);   // PEANUTS: how many writes besides inline up
 int vka_tex_gw_has(void);   // PEANUTS: lock-free check whether any pending GPU writes are tracked
 uint64_t vka_tex_gw_seq(void);   // PEANUTS: the newest GPU write's sequence number
 int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq);   // PEANUTS: a GPU write recorded after seq overlaps the range
+int vka_tex_gw_other_since(uint64_t addr, uint64_t n, uint64_t seq);   // PEANUTS: a non-GW_UPDATE GPU write recorded after seq overlaps the range
 int vka_tex_gw_tbuf_pending(uint64_t addr, uint64_t n);   // PEANUTS: 1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes
 int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out);   // PEANUTS: apply pending gw_t writes over guest bytes already read into out (vka_tex.c)
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out);   // [addr, addr + n) as the GPU sees it now (guest RAM + pending gw_t writes); out NULL = only whether known (no opaque write)
