@@ -2811,4 +2811,440 @@ out:
     free(dset); free(dbind); free(ptr_ty); free(ptr_ms); free(ptr_off); free(md);
     return found;
 }
+
+// Runtime counterpart of vk_android_pvr.py pvr_lean (Switch-exact float helper collapse + optional gather bias removal):
+// strips Metal-oriented FPRoundDirected, FPFlushSigned, FlushDenormal compares, and FPMinMax signed-zero selects,
+// followed by copy propagation and pure DCE, shrinking shader bloat and register pressure on PowerVR D-Series.
+typedef struct { uint32_t *p; uint32_t wc, blk; uint8_t drop, has_res; } pvl_ins_t;
+typedef struct { uint32_t blk, idx, var; } pvl_wr_t;
+typedef struct { uint32_t v, fabs_id, minn_id; uint8_t ok; } pvl_flush_t;
+typedef struct {
+    pvl_ins_t *ins; size_t ni;
+    uint32_t bound, glsl_ext;
+    uint32_t *def_idx, *ty_of, *root_of, *blk_of, *cval_u32;
+    uint8_t *has_const, *var_sc, *is_var, *bias_dead;
+    pvl_wr_t *wr; size_t nwr;
+} pvl_ctx_t;
+
+static inline uint32_t pvl_op(const pvl_ins_t *in) { return in->p[0] & 0xffffu; }
+static uint32_t pvl_strip(const pvl_ctx_t *c, uint32_t v) {
+    for (int d = 0; d < 32 && v < c->bound && c->def_idx[v]; d++) {
+        const pvl_ins_t *in = &c->ins[c->def_idx[v] - 1];
+        uint32_t op = pvl_op(in);
+        if ((op == 124u /*OpBitcast*/ || op == 83u /*OpCopyObject*/) && in->wc >= 4) v = in->p[3];
+        else break;
+    }
+    return v;
+}
+static int pvl_is_op(const pvl_ctx_t *c, uint32_t v, uint32_t op) {
+    return v < c->bound && c->def_idx[v] && pvl_op(&c->ins[c->def_idx[v] - 1]) == op;
+}
+static const pvl_ins_t *pvl_def(const pvl_ctx_t *c, uint32_t v) {
+    return (v < c->bound && c->def_idx[v]) ? &c->ins[c->def_idx[v] - 1] : NULL;
+}
+static int pvl_cval(const pvl_ctx_t *c, uint32_t v, uint32_t *out) {
+    v = pvl_strip(c, v);
+    if (v < c->bound && c->has_const[v]) { *out = c->cval_u32[v]; return 1; }
+    return 0;
+}
+static uint32_t pvl_ty(const pvl_ctx_t *c, uint32_t v) {
+    return v < c->bound ? c->ty_of[v] : 0;
+}
+static int pvl_same_val(const pvl_ctx_t *c, uint32_t u, uint32_t v) {
+    uint32_t su = pvl_strip(c, u), sv = pvl_strip(c, v);
+    if (su == sv) return 1;
+    const pvl_ins_t *du = pvl_def(c, su), *dv = pvl_def(c, sv);
+    if (!du || !dv || pvl_op(du) != 61u || pvl_op(dv) != 61u || du->wc != 4 || dv->wc != 4) return 0;
+    uint32_t bu = su < c->bound ? c->blk_of[su] : 0, bv = sv < c->bound ? c->blk_of[sv] : 0;
+    if (!bu || bu != bv) return 0;
+    uint32_t p1 = du->p[3], p2 = dv->p[3];
+    if (p1 != p2) {
+        const pvl_ins_t *a1 = pvl_def(c, p1), *a2 = pvl_def(c, p2);
+        if (!a1 || !a2 || a1->wc != a2->wc) return 0;
+        uint32_t op1 = pvl_op(a1), op2 = pvl_op(a2);
+        if ((op1 != 65u && op1 != 66u) || (op2 != 65u && op2 != 66u)) return 0;
+        for (uint32_t k = 3; k < a1->wc; k++) if (a1->p[k] != a2->p[k]) return 0;
+    }
+    uint32_t var = (p1 < c->bound && c->root_of[p1]) ? c->root_of[p1] : p1;
+    if (var >= c->bound || !c->is_var[var]) return 0;
+    uint8_t sc = c->var_sc[var];
+    if (sc == 2u /*Uniform*/ || sc == 9u /*PushConstant*/ || sc == 1u /*Input*/) return 1;
+    if (sc != 7u /*Function*/ && sc != 6u /*Private*/) return 0;
+    uint32_t i1 = c->def_idx[su] - 1, i2 = c->def_idx[sv] - 1;
+    uint32_t lo = i1 < i2 ? i1 : i2, hi = i1 < i2 ? i2 : i1;
+    for (size_t k = 0; k < c->nwr; k++) {
+        if (c->wr[k].blk == bu && c->wr[k].idx > lo && c->wr[k].idx < hi && (!c->wr[k].var || c->wr[k].var == var)) return 0;
+    }
+    return 1;
+}
+static int pvl_has_marker(const pvl_ctx_t *c, uint32_t v, int depth) {
+    v = pvl_strip(c, v);
+    const pvl_ins_t *in = pvl_def(c, v);
+    if (!in || depth > 6) return 0;
+    uint32_t op = pvl_op(in), kv = 0;
+    if (op == 176u /*OpULessThan*/ && in->wc >= 5 && pvl_cval(c, in->p[4], &kv) && kv == 0x7f7fffffu) return 1;
+    if ((op == 166u || op == 167u || op == 197u || op == 199u) && in->wc >= 5) {
+        return pvl_has_marker(c, in->p[3], depth + 1) || pvl_has_marker(c, in->p[4], depth + 1);
+    }
+    return 0;
+}
+static int pvl_rounded(const pvl_ctx_t *c, uint32_t v, int depth, uint32_t *r_out, int *marked_out) {
+    v = pvl_strip(c, v);
+    const pvl_ins_t *in = pvl_def(c, v);
+    if (!in) return 0;
+    uint32_t op = pvl_op(in), kv = 0;
+    if ((op == 128u /*OpIAdd*/ || op == 130u /*OpISub*/) && in->wc >= 5 && pvl_cval(c, in->p[4], &kv) && kv == 1u) {
+        *r_out = pvl_strip(c, in->p[3]); *marked_out = 0; return 1;
+    }
+    if (depth < 4 && op == 169u /*OpSelect*/ && in->wc == 6) {
+        uint32_t sc = in->p[3], t = in->p[4], f = in->p[5];
+        uint32_t sr[2] = {0, 0}; int sm[2] = {0, 0}, valid[2] = {0, 0};
+        uint32_t ops[2] = {t, f};
+        for (int k = 0; k < 2; k++) {
+            uint32_t ck = 0;
+            if (pvl_cval(c, ops[k], &ck) && ck == 0x80000000u) continue;
+            valid[k] = 1;
+            if (!pvl_rounded(c, ops[k], depth + 1, &sr[k], &sm[k])) { sr[k] = pvl_strip(c, ops[k]); sm[k] = 0; }
+        }
+        uint32_t r0 = 0;
+        if (valid[0] && valid[1]) { if (sr[0] != sr[1]) return 0; r0 = sr[0]; }
+        else if (valid[0]) r0 = sr[0];
+        else if (valid[1]) r0 = sr[1];
+        else return 0;
+        *r_out = r0;
+        *marked_out = pvl_has_marker(c, sc, 0) || sm[0] || sm[1];
+        return 1;
+    }
+    return 0;
+}
+static int pvl_lean_pure(uint32_t op) {
+    if (op >= 164u && op <= 200u) return 1;
+    switch (op) {
+    case 80u: case 81u: case 83u: case 111u: case 112u:
+    case 124u: case 126u: case 127u: case 128u: case 129u:
+    case 130u: case 131u: case 132u: case 133u: case 136u:
+    case 169u: return 1;
+    default: return 0;
+    }
+}
+static int pvl_droppable(const pvl_ctx_t *c, const pvl_ins_t *in) {
+    if (!in->has_res || in->wc <= 3) return 0;
+    uint32_t res = in->p[2], op = pvl_op(in);
+    if (res >= c->bound || !c->ty_of[res]) return 0;
+    if (pvl_lean_pure(op)) return 1;
+    if (op == 12u /*OpExtInst*/ && c->glsl_ext && in->p[3] == c->glsl_ext) return 1;
+    if (c->bias_dead[res]) return 1;
+    return 0;
+}
+uint32_t *vka_spv_pvr_lean(const uint32_t *w, size_t nw, unsigned rules, size_t *out_nw, int *out_rewrites) {
+    if (out_nw) *out_nw = 0;
+    if (out_rewrites) *out_rewrites = 0;
+    if (!rules || !w || nw < 5 || w[0] != 0x07230203u) return NULL;
+    uint32_t bound = w[3];
+    if (!bound || bound > (1u << 22)) return NULL;
+    size_t ni = 0, fn_start_ins = 0;
+    for (size_t i = 5; i < nw;) {
+        uint32_t wc = w[i] >> 16;
+        if (!wc || wc > nw - i) return NULL;
+        if (!fn_start_ins && (w[i] & 0xffffu) == OpFunction) fn_start_ins = ni;
+        ni++; i += wc;
+    }
+    if (!ni || !fn_start_ins) return NULL;
+    uint32_t *buf = malloc(nw * sizeof *buf);
+    pvl_ins_t *ins = calloc(ni, sizeof *ins);
+    pvl_ctx_t c = { .ins = ins, .ni = ni, .bound = bound };
+    c.def_idx = calloc(bound, 4); c.ty_of = calloc(bound, 4); c.root_of = calloc(bound, 4);
+    c.blk_of = calloc(bound, 4); c.cval_u32 = calloc(bound, 4);
+    c.has_const = calloc(bound, 1); c.var_sc = calloc(bound, 1); c.is_var = calloc(bound, 1); c.bias_dead = calloc(bound, 1);
+    pvl_flush_t *flush = calloc(bound, sizeof *flush);
+    uint8_t *is_f32_ty = calloc(bound, 1);
+    uint32_t *remap = calloc(bound, 4), *used = calloc(bound, 4), *pos = malloc(65536 * sizeof *pos);
+    pvl_wr_t *wr = NULL; size_t nwr = 0, wrcap = 0;
+    vec_t out = {0}; int rew = 0; uint32_t neg_minn_id = 0, neg_minn_ty = 0; int need_neg_const = 0;
+    if (!buf || !ins || !c.def_idx || !c.ty_of || !c.root_of || !c.blk_of || !c.cval_u32 || !c.has_const ||
+        !c.var_sc || !c.is_var || !c.bias_dead || !flush || !is_f32_ty || !remap || !used || !pos) goto fail;
+    memcpy(buf, w, nw * sizeof *buf);
+    uint32_t cur_blk = 0; int in_fn = 0;
+    for (size_t i = 5, k = 0; i < nw; k++) {
+        uint32_t wc = buf[i] >> 16, op = buf[i] & 0xffffu;
+        uint32_t *p = buf + i;
+        ins[k].p = p; ins[k].wc = wc; ins[k].blk = cur_blk;
+        size_t np_ = 0, rpos = 0, rtpos = 0;
+        vka_spv_ids(p, wc, pos, &np_, &rpos, &rtpos);
+        ins[k].has_res = (rpos == 2u && rtpos == 1u);
+        if (op == 11u /*OpExtInstImport*/ && wc >= 6 && !memcmp(p + 2, "GLSL.std.450", 13)) c.glsl_ext = p[1];
+        else if (op == 22u /*OpTypeFloat*/ && wc == 3 && p[1] < bound && p[2] == 32u) is_f32_ty[p[1]] = 1;
+        else if (op == 43u /*OpConstant*/ && wc == 4 && p[2] < bound) {
+            c.ty_of[p[2]] = p[1]; c.has_const[p[2]] = 1; c.cval_u32[p[2]] = p[3];
+            if (p[1] < bound && is_f32_ty[p[1]] && p[3] == 0x80800000u && !neg_minn_id) neg_minn_id = p[2];
+        } else if (op == 59u /*OpVariable*/ && wc >= 4 && p[2] < bound) {
+            c.is_var[p[2]] = 1; c.var_sc[p[2]] = (uint8_t)p[3]; c.ty_of[p[2]] = p[1];
+        } else if (op == 54u /*OpFunction*/) { in_fn = 1; cur_blk = 0; }
+        else if (op == 56u /*OpFunctionEnd*/) { in_fn = 0; cur_blk = 0; }
+        else if (op == 248u /*OpLabel*/ && wc >= 2) { cur_blk = p[1]; ins[k].blk = cur_blk; }
+        else if (in_fn && ins[k].has_res && p[2] < bound) {
+            c.ty_of[p[2]] = p[1]; c.blk_of[p[2]] = cur_blk;
+        }
+        if ((op == 65u || op == 66u || op == 83u) && wc > 3 && p[2] < bound && p[3] < bound) {
+            c.root_of[p[2]] = c.root_of[p[3]] ? c.root_of[p[3]] : p[3];
+        }
+        if (in_fn && cur_blk) {
+            uint32_t wr_var = UINT32_MAX;
+            if (op == 62u /*OpStore*/ && wc >= 3) wr_var = (p[1] < bound && c.root_of[p[1]]) ? c.root_of[p[1]] : p[1];
+            else if (op == 57u /*OpFunctionCall*/ || (op >= 227u && op <= 242u) || op == 99u || op == 224u || op == 225u) wr_var = 0;
+            if (wr_var != UINT32_MAX) {
+                if (nwr == wrcap) {
+                    size_t nc = wrcap ? wrcap * 2 : 32;
+                    pvl_wr_t *nw_ = realloc(wr, nc * sizeof *nw_);
+                    if (!nw_) goto fail;
+                    wr = nw_; wrcap = nc;
+                }
+                wr[nwr++] = (pvl_wr_t){ cur_blk, (uint32_t)k, wr_var };
+            }
+        }
+        if (wc > 3 && (pvl_lean_pure(op) || op == 12u || op == 61u || op == 65u || op == 66u || op == 100u || op == 103u) && p[2] < bound) {
+            c.def_idx[p[2]] = (uint32_t)(k + 1);
+        }
+        i += wc;
+    }
+    c.wr = wr; c.nwr = nwr;
+
+    // Pass 1: nogatherbias, flush collection, round / flush / minmax select elimination
+    for (size_t k = 0; k < ni; k++) {
+        uint32_t *x = ins[k].p, op = pvl_op(&ins[k]);
+        if ((rules & VKA_PVR_LEAN_NOGATHERBIAS) && op == 129u /*OpFAdd*/ && ins[k].wc == 5) {
+            uint32_t coord = 0; uint32_t ids[3] = {0, 0, 0}; int nids = 0;
+            for (int side = 0; side < 2; side++) {
+                uint32_t a = x[3 + side], b = x[4 - side], sa = pvl_strip(&c, a);
+                const pvl_ins_t *da = pvl_def(&c, sa), *db, *df, *de, *dt;
+                uint32_t kv = 0;
+                if (!da || pvl_op(da) != 136u /*OpFDiv*/ || da->wc != 5 || !pvl_cval(&c, da->p[3], &kv) || kv != 0x3f800000u) continue;
+                db = pvl_def(&c, pvl_strip(&c, da->p[4]));
+                if (!db || pvl_op(db) != 133u /*OpFMul*/ || db->wc != 5) continue;
+                uint32_t m0 = pvl_strip(&c, db->p[3]), m1 = pvl_strip(&c, db->p[4]), flt = 0;
+                if (pvl_cval(&c, m1, &kv) && kv == 0x44000000u) flt = m0;
+                else if (pvl_cval(&c, m0, &kv) && kv == 0x44000000u) flt = m1;
+                else continue;
+                df = pvl_def(&c, flt);
+                if (!df || (pvl_op(df) != 111u && pvl_op(df) != 112u) || df->wc < 4) continue;
+                de = pvl_def(&c, pvl_strip(&c, df->p[3]));
+                if (!de || pvl_op(de) != 81u /*OpCompositeExtract*/ || de->wc < 5) continue;
+                uint32_t txq = pvl_strip(&c, de->p[3]);
+                dt = pvl_def(&c, txq);
+                if (!dt || pvl_op(dt) != 103u /*OpImageQuerySizeLod*/ || dt->wc != 5 || !pvl_cval(&c, dt->p[4], &kv) || kv != 0u) continue;
+                if (pvl_ty(&c, b) != x[1]) continue;
+                uint32_t img = pvl_strip(&c, dt->p[3]);
+                ids[nids++] = txq;
+                if (pvl_is_op(&c, img, 100u /*OpImage*/)) {
+                    ids[nids++] = img;
+                    uint32_t ld = pvl_strip(&c, pvl_def(&c, img)->p[3]);
+                    if (pvl_is_op(&c, ld, 61u /*OpLoad*/)) ids[nids++] = ld;
+                } else if (pvl_is_op(&c, img, 61u /*OpLoad*/)) ids[nids++] = img;
+                coord = b; break;
+            }
+            if (coord) {
+                for (int q = 0; q < nids; q++) if (ids[q] < bound) c.bias_dead[ids[q]] = 1;
+                x[0] = (4u << 16) | 83u; x[3] = coord; ins[k].wc = 4; rew++;
+                continue;
+            }
+        }
+        if (op != 169u /*OpSelect*/ || ins[k].wc != 6) continue;
+        uint32_t sel_c = x[3], sel_t = x[4], sel_f = x[5];
+        uint32_t sc = pvl_strip(&c, sel_c), st = pvl_strip(&c, sel_t), sf = pvl_strip(&c, sel_f);
+        if (rules & (VKA_PVR_LEAN_FTZCMP | VKA_PVR_LEAN_FTZVAR)) {
+            const pvl_ins_t *dc = pvl_def(&c, sc); uint32_t kv = 0;
+            if (dc && pvl_op(dc) == 184u /*OpFOrdLessThan*/ && dc->wc == 5 &&
+                pvl_cval(&c, dc->p[4], &kv) && kv == 0x00800000u &&
+                pvl_cval(&c, sel_t, &kv) && kv == 0u && pvl_ty(&c, sel_f) == x[1]) {
+                const pvl_ins_t *da = pvl_def(&c, dc->p[3]);
+                if (da && pvl_op(da) == 12u && da->wc == 6 && c.glsl_ext && da->p[3] == c.glsl_ext && da->p[4] == 4u /*FAbs*/ &&
+                    pvl_same_val(&c, da->p[5], sel_f) && x[2] < bound) {
+                    flush[x[2]] = (pvl_flush_t){ sel_f, dc->p[3], dc->p[4], 1 };
+                    continue;
+                }
+            }
+        }
+        uint32_t v = 0;
+        uint32_t r_id = 0; int marked = 0;
+        if ((rules & VKA_PVR_LEAN_ROUND) && pvl_rounded(&c, x[2], 0, &r_id, &marked) && marked && r_id != x[2]) v = r_id;
+        if (!v && (rules & VKA_PVR_LEAN_FLUSH)) {
+            const pvl_ins_t *dc = pvl_def(&c, sc), *dt = pvl_def(&c, st); uint32_t kc = 0, kt = 0, ka = 0;
+            if (dc && pvl_op(dc) == 176u && dc->wc == 5 && pvl_cval(&c, dc->p[4], &kc) && kc == 0x00800000u &&
+                dt && pvl_op(dt) == 199u && dt->wc == 5 && pvl_cval(&c, dt->p[4], &kt) && kt == 0x80000000u) {
+                const pvl_ins_t *da = pvl_def(&c, pvl_strip(&c, dc->p[3]));
+                if (da && pvl_op(da) == 199u && da->wc == 5 && pvl_cval(&c, da->p[4], &ka) && ka == 0x7fffffffu &&
+                    pvl_strip(&c, da->p[3]) == sf && sf == pvl_strip(&c, dt->p[3])) {
+                    v = sel_f;
+                }
+            }
+        }
+        if (!v && (rules & VKA_PVR_LEAN_MINMAX)) {
+            const pvl_ins_t *dc = pvl_def(&c, sc); uint32_t kv = 0;
+            if (dc && pvl_op(dc) == 170u /*OpIEqual*/ && dc->wc == 5 && pvl_cval(&c, dc->p[4], &kv) && kv == 0u) {
+                const pvl_ins_t *ds = pvl_def(&c, pvl_strip(&c, dc->p[3]));
+                if (ds && pvl_op(ds) == 196u /*OpShiftLeftLogical*/ && ds->wc == 5 && pvl_cval(&c, ds->p[4], &kv) && kv == 1u) {
+                    uint32_t o_id = pvl_strip(&c, ds->p[3]);
+                    const pvl_ins_t *dor = pvl_def(&c, o_id);
+                    if (dor && pvl_op(dor) == 197u /*OpBitwiseOr*/ && dor->wc == 5) {
+                        uint32_t oa = pvl_strip(&c, dor->p[3]), ob = pvl_strip(&c, dor->p[4]);
+                        if (st == o_id) v = sel_f;
+                        else {
+                            const pvl_ins_t *dt = pvl_def(&c, st);
+                            if (dt && pvl_op(dt) == 199u && dt->wc == 5) {
+                                uint32_t ta = pvl_strip(&c, dt->p[3]), tb = pvl_strip(&c, dt->p[4]);
+                                if ((ta == oa && tb == ob) || (ta == ob && tb == oa)) v = sel_f;
+                            }
+                        }
+                        if (!v && pvl_cval(&c, sel_t, &kv) && (kv == 0u || kv == 0x80000000u)) {
+                            const pvl_ins_t *df = pvl_def(&c, sf);
+                            if (df && pvl_op(df) == 12u && df->wc == 7 && c.glsl_ext && df->p[3] == c.glsl_ext &&
+                                (df->p[4] == 37u || df->p[4] == 40u || df->p[4] == 79u || df->p[4] == 80u)) {
+                                uint32_t p = pvl_strip(&c, df->p[5]), q = pvl_strip(&c, df->p[6]), okv = 0;
+                                if ((p == o_id && pvl_cval(&c, q, &okv) && (okv == 0u || okv == 0x80000000u)) ||
+                                    (q == o_id && pvl_cval(&c, p, &okv) && (okv == 0u || okv == 0x80000000u))) {
+                                    v = sel_f;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (v && pvl_ty(&c, v)) {
+            uint32_t new_op = (pvl_ty(&c, v) == x[1]) ? 83u /*OpCopyObject*/ : 124u /*OpBitcast*/;
+            x[0] = (4u << 16) | new_op; x[3] = v; ins[k].wc = 4; rew++;
+        }
+    }
+
+    // Pass 2: ftzcmp, OpIsNan, and optional ftzvar
+    if (rules & (VKA_PVR_LEAN_FTZCMP | VKA_PVR_LEAN_FTZVAR)) {
+        static const uint8_t ftz_kind[6] = { 2, 5, 4, 5, 2, 3 };
+        static const uint8_t ftz_abs[6]  = { 1, 1, 0, 0, 0, 0 };
+        static const uint8_t ftz_neg[6]  = { 0, 0, 1, 0, 0, 1 };
+        static const uint8_t ftz_mir[6]  = { 0, 1, 3, 2, 5, 4 };
+        for (size_t k = 0; k < ni; k++) {
+            uint32_t *x = ins[k].p, op = pvl_op(&ins[k]);
+            if ((rules & VKA_PVR_LEAN_FTZCMP) && op >= 180u && op <= 191u && ins[k].wc == 5) {
+                int f3 = x[3] < bound && flush[x[3]].ok, f4 = x[4] < bound && flush[x[4]].ok;
+                if (f3 != f4) {
+                    int side = f3 ? 3 : 4; uint32_t other = x[7 - side];
+                    pvl_flush_t fl = flush[x[side]];
+                    uint32_t ck = 0;
+                    if (pvl_cval(&c, other, &ck)) {
+                        uint32_t kind = (op - 180u) >> 1, unord = (op - 180u) & 1u;
+                        if (ck == 0u || ck == 0x80000000u) {
+                            uint32_t mk = side == 3 ? kind : ftz_mir[kind];
+                            uint32_t nk = ftz_kind[mk], neg = ftz_neg[mk];
+                            uint32_t bnd = fl.minn_id;
+                            if (neg) {
+                                if (!neg_minn_id) { neg_minn_id = bound; need_neg_const = 1; }
+                                if (!neg_minn_ty) neg_minn_ty = pvl_ty(&c, fl.minn_id);
+                                bnd = neg_minn_id;
+                            }
+                            x[0] = (x[0] & 0xffff0000u) | (180u + 2u * nk + unord);
+                            x[3] = ftz_abs[mk] ? fl.fabs_id : fl.v;
+                            x[4] = bnd;
+                            rew++;
+                        } else if ((ck & 0x7fffffffu) > 0u && (ck & 0x7fffffffu) < 0x7f800000u &&
+                                   (ck & 0x7fffffffu) >= 0x00800000u && pvl_ty(&c, other) == pvl_ty(&c, fl.v)) {
+                            x[side] = fl.v; rew++;
+                        }
+                    }
+                }
+            }
+            if ((rules & VKA_PVR_LEAN_FTZCMP) && op == 156u /*OpIsNan*/ && ins[k].wc == 4 && x[3] < bound && flush[x[3]].ok) {
+                x[3] = flush[x[3]].v; rew++;
+            }
+            if ((rules & VKA_PVR_LEAN_FTZVAR) && op >= 180u && op <= 191u && ins[k].wc == 5) {
+                int chg = 0;
+                if (x[3] < bound && flush[x[3]].ok) { x[3] = flush[x[3]].v; chg = 1; }
+                if (x[4] < bound && flush[x[4]].ok) { x[4] = flush[x[4]].v; chg = 1; }
+                if (chg) rew++;
+            }
+        }
+    }
+    if (!rew) goto fail;
+
+    // Pass 3: copy propagation across OpCopyObject where types match
+    for (size_t k = 0; k < ni; k++) {
+        const pvl_ins_t *in = &ins[k];
+        if (pvl_op(in) == 83u /*OpCopyObject*/ && in->wc == 4 && in->p[2] < bound && c.def_idx[in->p[2]] && pvl_ty(&c, in->p[3]) == in->p[1]) {
+            remap[in->p[2]] = in->p[3];
+        }
+    }
+    for (uint32_t id = 0; id < bound; id++) {
+        uint32_t dst = remap[id]; if (!dst) continue;
+        for (int hops = 0; hops < 64 && dst < bound && remap[dst]; hops++) { if (remap[dst] == id) break; dst = remap[dst]; }
+        remap[id] = dst;
+    }
+    for (size_t k = 0; k < ni; k++) {
+        uint32_t *x = ins[k].p, op = pvl_op(&ins[k]);
+        if (op == 5u || op == 71u || op == 72u || op == 15u) continue;
+        size_t np_ = 0, rpos = 0, rtpos = 0;
+        vka_spv_ids(x, ins[k].wc, pos, &np_, &rpos, &rtpos);
+        for (size_t q = 0; q < np_; q++) {
+            uint32_t idx = pos[q];
+            if (rpos == idx) continue;
+            uint32_t id = x[idx];
+            if (id < bound && remap[id]) x[idx] = remap[id];
+        }
+    }
+
+    // Pass 4: pure instruction DCE + OpName/OpDecorate cleanup
+    for (;;) {
+        memset(used, 0, bound * 4);
+        for (size_t k = 0; k < ni; k++) {
+            if (ins[k].drop) continue;
+            const pvl_ins_t *in = &ins[k]; uint32_t op = pvl_op(in);
+            if (op == 5u || op == 71u) continue;
+            size_t np_ = 0, rpos = 0, rtpos = 0;
+            int known = vka_spv_ids(in->p, in->wc, pos, &np_, &rpos, &rtpos);
+            int drop_self = pvl_droppable(&c, in);
+            for (size_t q = 0; q < np_; q++) {
+                uint32_t widx = pos[q];
+                if (!known && drop_self && widx == 2u) continue;
+                uint32_t id = in->p[widx];
+                if (id < bound) used[id]++;
+            }
+        }
+        int any_dead = 0;
+        uint8_t *dead = calloc(bound, 1); if (!dead) goto fail;
+        for (size_t k = 0; k < ni; k++) {
+            if (!ins[k].drop && pvl_droppable(&c, &ins[k]) && !used[ins[k].p[2]]) {
+                ins[k].drop = 1; dead[ins[k].p[2]] = 1; any_dead = 1;
+            }
+        }
+        if (any_dead) {
+            for (size_t k = 0; k < ni; k++) {
+                if (!ins[k].drop && (pvl_op(&ins[k]) == 5u || pvl_op(&ins[k]) == 71u) && ins[k].wc >= 2 && ins[k].p[1] < bound && dead[ins[k].p[1]]) {
+                    ins[k].drop = 1;
+                }
+            }
+        }
+        free(dead);
+        if (!any_dead) break;
+    }
+
+    if (!put_n(&out, buf, 5)) goto fail;
+    for (size_t k = 0; k < ni; k++) {
+        if (k == fn_start_ins && need_neg_const) {
+            uint32_t nc[4] = { (4u << 16) | 43u, neg_minn_ty, neg_minn_id, 0x80800000u };
+            if (!put_n(&out, nc, 4)) goto fail;
+        }
+        if (!ins[k].drop && !put_n(&out, ins[k].p, ins[k].wc)) goto fail;
+    }
+    if (need_neg_const) out.w[3] = bound + 1u;
+    if (out_nw) *out_nw = out.n;
+    if (out_rewrites) *out_rewrites = rew;
+    free(buf); free(ins); free(c.def_idx); free(c.ty_of); free(c.root_of); free(c.blk_of); free(c.cval_u32);
+    free(c.has_const); free(c.var_sc); free(c.is_var); free(c.bias_dead); free(flush); free(is_f32_ty);
+    free(remap); free(used); free(pos); free(wr);
+    return out.w;
+
+fail:
+    free(out.w); free(buf); free(ins); free(c.def_idx); free(c.ty_of); free(c.root_of); free(c.blk_of); free(c.cval_u32);
+    free(c.has_const); free(c.var_sc); free(c.is_var); free(c.bias_dead); free(flush); free(is_f32_ty);
+    free(remap); free(used); free(pos); free(wr);
+    return NULL;
+}
 // PEANUTS end

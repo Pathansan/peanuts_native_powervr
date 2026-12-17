@@ -40,7 +40,7 @@ import ast, collections, concurrent.futures as cf, ctypes, hashlib, json, mmap, 
 from typing import Any   # PEANUTS(upstream-candidate): borrowed functions join modules in the execution namespace.
 HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-import dmsh_chain, dmsh_abi as abi, dmsh_ampere, split_pool, tool_lock, vk_android_spv as spv, vk_android_delta as delta
+import dmsh_chain, dmsh_abi as abi, dmsh_ampere, split_pool, tool_lock, vk_android_spv as spv, vk_android_delta as delta, vk_android_pvr as pvr
 import vk_android_spvn as spvn   # PEANUTS: the post-passes in C (libdmsh_spvn), the same modules; vk_android_spv.py when the library is absent (finish)
 
 try: from compression import zstd   # Python 3.14; before it, pip install backports.zstd (shader_split.py needs it too)
@@ -48,7 +48,7 @@ except ImportError:
     try: from backports import zstd   # pyright: ignore[reportMissingImports]
     except ImportError: zstd = None
 ABI_VK = os.path.join(GFX, 'nvn', 'dmsh_abi_vk.h'); HEADER_VK = os.path.join(GFX, 'nvn', 'dmsh_chain_vk.h')
-VK_FILES = ['tools/vk_android_build.py', 'tools/vk_android_spv.py', 'tools/vk_android_delta.py', 'nvn/dmsh_abi_vk.h',
+VK_FILES = ['tools/vk_android_build.py', 'tools/vk_android_spv.py', 'tools/vk_android_pvr.py', 'tools/vk_android_delta.py', 'nvn/dmsh_abi_vk.h',
             'tools/vk_android_spvn.py', 'tools/vk_android_spv_native/spvn.c']   # PEANUTS: the native post-passes make the modules too
 SAME_TSV = os.path.join(HERE, 'vk_android_same.tsv')
 vk_values = delta.vk_values
@@ -363,6 +363,7 @@ if WORKER and WORKER.get('proc'): sys.stdout = open(os.devnull, 'w')   # the par
 _bad = [] if WORKER else check_translator(XLATE_LIB)   # (the parent checked the same translator)
 if _bad: sys.exit('\n'.join('[RED] translator does not match the lock file: ' + b for b in _bad))
 GAME = dmsh_chain.load_game(); INPUTS = dmsh_chain.inputs(GAME)
+PVR_LEAN = pvr.rules_of(os.environ.get('DMSH_VK_PVR_LEAN') or GAME.get('shader_pvr_lean', '0'))
 import dmsh_facts
 FACTS = dmsh_facts.load()
 NS = borrow({'os': os, 're': re, 'mmap': mmap, 'sys': sys, 'struct': struct, 'collections': collections, 'abi': abi, 'dmsh_ampere': dmsh_ampere, 'FACTS': FACTS,
@@ -720,6 +721,10 @@ def finish_with(S, key, w, job, c1, data):
     added += S.extended_format_caps(m)   # PEANUTS: the capability of an image format outside the base set (vk_android_spv.py)
     S.workgroup_plain_arrays(m)   # PEANUTS: no ArrayStride on a workgroup variable's type (vk_android_spv.py)
     n_precise = S.precise_minmax(m)
+    if PVR_LEAN:
+        if isinstance(m, spvn.Module): m = spv.Module(m.data()); S = spv
+        pvr.pvr_lean(m, PVR_LEAN)
+        if 'ubovec4' in PVR_LEAN: pvr.pvr_ubo_vec4(m)
     S.txq_extra_components(m)   # a size query's component past the image's dimensions (vk_android_spv.py txq_extra_components)
     hmma = stage == 'cs' and S.hmma_lds(m)   # the HMMA helper's calls lowered at their sites, gathers shared (vk_android_spv.py hmma_lds)
     if not hmma: S.promote_locals(m)   # simplify GlobalToStorage helpers (binary search, CAS, branchless inPool) and promote single-store locals
@@ -730,6 +735,7 @@ def finish_with(S, key, w, job, c1, data):
     storage_slots(stage, binds, res)
     try: place(stage, binds, m)
     except ValueError as e: return 'reflection failed', str(e)[:160], None
+    if 'ssbovec4' in PVR_LEAN: pvr.pvr_ssbo_vec4(m)
     if not hmma: S.cache_raw_loads(m, {e['id'] for e in binds if e['kind'] == abi.KIND_GMEM_MAP})   # the raw load helpers' runs read at once from the pool entry kept last (vk_android_spv.py cache_raw_loads)   # PEANUTS: S
     pad = []
     if stage == 'vs':

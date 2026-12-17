@@ -1284,6 +1284,97 @@ int main(void) {
         CHECK(ub[0].struct_bytes == 65536u && ub[0].read_bytes == 32u, "static UBO access shrunk to 32 bytes (struct=%u read=%u)", ub[0].struct_bytes, ub[0].read_bytes);
         CHECK(ub[1].struct_bytes == 256u && ub[1].read_bytes == 256u, "dynamic UBO access falls back to struct size 256 (struct=%u read=%u)", ub[1].struct_bytes, ub[1].read_bytes);
     }
+    {
+        // vka_spv_pvr_lean: test minmax, flush, round, ftzcmp (+ OpIsNan + NEG_MINN insertion), nogatherbias, and look-alike preservation
+        const uint32_t lean_spv[] = {
+            0x07230203u, 0x00010300u, 0u, 58u, 0u,
+            2u << 16 | 17u, 1u,                                        // OpCapability Shader
+            6u << 16 | 11u, 1u, 0x534c4c47u, 0x6474732eu, 0x3035342eu, 0u, // OpExtInstImport %1 "GLSL.std.450"
+            3u << 16 | 14u, 0u, 1u,                                    // OpMemoryModel Logical GLSL450
+            5u << 16 | 15u, 4u, 2u, 0x6e69616du, 0u,                   // OpEntryPoint Fragment %2 "main" %12 %13
+            3u << 16 | 16u, 2u, 7u,                                    // OpExecutionMode %2 OriginUpperLeft
+            2u << 16 | 19u, 3u,                                        // %3 = OpTypeVoid
+            3u << 16 | 33u, 4u, 3u,                                    // %4 = OpTypeFunction %3
+            3u << 16 | 22u, 5u, 32u,                                   // %5 = OpTypeFloat 32
+            4u << 16 | 21u, 6u, 32u, 0u,                               // %6 = OpTypeInt 32 0 (uint)
+            4u << 16 | 21u, 7u, 32u, 1u,                               // %7 = OpTypeInt 32 1 (int)
+            2u << 16 | 20u, 8u,                                        // %8 = OpTypeBool
+            4u << 16 | 23u, 9u, 5u, 4u,                                // %9 = OpTypeVector %5 4
+            4u << 16 | 32u, 10u, 1u, 9u,                               // %10 = OpTypePointer Input %9
+            4u << 16 | 32u, 11u, 3u, 9u,                               // %11 = OpTypePointer Output %9
+            4u << 16 | 59u, 10u, 12u, 1u,                              // %12 = OpVariable Input
+            4u << 16 | 59u, 11u, 13u, 3u,                              // %13 = OpVariable Output
+            4u << 16 | 43u, 5u, 14u, 0u,                               // %14 = 0.0f
+            4u << 16 | 43u, 5u, 15u, 0x00800000u,                      // %15 = MINN (2^-126)
+            4u << 16 | 43u, 7u, 16u, 0u,                               // %16 = 0i
+            4u << 16 | 43u, 7u, 17u, 1u,                               // %17 = 1i
+            4u << 16 | 43u, 7u, 18u, 0x7fffffffu,                      // %18 = iabs
+            4u << 16 | 43u, 7u, 19u, 0x80000000u,                      // %19 = isign
+            4u << 16 | 43u, 6u, 20u, 0x7f7fffffu,                      // %20 = u7f7fffff
+            4u << 16 | 43u, 6u, 21u, 0x00800000u,                      // %21 = u00800000
+            5u << 16 | 54u, 3u, 2u, 0u, 4u,                            // %2 = OpFunction
+            2u << 16 | 248u, 22u,                                      // OpLabel %22
+            4u << 16 | 61u, 9u, 23u, 12u,                              // %23 = OpLoad %v4 %12
+            5u << 16 | 81u, 5u, 24u, 23u, 0u,                          // %24 = extract a
+            4u << 16 | 124u, 7u, 25u, 24u,                             // %25 = bitcast a -> int
+            5u << 16 | 81u, 5u, 26u, 23u, 1u,                          // %26 = extract b
+            // ftzcmp: flush(b) < 0.0 -> b <= -MINN, isnan(flush(b)) -> isnan(b)
+            6u << 16 | 12u, 5u, 28u, 1u, 4u, 26u,                      // %28 = FAbs(b)
+            5u << 16 | 184u, 8u, 29u, 28u, 15u,                        // %29 = %28 < MINN
+            6u << 16 | 169u, 5u, 30u, 29u, 14u, 26u,                   // %30 = Select %29 0.0 b
+            5u << 16 | 184u, 8u, 31u, 30u, 14u,                        // %31 = flush(b) < 0.0 (OpFOrdLessThan)
+            4u << 16 | 156u, 8u, 32u, 30u,                             // %32 = IsNan(flush(b))
+            5u << 16 | 166u, 8u, 33u, 31u, 32u,                        // %33 = LogicalOr %31 %32
+            6u << 16 | 169u, 5u, 34u, 33u, 24u, 26u,                   // %34 = Select %33 a b
+            // minmax folded against 0.0: (ab << 1 == 0) ? 0i : bitcast(FMax(0.0, a)) -> bitcast(FMax(0.0, a))
+            5u << 16 | 196u, 7u, 35u, 25u, 17u,                        // %35 = ab << 1
+            5u << 16 | 170u, 8u, 36u, 35u, 16u,                        // %36 = %35 == 0
+            7u << 16 | 12u, 5u, 37u, 1u, 40u, 14u, 24u,                // %37 = FMax(0.0, a)
+            4u << 16 | 124u, 7u, 38u, 37u,                             // %38 = bitcast %37 -> int
+            6u << 16 | 169u, 7u, 39u, 36u, 16u, 38u,                   // %39 = Select %36 0 %38
+            4u << 16 | 124u, 5u, 40u, 39u,                             // %40 = bitcast %39 -> float
+            // round + flush: FMul -> rz -> ftz
+            5u << 16 | 133u, 5u, 41u, 24u, 26u,                        // %41 = a * b
+            4u << 16 | 124u, 7u, 42u, 41u,                             // %42 = bitcast %41 -> int
+            5u << 16 | 199u, 7u, 43u, 42u, 18u,                        // %43 = %42 & iabs
+            5u << 16 | 130u, 7u, 44u, 43u, 17u,                        // %44 = %43 - 1
+            4u << 16 | 124u, 6u, 45u, 44u,                             // %45 = bitcast -> uint
+            5u << 16 | 176u, 8u, 46u, 45u, 20u,                        // %46 = %45 <u u7f7fffff
+            5u << 16 | 130u, 7u, 47u, 42u, 17u,                        // %47 = %42 - 1
+            6u << 16 | 169u, 7u, 48u, 46u, 47u, 42u,                   // %48 = Select %46 %47 %42 (round)
+            5u << 16 | 199u, 7u, 49u, 48u, 18u,                        // %49 = %48 & iabs
+            4u << 16 | 124u, 6u, 50u, 49u,                             // %50 = bitcast -> uint
+            5u << 16 | 176u, 8u, 51u, 50u, 21u,                        // %51 = %50 <u u00800000
+            5u << 16 | 199u, 7u, 52u, 48u, 19u,                        // %52 = %48 & isign
+            6u << 16 | 169u, 7u, 53u, 51u, 52u, 48u,                   // %53 = Select %51 %52 %48 (flush)
+            // look-alike select that must stay
+            6u << 16 | 169u, 7u, 54u, 36u, 47u, 42u,                   // %54 = Select %36 %47 %42
+            4u << 16 | 124u, 5u, 55u, 53u,                             // %55 = bitcast %53 -> float
+            4u << 16 | 124u, 5u, 56u, 54u,                             // %56 = bitcast %54 -> float
+            7u << 16 | 80u, 9u, 57u, 34u, 40u, 55u, 56u,               // %57 = OpCompositeConstruct %v4
+            3u << 16 | 62u, 13u, 57u,                                  // OpStore %13 %57
+            1u << 16 | 253u,                                           // OpReturn
+            1u << 16 | 56u,                                            // OpFunctionEnd
+        };
+        size_t onw = 0; int rew = 0;
+        uint32_t *out = vka_spv_pvr_lean(lean_spv, sizeof lean_spv / 4, VKA_PVR_LEAN_ALL, &onw, &rew);
+        CHECK(out != NULL && rew == 5 && onw < sizeof lean_spv / 4, "vka_spv_pvr_lean rewrote %d ops (%zu -> %zu words)", rew, sizeof lean_spv / 4, onw);
+        if (out) {
+            int n_uless = 0, n_isub = 0, n_le = 0, n_neg_minn = 0, n_sel = 0;
+            for (size_t i = 5; i < onw;) {
+                uint32_t op = out[i] & 0xffffu, wc = out[i] >> 16;
+                if (op == 176u) n_uless++;
+                else if (op == 130u) n_isub++;
+                else if (op == 188u /*OpFOrdLessThanEqual*/) n_le++;
+                else if (op == 43u && wc == 4u && out[i + 3] == 0x80800000u) n_neg_minn++;
+                else if (op == 169u) n_sel++;
+                i += wc;
+            }
+            CHECK(n_uless == 0 && n_isub == 1 && n_le == 1 && n_neg_minn == 1 && n_sel == 2,
+                  "vka_spv_pvr_lean kept lookalike and rewrote ftzcmp (uless=%d isub=%d le=%d negminn=%d sel=%d)", n_uless, n_isub, n_le, n_neg_minn, n_sel);
+            free(out);
+        }
+    }
     // PEANUTS end
     printf("t_android_spvpatch: %s%s\n", g_fail ? "FAILED" : "ok", val ? "" : " (no spirv-val: structure only)");
     return g_fail != 0;

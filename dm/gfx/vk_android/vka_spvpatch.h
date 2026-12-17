@@ -109,4 +109,16 @@ static inline int vka_spv_addr64_wanted(int sw, int has_int64) { return sw < 0 ?
 // OpAccessChain/OpInBoundsAccessChain from that variable uses constant indices and its pointer never escapes; else struct_bytes.
 typedef struct { uint32_t struct_bytes, read_bytes; } vka_spv_ub_bound;
 int vka_spv_ub_bounds(const uint32_t *w, size_t nw, uint32_t base_binding, vka_spv_ub_bound out[64]);
+// PEANUTS: PowerVR SPIR-V float/gather lean pass (runtime counterpart of vk_android_pvr.py pvr_lean).
+// Returns NULL if nothing changed; else a malloc'd SPIR-V word buffer of *out_nw words.
+enum {
+    VKA_PVR_LEAN_ROUND        = 1u << 0,
+    VKA_PVR_LEAN_FLUSH        = 1u << 1,
+    VKA_PVR_LEAN_FTZCMP       = 1u << 2,
+    VKA_PVR_LEAN_MINMAX       = 1u << 3,
+    VKA_PVR_LEAN_FTZVAR       = 1u << 4,
+    VKA_PVR_LEAN_NOGATHERBIAS = 1u << 5,
+    VKA_PVR_LEAN_ALL          = VKA_PVR_LEAN_ROUND | VKA_PVR_LEAN_FLUSH | VKA_PVR_LEAN_FTZCMP | VKA_PVR_LEAN_MINMAX,
+};
+uint32_t *vka_spv_pvr_lean(const uint32_t *w, size_t nw, unsigned rules, size_t *out_nw, int *out_rewrites);
 // PEANUTS end

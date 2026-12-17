@@ -1841,6 +1841,17 @@ static void as_start(void) {
     if (v) VLOG("asynchronous pipelines: %d of %d background threads (DM_VK_PSO_ASYNC): a pipeline the cache lacks is made off the frame path and its draws are skipped until then", g_as_n, v);
 }
 static int as_threads(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, as_start); return g_as_n; }
+// DM_VK_PSO_STEAL (live, default 1): when a waiting thread needs a busy non-prewarm pipeline synchronously, steal it from the async queue instead of sleeping behind lower-priority background workers
+static as_job *as_steal(gval *g) {
+    if (!VKA_ENV("DM_VK_PSO_STEAL", 1)) return NULL;
+    pthread_mutex_lock(&g_as_mu);
+    as_job **pp = &g_as_head;
+    while (*pp && (*pp)->g != g) pp = &(*pp)->next;
+    as_job *j = *pp;
+    if (j) { *pp = j->next; if (g_as_tail == &j->next) g_as_tail = pp; atomic_fetch_sub(&g_as_depth, 1); }
+    pthread_mutex_unlock(&g_as_mu);
+    return j;
+}
 static void as_queue(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, uint64_t t0) {
     as_job *j = malloc(sizeof *j);
     if (!j) { gfx_build(g, len, sh, lay, k, 0, 0, t0); return; }
@@ -2481,7 +2492,11 @@ static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader 
     if (g) {
         if (!prewarm && g->swh) sw_used(g);   // PEANUTS: Smoother next start: a pipeline made ahead from the list, used
         if (g->busy && (prewarm || async)) { pthread_mutex_unlock(&g_mu); return prewarm ? NULL : g; }
-        if (g->busy) busy_wait(g);
+        if (g->busy) {
+            as_job *j = !g->pw ? as_steal(g) : NULL;
+            if (j) { pthread_mutex_unlock(&g_mu); gfx_build(g, j->len, j->sh, &j->lay, &j->k, 0, 0, j->t0); free(j); return g; }
+            busy_wait(g);
+        }
         pthread_mutex_unlock(&g_mu);
         return g;
     }
@@ -2721,6 +2736,16 @@ static void cq_start(void) {
     if (!g_cq_up) VRED("compute lane: no thread; compute pipelines go through the graphics queue"); else VLOG("compute lane: %d thread%s beside the graphics gate (DM_VK_CS_LANE)", g_cq_up, g_cq_up > 1 ? "s" : "");
 }
 static int cq_on(void) { static int on = -1; if (on < 0) on = VKA_ENV("DM_VK_CS_LANE", 2) != 0; return on; }
+static as_job *cq_steal(gval *g) {
+    if (!VKA_ENV("DM_VK_PSO_STEAL", 1)) return NULL;
+    pthread_mutex_lock(&g_cq_mu);
+    as_job **pp = &g_cq_head;
+    while (*pp && (*pp)->g != g) pp = &(*pp)->next;
+    as_job *j = *pp;
+    if (j) { *pp = j->next; atomic_fetch_sub(&g_as_depth, 1); }
+    pthread_mutex_unlock(&g_cq_mu);
+    return j ? j : as_steal(g);
+}
 // PEANUTS end
 static int cs_async_on(void) { return VKA_ENV("DM_VK_CS_ASYNC", 1) && as_threads() > 0; }
 static void cs_queue(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModule csm, uint64_t um, uint64_t sm, uint64_t fm, uint64_t h4, uint64_t h2) {   // PEANUTS: csm, um, sm
@@ -2764,7 +2789,11 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
             if (async) atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed);
             return VK_NULL_HANDLE;
         }
-        if (g->busy) busy_wait(g);
+        if (g->busy) {
+            as_job *j = !g->pw ? cq_steal(g) : NULL;
+            if (j) { pthread_mutex_unlock(&g_mu); cs_build(g, j->sh[5], &j->lay, csm, j->um, j->sm, j->fm, j->h4, j->h2, 0, 0); free(j); return __atomic_load_n(&g->p, __ATOMIC_ACQUIRE); }
+            busy_wait(g);
+        }
         VkPipeline p = g->p; pthread_mutex_unlock(&g_mu); return p;
     }
     g = calloc(1, sizeof *g); g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; km_put(&g_cs, &k, h, g);

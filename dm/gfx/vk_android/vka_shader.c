@@ -824,6 +824,33 @@ static void pvr_relaxed_precision(uint64_t key, uint32_t **words, size_t *bytes)
     *bytes = o * sizeof *out;
 }
 
+// PEANUTS: PowerVR D-Series SPIR-V float/gather lean pass (runtime counterpart of vk_android_pvr.py).
+// Strips Switch-exact Metal helper bloat (round, flush, ftzcmp, minmax) and optionally gather bias so
+// existing pre-translated shader libraries benefit immediately without rebuilding.
+static void pvr_lean(uint64_t key, uint32_t **words, size_t *bytes) {
+    int mode = VKA_ENV("DM_VK_PVR_LEAN", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY);
+    if (mode <= 0) return;
+    unsigned rules = VKA_PVR_LEAN_ALL;
+    if (mode >= 2) rules |= VKA_PVR_LEAN_NOGATHERBIAS;
+    if (mode >= 3) rules |= VKA_PVR_LEAN_FTZVAR;
+    size_t nw = 0; int rew = 0;
+    uint32_t *out = vka_spv_pvr_lean(*words, *bytes / sizeof **words, rules, &nw, &rew);
+    if (!out) return;
+    static _Atomic uint64_t total_shaders, total_rew, total_saved_words;
+    size_t old_nw = *bytes / sizeof **words;
+    uint64_t sc = atomic_fetch_add(&total_shaders, 1) + 1;
+    atomic_fetch_add(&total_rew, (uint64_t)rew);
+    if (old_nw > nw) atomic_fetch_add(&total_saved_words, (uint64_t)(old_nw - nw));
+    if (sc == 1 || sc == 16 || sc == 64 || sc == 256 || (sc & 511) == 0) {
+        VLOG("pvr lean (DM_VK_PVR_LEAN=%d): %llu shaders rewritten (latest %016llx: %d ops, %zu->%zu words; total %llu ops, %llu KiB SPIR-V saved)",
+             mode, (unsigned long long)sc, (unsigned long long)key, rew, old_nw, nw,
+             (unsigned long long)atomic_load(&total_rew), (unsigned long long)(atomic_load(&total_saved_words) * 4 / 1024));
+    }
+    free(*words);
+    *words = out;
+    *bytes = nw * sizeof **words;
+}
+
 static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_t *nb) {
     if (e->stage == DMSH_VK_STAGE_FS) {   // PEANUTS(upstream-candidate): apply depth precision to existing packs and every derived pixel module.
         size_t count = 0;
@@ -837,6 +864,7 @@ static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_
     pvr_bitcast_roundtrip(key, w, nb);
     pvr_unorm_trunc(key, w, nb);
     if (e->stage == DMSH_VK_STAGE_FS) pvr_invert_frontfacing(key, w, nb);
+    pvr_lean(key, w, nb);
     if (e->stage == DMSH_VK_STAGE_FS) pvr_relaxed_precision(key, w, nb);
 }
 // PEANUTS begin: tables of texture handles read through the texture pool (vka_spv_table_pool has the why: the translator's 32-element arrays over Hogwarts Legacy's
