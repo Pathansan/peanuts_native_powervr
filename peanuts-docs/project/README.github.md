@@ -90,7 +90,7 @@ Peanuts Native 0.2.2.1 includes 197 games. The Companion column shows whether a 
 | Europa | `0100C8E01DD16000` | 1.4.0 | No |  |
 | FANTASIAN Neo Dimension | `01001BB01E8E2000` | 1.0.0, 1.0.2 | No | <a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
 | FANTASY LIFE i: The Girl Who Steals Time | `0100755017EE0000` | 1.5.0, 2.2.0 | Yes | <a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| FINAL FANTASY (Pixel Remaster) | `01000EA014150000` | 1.2.0 | No | <a href="https://github.com/shamonj03"><img src="https://img.shields.io/badge/shamonj03-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="shamonj03"></a> |
+| FINAL FANTASY (Pixel Remaster) | `01000EA014150000` | 1.2.0 | Yes | <a href="https://github.com/shamonj03"><img src="https://img.shields.io/badge/shamonj03-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="shamonj03"></a> |
 | FINAL FANTASY RESONANCE | `0100606026F12000` | 1.0.1 | Yes |  |
 | FINAL FANTASY RESONANCE (Asian release) | `0100B8A026F14000` | 1.0.1 | No | <a href="https://github.com/joonhyuk"><img src="https://img.shields.io/badge/joonhyuk-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="joonhyuk"></a> |
 | FINAL FANTASY TACTICS - The Ivalice Chronicles | `010038B015560000` | 1.2.0, 1.4.0, 1.5.0 | No |  |

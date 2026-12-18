@@ -1413,7 +1413,7 @@
       ],
       "readme_update": "1.2.0",
       "package": "v262144",
-      "companion": false,
+      "companion": true,
       "since": "0.1.9",
       "contributors": [
         "shamonj03"
