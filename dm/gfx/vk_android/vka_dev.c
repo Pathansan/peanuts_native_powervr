@@ -19,7 +19,7 @@ _Static_assert(VKA_DRV_PVR == VK_DRIVER_ID_IMAGINATION_PROPRIETARY && VKA_DRV_QC
 // One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
 // that is set (env.txt, the launcher, live control before this point) prints nothing: its value is the player's
 static void auto_log(const vka_auto_in *in, const char *name) {
-    vka_auto_rule r[16]; int n = vka_auto_rules(in, r, 16);
+    vka_auto_rule r[24]; int n = vka_auto_rules(in, r, 24);
     for (int i = 0; i < n; i++) {
         char v[64], b[256];
         if (vka_env_str(r[i].key, v, sizeof v)) continue;
@@ -620,7 +620,6 @@ VkResult vka_host_signal(VkSemaphore s, uint64_t v) {
 }
 
 static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal, VkFence fence);
-static void scratch_flush(int c);
 // Every vka_submit's time waiting for the queue's lock and in the driver's vkQueueSubmit, and the calls (cumulative; the pace cost line, vka_perf.c)
 static _Atomic uint64_t g_qs_lock_ns, g_qs_call_ns, g_qs_n;
 void vka_submit_stats(uint64_t *lock_ns, uint64_t *call_ns, uint64_t *n) { *lock_ns = g_qs_lock_ns; *call_ns = g_qs_call_ns; *n = g_qs_n; }
@@ -637,7 +636,6 @@ VkResult vka_submit_fence(VkCommandBuffer cb, uint64_t signal, VkFence fence, ui
     return submit_x(cb, signal, gs ? 1 : 0, &gs, &gate, &st, VK_NULL_HANDLE, fence);
 }
 static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal, VkFence fence) {
-    if (cb) scratch_flush(0);
     VkSemaphore sig[2]; uint64_t sv[2]; uint32_t ns = 0;
     VkFence hf = signal && V.tl_host ? tls_fence() : VK_NULL_HANDLE;   // host-signalled timelines: the fence after which the host signals `signal`
     if (signal && !hf) { sig[ns] = V.tl; sv[ns++] = signal; }
@@ -723,7 +721,6 @@ static int subq_init(void) {
 }
 int vka_submit_async(VkCommandBuffer cb, uint64_t signal, VkFence fence, uint64_t gate) {
     if (!subq_init()) return 0;
-    if (cb) scratch_flush(0);
     pthread_mutex_lock(&g_subq.mu);
     while (g_subq.tail - g_subq.head >= SUBQ_N) pthread_cond_wait(&g_subq.cv, &g_subq.mu);
     g_subq.q[g_subq.tail++ % SUBQ_N] = (subq_ent){cb, signal, gate, fence};
@@ -1128,6 +1125,10 @@ static void scratch_flush_locked(int c) {
     if (nr) vk.vkFlushMappedMemoryRanges(V.dev, nr, mr);
 }
 static void scratch_flush(int c) { pthread_mutex_lock(&g_smu); scratch_flush_locked(c); pthread_mutex_unlock(&g_smu); }
+// PEANUTS: the submission's scratch written so far, made visible to the GPU (non-coherent memory types). Only the replay thread may call it, before it hands a part or a
+// commit to the encoder or vk-submit thread: vka_scratch moves `used` on before the caller fills the span, so a flush from another thread would mark a span still being
+// written as flushed, and its bytes would never be
+void vka_scratch_flush(void) { scratch_flush(0); }
 static int sblk_idle(const sblk *b, uint64_t done, uint64_t udone) { return b->fence <= (b->up ? udone : done); }
 static sblk *sblk_new(VkDeviceSize n) {
     sblk *b = calloc(1, sizeof *b); b->size = n;

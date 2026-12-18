@@ -481,12 +481,14 @@ static void gpu_tag_begin(uint64_t f) {
     if (atomic_load(&g_gpu[k].frame) != f) { atomic_store(&g_gpu[k].frame, f); atomic_store(&g_gpu[k].ns, 0); atomic_store(&g_gpu[k].pending, 0); atomic_store(&g_gpu[k].t0, UINT64_MAX); atomic_store(&g_gpu[k].t1, 0); atomic_store(&g_gpu[k].span, 0); }
     atomic_fetch_add(&g_gpu[k].pending, 1);
 }
+static uint64_t g_slot_tmax[8]; static uint32_t g_dry_n;   // PEANUTS: (DM_VK_CHUNK_DRY, below)
 static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its two timestamps are there
     if (!g_slot_ts[slot]) return;
     g_slot_ts[slot] = 0;
     uint32_t np = g_slot_parts[slot] ? g_slot_parts[slot] : 1; if (np > NCHUNK + 1) np = NCHUNK + 1;
     uint64_t f = g_slot_frame[slot], t[QPS]; unsigned k = f % GRING;
     int ok = !qf.get(V.dev, g_qp, slot * QPS, 2 * np, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT);
+    g_slot_tmax[slot] = ok ? t[2 * np - 1] : UINT64_MAX;   // PEANUTS: gpu_dry: the slot's next use is told from this one by it
     if (atomic_load(&g_gpu[k].frame) != f) return;
     if (ok && t[2 * np - 1] > t[0]) {
         // Busy: each part from its top (or the previous part's bottom, when the part's top was written while the previous part still ran) to its bottom
@@ -666,6 +668,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     int chunk_set = VKA_ENV("DM_VK_CHUNK", -1) >= 0;
     g_chunk_draws = VKA_ENV("DM_VK_CHUNK", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 50 : 150);   // live: from the next submission
     g_chunk_pvr_adapt = !chunk_set && V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY && g_prev_sub_draws >= 1500;
+    { int dn = VKA_ENV("DM_VK_CHUNK_DRY", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 150 : 0); g_dry_n = dn > 0 ? (uint32_t)dn : 0; }   // PEANUTS
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
@@ -729,6 +732,7 @@ static void chunk(void) {
     vka_ub_flush();          // PEANUTS: flush outside-pass deferred inline uniform updates before part submit
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
     vka_tex_gw_part();   // PEANUTS(upstream-candidate): the part's GPU writes are on the queue from here (vka_tex.c gw_src_overwritten)
+    vka_scratch_flush();   // PEANUTS: here, on the thread that fills the scratch spans (vka_dev.c)
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
     if (vka_enc_call(part_submit, &pe, sizeof pe)) { vka_enc_call(part_begin, &pb, sizeof pb); vka_enc_switch(next); }
     else { part_submit(&pe); part_begin(&pb); }
@@ -741,6 +745,24 @@ static void chunk(void) {
 // PEANUTS: DM_VK_CHUNK_PASS's default, on its own line to change after a wider comparison: 150 since 2026-11-21 (was 600), measured only on Breath of the Wild with
 // Turnip (see DM_VK_CHUNK above). Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler, in every game
 #define VKA_CHUNK_PASS_DEFAULT 150   // PEANUTS: DM_VK_CHUNK_PASS default
+// PEANUTS begin: DM_VK_CHUNK_DRY=n (live; default 150 on PowerVR, 0 = off elsewhere): a pass is also split, as by DM_VK_CHUNK_PASS, when the GPU has finished everything handed
+// to it and the pass has had n draws in the part in progress. A split costs a store and a load of the pass's targets, so it is made only while the GPU has nothing else to do,
+// and each one doubles n for the rest of the submission (150, 300, 600, ...): a pass of 2,000 draws is split about three times. Breath of the Wild's field records
+// ~2,150 of its ~3,800 draws in one pass, and the GPU waited ~5 ms for all of it, in a game that submits frame N+1 only after frame N's GPU work; the idle GPU also clocked
+// down. Pixel 10 Pro XL, same spot, 30 fps cap, fixed splits every 450 draws and DM_VK_TBDR_BARRIER=1: 25.3 -> 30.0 fps (2026-12-18)
+static uint32_t g_dry_n;        // draws before the next such split (0: off), set at each submission's start
+static uint64_t g_dry_at;       // g_stat_draws from which gpu_dry is asked again
+static uint64_t g_slot_tmax[8] = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};   // the slot's last use's last timestamp (gpu_slot_done)
+// The GPU has finished every part of this submission handed over so far (with none yet: the submission before it). Read without waiting. A slot's queries hold its last
+// use's times until the GPU runs the reset in the first part, so a time counts only when it is later than those; no time read yet, or none to compare with: not dry
+static int gpu_dry(void) {
+    unsigned k = (g_slot_i - 1) % NSLOT; uint32_t np = g_slot_parts[k];
+    if (!g_slot_ts[k] || np > NCHUNK + 1) return 0;
+    if (np < 2) { unsigned p = (k + NSLOT - 1) % NSLOT; return g_slot[p].fence && !g_slot[p].vf_on && g_slot[p].fence <= vka_done(); }
+    uint64_t t = 0;
+    return g_slot_tmax[k] != UINT64_MAX && !qf.get(V.dev, g_qp, k * QPS + 2 * (np - 2) + 1, 1, sizeof t, &t, 8, VK_QUERY_RESULT_64_BIT) && t > g_slot_tmax[k];
+}
+// PEANUTS end
 // DM_VK_CHUNK_PASS=n (live; default VKA_CHUNK_PASS_DEFAULT, 0 = off): a pass that has had n draws in the part in progress is also ended there and the part submitted; the next draw opens it again over the
 // same targets (loadOp LOAD, after the pass end's barrier), so its contents and the draws' order are kept. A pass of 1,700 draws whose GPU work (14-18 ms) only began after
 // all of it was recorded then starts on the GPU while the rest is recorded. Donkey Kong Bananza's level (Adreno 840, DM_VK_GPUPROF): the extra splits cost no measurable GPU
@@ -757,7 +779,11 @@ static inline void chunk_check(void) {
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
     if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_tbdr_end(5); vka_rp_end(); chunk(); return; }
-    int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 0 : VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: off on PowerVR TBDR (avoids mid-pass tile store+reload)
+    int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 0 : VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: off on PowerVR TBDR (avoids mid-pass tile store+reload); DM_VK_CHUNK_DRY there
+    if (cp <= 0 && g_dry_n && in >= g_dry_n && g_stat_draws >= g_dry_at && vka_rp_open_for(&S.rt, S.has_rt)) {
+        g_dry_at = g_stat_draws + 16;   // (the question to the driver: every 16 draws)
+        if (gpu_dry()) { cp = (int)g_dry_n; g_dry_n *= 2; }
+    }
     if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);
         if ((uint64_t)w * h >= (16ull << 20)) return;   // a 6400x6400 ink map costs ~400 MB to store and load on a tiler: never split it mid-pass for chunking
@@ -838,6 +864,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     uint64_t tc1 = now_ns(); g_t_cm_up += tc1 - tc0;
     unsigned ks = (g_slot_i - 1) % NSLOT;
     if (!signal && !g_slot[ks].vf) { VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; if (vk.vkCreateFence(V.dev, &fi, NULL, &g_slot[ks].vf)) g_slot[ks].vf = VK_NULL_HANDLE; }
+    vka_scratch_flush();   // PEANUTS: as in chunk
     { uint64_t gate = gate_take(); VkFence vf = !signal ? g_slot[ks].vf : VK_NULL_HANDLE;
       if (!r && !vka_submit_async(g_cb, signal, vf, gate)) r = vka_submit_fence(g_cb, signal, vf, gate); }
     if (!r && !signal && g_slot[ks].vf) g_slot[ks].vf_on = 1;   // (no fence made: the slot waits for the timeline, as a signalled one)
@@ -2046,6 +2073,7 @@ uint32_t vka_exec_store_dc(vka_img *const im[9], uint32_t cand_mask, int *chunk_
     p_scissor cur_sc = S.sc; int cur_has_sc = S.has_sc;
     int same_pass = 1;
     int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 0 : VKA_CHUNK_PASS_DEFAULT);
+    if (cp <= 0) cp = (int)g_dry_n;   // PEANUTS: DM_VK_CHUNK_DRY may split the pass from there on: its targets are then stored
     uint32_t part_draws = (uint32_t)(g_stat_draws - g_chunk_d0);
     for (int step = 0; step < 2048 && elig; step++) {
         op_hdr h; memcpy(&h, q, sizeof h);

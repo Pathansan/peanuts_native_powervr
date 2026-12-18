@@ -405,7 +405,7 @@ public final class MainActivity extends Activity {
         Ui.Setting bctRow = new Ui.Setting(this, "🧩", "BCn texture transcode", null).chevron(this);
         bctRow.value(Prefs.BC_TRANSCODE_NAMES[Prefs.bcTranscode(this)]);
         bctRow.view.setOnClickListener(v -> {
-            android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this).setTitle("BCn texture transcode")
+            android.app.AlertDialog dlg = new dev.peanuts.ui.Sheet(this).setTitle("BCn texture transcode")
                     .setSingleChoiceItems(Prefs.BC_TRANSCODE_NAMES, Prefs.bcTranscode(this), (x, w) -> {
                         Prefs.bcTranscode(this, w);
                         bctRow.value(Prefs.BC_TRANSCODE_NAMES[w]);

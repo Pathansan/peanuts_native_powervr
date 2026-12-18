@@ -30,7 +30,7 @@ public final class GameHelp {
         m.put("FSR sharpness", "How strongly FSR sharpens the picture. Higher is crisper and can show hard edges.");
         m.put("Display", "Fit keeps the game's shape with bars at its sides, Stretch fills the screen, and Fill lets a game that can draw for this screen's shape fill it.");
         m.put("Aspect ratio", "A wider picture where the game can draw one. From the next start.");
-        m.put("BCn texture transcode", "Chooses how BC1–BC7 textures are decoded on GPUs without hardware BCn support: CPU ASTC / BCn (default), GPU RGB (compute shader), or Hybrid (GPU BC6H + CPU ASTC). From the next start.");
+        m.put("BCn texture transcode", "Chooses how BC1 to BC7 textures are decoded when the GPU cannot read them: on the CPU as ASTC (default), on the GPU as RGB, or a mix of both. From the next start.");
         m.put("Frame rate cap", "The highest frame rate this game runs at. A lower cap saves battery and keeps the device cooler. It changes at once in a running game.");
         m.put("Hold 60 fps", "Keeps the game at 60 when a frame is late, instead of dropping to 30.");
         m.put("Full game speed", "Keeps the game at its normal speed when the frame rate drops. Off, it slows down with the frame rate, as on the console.");

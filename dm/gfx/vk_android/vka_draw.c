@@ -237,7 +237,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_tbdr_load_dc = VKA_ENV("DM_VK_TBDR_LOAD_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 2 : 0);
     g_tbdr_store_dc = VKA_ENV("DM_VK_TBDR_STORE_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY);
     g_tbdr_log = VKA_ENV("DM_VK_TBDR_LOG", 0);
-    g_tbdr_barrier = VKA_ENV("DM_VK_TBDR_BARRIER", 0);
+    g_tbdr_barrier = VKA_ENV("DM_VK_TBDR_BARRIER", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY);
     g_ds_pass = VKA_ENV("DM_VK_DS_PASS", 1);
     g_rp_area = VKA_ENV("DM_VK_RP_AREA", 1);
     g_ub_defer_persist = VKA_ENV("DM_VK_UB_DEFER_PERSIST", 1) != 0;
@@ -1121,21 +1121,6 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     PC.n = nkeep;
     if (nkeep) memcpy(PC.c, keep, (size_t)nkeep * sizeof keep[0]);
     if (nout) vka_clear_outside_batch(out, nout);
-    // PEANUTS(upstream-candidate) begin: loaded color attachment written only by shader imageStore uses DONT_CARE store
-    { uint8_t img_mask = rw_img ? draw_img_alias_colors(sh, d, R.catt, n) : 0;
-      if (img_mask) rmask = draw_rast_colors(sh, d);
-      for (int i = 0; i < n; i++) {
-          if (!ca[i].imageView) continue;
-          int loaded = ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD && !(late_c >> i & 1);
-          if (loaded) R.c_load |= (uint8_t)(1u << i);
-          if (loaded && (img_mask >> i & 1) && !(rmask >> i & 1)) {
-              ca[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; R.c_dc |= (uint8_t)(1u << i);
-              static _Atomic int dc_logged;
-              if (atomic_fetch_add(&dc_logged, 1) < 4)
-                  VLOG("image-only color attachment %d (%ux%u format %d): storeOp DONT_CARE", i, w, h, R.cf[i]);
-          }
-      } }
-    // PEANUTS(upstream-candidate) end
     uint32_t load_dc = 0, store_dc = 0;
     if (rd_only) {
         for (int i = 0; i < n; i++) if (ca[i].imageView) { load_dc |= 1u << i; store_dc |= 1u << i; }
@@ -2096,8 +2081,8 @@ static struct { int valid; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; 
 static struct { int valid; vka_gmem_gen_t gen; vka_span s; } g_gm;   // PEANUTS: segment + sparse pair gen
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 static struct { int valid, alpha; uint32_t ref; float rs0, v; vka_span s; } g_sm_rs;   // PEANUTS: the support buffer with the resolution scale in it (rs_support), kept as g_sm_ref is
-static int g_drv_memo = 1, g_drv_stamp = 1, g_sb_gw = 0, g_tbuf_mode = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
-static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); g_sb_gw = VKA_ENV("DM_VK_SB_GW", DM_GAME_SB_GW); g_tbuf_mode = VKA_ENV("DM_VK_TBUF", 1); g_sb_unbounded = VKA_ENV("DM_VK_SB_UNBOUNDED", 1); }
+static int g_drv_memo = 1, g_drv_stamp = 1, g_sb_gw = 1, g_tbuf_mode = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
+static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); g_sb_gw = VKA_ENV("DM_VK_SB_GW", 1); g_tbuf_mode = VKA_ENV("DM_VK_TBUF", 1); g_sb_unbounded = VKA_ENV("DM_VK_SB_UNBOUNDED", 1); }
 // What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample
 // PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same
 // key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission,

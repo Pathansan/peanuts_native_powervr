@@ -96,6 +96,13 @@ int main(void) {
     CHECK(!val(r, n, "DM_VK_DESC_LOCK"), "512.863: no descriptor lock");
     // PEANUTS end
 
+    // PEANUTS begin: PowerVR: the pass split and barrier rules are listed, and vka_dev.c's array (24) holds every rule
+    { vka_auto_rule p[24]; n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_PVR}, p, 24);
+      CHECK((v = val(p, n, "DM_VK_CHUNK_DRY")) && !strcmp(v, "150"), "PowerVR: long passes split while the GPU is dry");
+      CHECK((v = val(p, n, "DM_VK_TBDR_BARRIER")) && !strcmp(v, "1"), "PowerVR: pass-end barriers scoped");
+      CHECK(n < 24, "PowerVR: %d rules fill the array", n); }
+    // PEANUTS end
+
     // Another driver (Mali, 9): nothing; the cap on the output is kept
     CHECK(vka_auto_rules(&(vka_auto_in){.driver_id = 9, .mesh_ext = 1, .vin_dyn_ext = 1, .prof_one_lane = 1, .prof_prepass_cut = 1, .prof_push_desc_off = 1}, r, 16) == 0, "other driver: no rule");   // PEANUTS: push_desc_qcom_old
     CHECK(vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP}, r, 2) == 2, "at most max rules");

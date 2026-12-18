@@ -217,7 +217,7 @@ final class GameSettings {
         if (!aspects(prof).isEmpty())   // a profile with a native aspect mod (game.tsv variant rows labelled w:h)
             picture.add(new Ui.Setting(a, "🔳", "Aspect ratio", v -> aspect(a, g, again)).value(aspectLabel(a, id)).chevron(a));
         picture.add(new Ui.Setting(a, "🧩", "BCn texture transcode", v -> {
-            AlertDialog dlg = new AlertDialog.Builder(a).setTitle("BCn texture transcode · " + g.name)
+            AlertDialog dlg = new dev.peanuts.ui.Sheet(a).setTitle("BCn texture transcode · " + g.name)
                     .setSingleChoiceItems(Prefs.BC_TRANSCODE_NAMES, Prefs.bcTranscode(a, id), (x, w) -> {
                         Prefs.bcTranscode(a, id, w);
                         x.dismiss();
