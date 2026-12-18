@@ -414,8 +414,8 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
 enum { NPC = 32 };
 static struct { int n; vka_pclear c[NPC]; } PC;
 static void rp_end_opt(int keep_pc);
-static void pc_flush(void) { int n = PC.n; PC.n = 0; if (n) vka_clear_outside_batch(PC.c, n); }
-void vka_pc_flush(void) { if (PC.n) { if (R.on) { vka_tbdr_end(6); rp_end_opt(1); } pc_flush(); } }
+static void pc_flush(void) { if (R.on) { vka_tbdr_end(6); rp_end_opt(1); } int n = PC.n; PC.n = 0; if (n) vka_clear_outside_batch(PC.c, n); }
+void vka_pc_flush(void) { if (PC.n) pc_flush(); }
 void vka_pc_flush_img(const vka_img *im) {
     if (!PC.n || !im) return;
     for (int i = 0; i < PC.n; i++) if (PC.c[i].im == im) { vka_pc_flush(); return; }
@@ -602,8 +602,7 @@ static uint64_t g_bar_in, g_bar_kept, g_bar_late;
 int vka_rp_on(void) { return R.on; }
 static void rp_end_opt(int keep_pc) {
     vka_rcg_close();   // PEANUTS: DM_VK_RC_GPU: a conditional rendering begun in the pass ends in it, before the pending clears (which no render condition covers)
-    if (!keep_pc && PC.n) pc_flush();
-    if (!R.on) { if (g_cb && vka_tf_pending()) vka_tf_flush(g_cb); return; }
+    if (!R.on) { if (!keep_pc && PC.n) pc_flush(); if (g_cb && vka_tf_pending()) vka_tf_flush(g_cb); return; }
     if (g_zlog_pass && zlog_room()) VLOG("zlog pass %llu end", (unsigned long long)vka_n_rp);
     g_zlog_pass = 0;
     vka_oq_pass_end();   // an occlusion query active in the pass ends inside it
@@ -766,6 +765,7 @@ static void rp_end_opt(int keep_pc) {
     vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (vka_tf.c)
     R.on = 0; R.dloop = 0; R.dim = NULL; R.dl0 = 0; vka_tex_feedback(NULL, NULL, 0);   // PEANUTS: R.dloop
     if (vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
+    if (!keep_pc && PC.n) pc_flush();
 }
 void vka_rp_end(void) { rp_end_opt(0); }
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK

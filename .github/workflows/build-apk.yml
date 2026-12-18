@@ -126,7 +126,7 @@ jobs:
           cd android/app
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
             VER="$(cat ../../peanuts/VERSION | tr -d '[:space:]')-powervr"
-            ./gradlew -PnxApp=peanuts -PnxLabel="Peanuts Native" -PnxVersion="$VER" -PnxPackStage="$HOME/.ondevice-stage" apk
+            ./gradlew -PnxApp=peanuts -PnxLabel="Peanuts Native" -PnxVersion="$VER" -PnxNoDevSuffix=true -PnxPackStage="$HOME/.ondevice-stage" apk
           else
             ./gradlew -PnxApp=peanuts -PnxAppId=dev -PnxLabel="Peanuts Dev" -PnxPackStage="$HOME/.ondevice-stage" apk
           fi
