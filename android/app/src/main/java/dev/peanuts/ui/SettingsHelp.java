@@ -57,7 +57,7 @@ public final class SettingsHelp {
         put(m, "CRT filter", "Draws the picture as a CRT shows it: scanlines, and for the CRT looks an aperture-grille mask and a vignette, curved as well. A game can have its own, and the quick menu changes it live.", "Off");
         put(m, "CRT filter on the bottom screen", "Draws the same CRT filter look on a game's companion screen on the bottom screen too, live. Android 13 and later; not on the companion beside the game.", "Off");
         put(m, "Dynamic resolution", "Lets a game draw smaller while a scene is heavy, so its frame rate holds.", "40%");
-        put(m, "BCn texture transcode", "Chooses how BC1–BC7 textures are decoded on GPUs without hardware BCn support: CPU ASTC / BCn (default), GPU RGB (compute shader), or Hybrid (GPU BC6H + CPU ASTC). From the next start.", "CPU ASTC / BCn (default)");
+        put(m, "BCn texture transcode", "Chooses how BC1 to BC7 textures are decoded when the GPU cannot read them: on the CPU as ASTC (default), on the GPU as RGB, or a mix of both. From the next start.", "CPU ASTC / BCn (default)");
         put(m, "Frame rate cap", "The highest frame rate games run at. A lower cap saves battery and keeps the device cooler.", "60 fps");
         put(m, "Frame generation", "Draws frames between the game's own, for smoother motion with a little more input delay. Needs Lossless.dll.", "Off");
         put(m, "Use fast cores", "Keeps the game's busiest threads off the small cores of the processor. Faster, and a little warmer.", "Off");

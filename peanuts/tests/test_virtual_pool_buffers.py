@@ -41,10 +41,6 @@ static struct vpool *vpool_at(const void *pool, uint64_t a) {
     }
     return NULL;
 }
-static const vpte *vpt_get(const struct vpool *v, uint64_t off) {
-    uint64_t l = off >> 21, p = (off >> 12) & (VPT_LEAF - 1);
-    return v->pt && v->pt[l] ? &v->pt[l][p] : NULL;
-}
 '''
 
 SPARSE_HARNESS_MAIN = r'''
