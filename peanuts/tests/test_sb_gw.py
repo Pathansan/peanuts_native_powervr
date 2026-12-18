@@ -97,6 +97,9 @@ static int tb;   // 1: the store was kept as a storage texel buffer's (vka_tex_g
 static uint64_t tracked;
 static void vka_tex_gw_tbuf(uint64_t a, uint64_t n) { (void)a; tracked = n; tb = 1; }
 static void vka_tex_gw_opaque(uint64_t a, uint64_t n) { (void)a; tracked = n; tb = 0; }
+// the block's timing counters, and the switch as vka_draw.c caches it once a submission (drv_memo_reset)
+static uint64_t g_ubs_rw_sb, g_ubs_t_rw; static int tp_, g_sb_gw;
+static uint64_t cntvct(void) { return 0; }
 static void now(uint64_t size) {
     struct { uint64_t addr, size; } r_[1] = {{0x1000, size}}, *r = r_;
     struct { uint64_t range; } bi_ = {4038272}, *bi = &bi_; int i = 0;
@@ -104,7 +107,7 @@ static void now(uint64_t size) {
     %(BLOCK)s
     printf("%%llu %%d %%llu\n", (unsigned long long)size, tb, (unsigned long long)tracked);
 }
-int main(void) { now(0); now(16); now(4038272); now(1ull << 30); return 0; }
+int main(void) { %(SWITCH)s; now(0); now(16); now(4038272); now(1ull << 30); return 0; }
 '''
 
 
@@ -114,11 +117,13 @@ class StageWrites(unittest.TestCase):   # vka_draw.c stage_writes' writable stor
     def setUpClass(cls):
         m = re.search(r'if \(ok && storage && \(r\[i\]\.flags & DMSH_VK_BF_RW\)\) \{(.*?)\n\s*\}', DRAW.read_text(), re.S)
         assert m, 'writable storage buffer block not found in vka_draw.c'
+        sw = re.search(r'g_sb_gw = VKA_ENV\([^)]*\)', DRAW.read_text())   # its default as shipped
+        assert sw, 'DM_VK_SB_GW default not found in vka_draw.c'
         cls.tmp = tempfile.TemporaryDirectory()
         cls.bins = {}
         for prof in (0, 1):
             c = Path(cls.tmp.name, f'p{prof}.c')
-            c.write_text(f'#define DM_GAME_SB_GW {prof}\n' + PROG % {'BLOCK': m[1]})
+            c.write_text(f'#define DM_GAME_SB_GW {prof}\n' + PROG % {'BLOCK': m[1], 'SWITCH': sw[0]})
             b = Path(cls.tmp.name, f'p{prof}')
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(TBUF.parent), '-o', str(b), str(c)], check=True)
             cls.bins[prof] = b
