@@ -237,7 +237,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_tbdr_load_dc = VKA_ENV("DM_VK_TBDR_LOAD_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 2 : 0);
     g_tbdr_store_dc = VKA_ENV("DM_VK_TBDR_STORE_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY);
     g_tbdr_log = VKA_ENV("DM_VK_TBDR_LOG", 0);
-    g_tbdr_barrier = VKA_ENV("DM_VK_TBDR_BARRIER", 0);
+    g_tbdr_barrier = VKA_ENV("DM_VK_TBDR_BARRIER", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY && vka_pvr_heavy());
     g_ds_pass = VKA_ENV("DM_VK_DS_PASS", 1);
     g_rp_area = VKA_ENV("DM_VK_RP_AREA", 1);
     g_ub_defer_persist = VKA_ENV("DM_VK_UB_DEFER_PERSIST", 1) != 0;
@@ -609,7 +609,7 @@ static void rp_end_opt(int keep_pc) {
     if (R.classic) vk.vkCmdEndRenderPass(g_cb); else vk.vkCmdEndRendering(g_cb);
     g_rp_epoch++;
     // PEANUTS begin: scope pass-end barrier to the stages that wrote in this pass.
-    // With DM_VK_TBDR_BARRIER (default on PowerVR), non-shader-write passes target fragment/attachment/compute/transfer
+    // With DM_VK_TBDR_BARRIER (default on PowerVR in heavy submissions, vka_pvr_heavy), non-shader-write passes target fragment/attachment/compute/transfer
     // so PowerVR can overlap the next pass's TA (vertex/tiling) stage with this pass's 3D shading; pre-fragment stages
     // are flushed lazily only before a draw whose VS/TCS/TES/GS/MS reads textures/memory or uses indirect args.
     VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;

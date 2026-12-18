@@ -732,6 +732,7 @@ int vka_classic_rp(void);   // DM_VK_CLASSIC_RP: the game's passes as VkRenderPa
 VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat sf, uint32_t samples);   // a render pass pipelines of those targets are made against
 int vka_state_op(vka_dstate *d, uint32_t op, const void *a);   // 1 = a state record, taken
 // The render pass the draws of a submission go into: opened at a draw, closed by anything that is not a draw or state (vka_rp_end), and by a new SET_RT
+int vka_pvr_heavy(void);   // PEANUTS: PowerVR and a submission of many draws before this one (vka_exec.c)
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot);    // the slot's per-draw descriptor sets are free again (its last fence is done)
 void vka_rp_end(void);
 void vka_tbdr_end(int reason);   // 0=rt_diff,1=bar_haz,2=ub_haz,3=dloop,4=images,5=chunk,6=clear,7=barrier,8=state,9=other

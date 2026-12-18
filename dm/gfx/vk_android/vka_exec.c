@@ -36,6 +36,9 @@ static struct { VkCommandBuffer cb; uint64_t fence; VkCommandBuffer x[NCHUNK]; V
 static unsigned g_slot_i;
 static int g_chunk_draws = -1, g_nx; static uint64_t g_chunk_d0;   // chunk(): draws a part, parts this submission, draws at its part's start
 static uint64_t g_prev_sub_draws; static int g_chunk_pvr_adapt;   // PEANUTS: adaptive PowerVR chunking for high-draw games (e.g. BOTW)
+// PEANUTS: PowerVR, and the submission before this one had at least 1,500 draws: fixed while a submission is recorded (g_prev_sub_draws changes at its commit), so the
+// store-op look-ahead (vka_exec_store_dc) and the split itself (chunk_check) agree
+int vka_pvr_heavy(void) { return V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY && g_prev_sub_draws >= 1500; }
 static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
@@ -665,7 +668,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     // for subsequent parts to cut vkQueueSubmit driver overhead roughly in half without losing the fast wakeup.
     int chunk_set = VKA_ENV("DM_VK_CHUNK", -1) >= 0;
     g_chunk_draws = VKA_ENV("DM_VK_CHUNK", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 50 : 150);   // live: from the next submission
-    g_chunk_pvr_adapt = !chunk_set && V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY && g_prev_sub_draws >= 1500;
+    g_chunk_pvr_adapt = !chunk_set && vka_pvr_heavy();
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
@@ -742,6 +745,10 @@ static void chunk(void) {
 // PEANUTS: DM_VK_CHUNK_PASS's default, on its own line to change after a wider comparison: 150 since 2026-11-21 (was 600), measured only on Breath of the Wild with
 // Turnip (see DM_VK_CHUNK above). Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler, in every game
 #define VKA_CHUNK_PASS_DEFAULT 150   // PEANUTS: DM_VK_CHUNK_PASS default
+// PEANUTS: PowerVR in heavy submissions (vka_pvr_heavy). Breath of the Wild's field draws ~2,150 of its ~3,800 draws in one G-buffer pass, and its GPU work waited ~5 ms for
+// all of it to be recorded, in a game that submits frame N+1 only after frame N's GPU work; the idle GPU also clocked down. Pixel 10 Pro XL, same spot, 30 fps cap, live
+// switches (2026-12-18): 23.4 fps without, 27.8 with 700, 29.9 with 700 and DM_VK_TBDR_BARRIER=1; 300 to 800 all held about 30. 450 had the shortest span
+#define VKA_CHUNK_PASS_PVR_HEAVY 450
 // DM_VK_CHUNK_PASS=n (live; default VKA_CHUNK_PASS_DEFAULT, 0 = off): a pass that has had n draws in the part in progress is also ended there and the part submitted; the next draw opens it again over the
 // same targets (loadOp LOAD, after the pass end's barrier), so its contents and the draws' order are kept. A pass of 1,700 draws whose GPU work (14-18 ms) only began after
 // all of it was recorded then starts on the GPU while the rest is recorded. Donkey Kong Bananza's level (Adreno 840, DM_VK_GPUPROF): the extra splits cost no measurable GPU
@@ -758,7 +765,7 @@ static inline void chunk_check(void) {
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
     if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_tbdr_end(5); vka_rp_end(); chunk(); return; }
-    int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 0 : VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: off on PowerVR TBDR (avoids mid-pass tile store+reload)
+    int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? (vka_pvr_heavy() ? VKA_CHUNK_PASS_PVR_HEAVY : 0) : VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: on PowerVR only in heavy submissions (a split stores and reloads the tiles)
     if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);
         if ((uint64_t)w * h >= (16ull << 20)) return;   // a 6400x6400 ink map costs ~400 MB to store and load on a tiler: never split it mid-pass for chunking
@@ -2047,7 +2054,7 @@ uint32_t vka_exec_store_dc(vka_img *const im[9], uint32_t cand_mask, int *chunk_
     const p_set_rt *cur_rt = &S.rt; int cur_has_rt = S.has_rt, cur_rc_skip = S.rc_skip;
     p_scissor cur_sc = S.sc; int cur_has_sc = S.has_sc;
     int same_pass = 1;
-    int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 0 : VKA_CHUNK_PASS_DEFAULT);
+    int cp = VKA_ENV("DM_VK_CHUNK_PASS", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? (vka_pvr_heavy() ? VKA_CHUNK_PASS_PVR_HEAVY : 0) : VKA_CHUNK_PASS_DEFAULT);
     uint32_t part_draws = (uint32_t)(g_stat_draws - g_chunk_d0);
     for (int step = 0; step < 2048 && elig; step++) {
         op_hdr h; memcpy(&h, q, sizeof h);
