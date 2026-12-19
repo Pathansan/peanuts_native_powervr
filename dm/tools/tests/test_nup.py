@@ -417,6 +417,15 @@ class LargeFolder(unittest.TestCase):
                     with self.assertRaises(OSError, msg=gone): romfs.open(f'{out}:base/romfs/{gone}')
                 with self.assertRaises(NotADirectoryError): romfs.open(f'{out}:base/romfs/many/f1.bin/x')
             n = nup.open_nup(out); top = n.node('base/romfs')
+            if os.name != 'nt':   # one descriptor for every stream; one of its own only for a caller that asks (mmap), with its slice in regions while it is open
+                with mock.patch.object(nup, 'open_fd', wraps=nup.open_fd) as opened:
+                    a, b = n.open(n.node('base/romfs/many/f1.bin')), n.open(n.node('base/romfs/many/f22.bin'))
+                    self.assertEqual((a.read(2), b.read(), a.read()), (b'f1', b'f22.bin', b'.bin'))
+                    self.assertFalse(opened.called)
+                    regions = {}; c = n.open(n.node('base/romfs/many/f1.bin'), regions); self.assertEqual(regions, {})
+                    fd = c.fileno(); self.assertEqual(regions[fd][1], 6); self.assertNotEqual(fd, n.shared().fd)
+                    self.assertEqual(c.read(), b'f1.bin'); c.close(); self.assertEqual(regions, {})
+                    a.close(); self.assertEqual(n.open(n.node('base/romfs/many/z')).read(), b'z')   # the shared one stays open
             with mock.patch.object(n, '_dir_kids', side_effect=AssertionError('a copy of the folder')): n.find('many/f7.bin', top)
 
 

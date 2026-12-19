@@ -163,6 +163,7 @@ class Nup:
         nkids = sum(DIR.unpack_from(toc, self.o_dir + DIR.size * d)[3] for d in range(nd))
         if self.o_kids + 4 * nkids > pool: raise Error(f'{path}: the children array runs into the string pool')
         self.kids = struct.unpack_from(f'<{nkids}I', toc, self.o_kids)
+        self._shared = None   # PEANUTS: shared()
         self._folders = {}   # PEANUTS: find()'s folders by (start, path): {} of at most one node per folder
         self.packages = []
         for i in range(npk):
@@ -354,12 +355,22 @@ class Nup:
             stack.extend((f'{rel}/{n}' if rel else n, c) for n, c in reversed(kids) if self.is_dir(c))
 
     # ---- content ----
+    def shared(self):
+        """PEANUTS: one descriptor of the .nup for every stream of it (_Shared), or None where each stream opens its own: Windows (an open file there can not be
+        replaced), and DM_NUP_FD's (a duplicate, and the variable is another run's later)"""
+        if os.name == 'nt' or fd_of(self.path) is not None: return None
+        if self._shared is None:
+            s = _Shared(os.open(self.path, O_RDONLY)); st = os.fstat(s.fd)
+            if (st.st_dev, st.st_ino, st.st_size) != (self.stat.st_dev, self.stat.st_ino, self.stat.st_size): return None   # replaced since this Nup read it: as before
+            self._shared = s
+        return self._shared
+
     def open(self, k, regions=None):
         """A read-only, seekable raw stream of file node k. regions: a dict that gets {fd: (start, length)} for the stream's descriptor while it is open (romfs.py's mmap)"""
         if self.is_dir(k): raise IsADirectoryError(errno.EISDIR, 'is a directory', self.path)
         size, off, stored, _, codec = self.record(k)
-        if codec == RAW or not size: return _Raw(self.path, off, size, regions)
-        return _Zstd(self.path, off, stored, size, regions)
+        if codec == RAW or not size: return _Raw(self.path, off, size, regions, self.shared())
+        return _Zstd(self.path, off, stored, size, regions, self.shared())
 
     def read(self, k):
         with self.open(k) as f: return f.read()
@@ -373,15 +384,33 @@ class Nup:
         return h.digest() == self.record(k)[3]
 
 
+class _Shared:
+    """PEANUTS: a .nup's descriptor that its streams read through, by pread only; closed with the last of them and the Nup. On a phone's shared storage an open and
+    close takes 750 us and a read through an open descriptor 7 us, and a split opens each of a game's files several times (Tears of the Kingdom has 304,243)"""
+    def __init__(self, fd): self.fd = fd
+    def __del__(self, close=os.close):
+        try: close(self.fd)
+        except OSError: pass
+
+
 class _Raw(io.RawIOBase):
-    """A file's bytes as a slice of the .nup (codec 0); fileno() is the .nup's descriptor and the slice is in regions"""
-    def __init__(self, path, start, length, regions=None):
-        self.fd = open_fd(path)
-        self.start, self.length, self.pos, self.regions = start, length, 0, regions
-        if regions is not None: regions[self.fd] = (start, length)
+    """A file's bytes as a slice of the .nup (codec 0); fileno() is the .nup's descriptor and the slice is in regions. PEANUTS: with shared, the stream reads through
+    that one and has a descriptor of its own only once a caller asks for it (mmap: its slice in regions is by descriptor)"""
+    def __init__(self, path, start, length, regions=None, shared=None):
+        self.path, self.start, self.length, self.pos, self.regions, self.shared, self.own = path, start, length, 0, regions, shared, None
+        if shared is None: self._own()
+    def _own(self):
+        if self.own is None:
+            self.own = open_fd(self.path)
+            if self.regions is not None: self.regions[self.own] = (self.start, self.length)
+        return self.own
+    @property
+    def fd(self): return self.own if self.own is not None else self.shared.fd
     def readable(self): return True
     def seekable(self): return True
-    def fileno(self): return self.fd
+    def fileno(self):
+        if self.closed: raise ValueError('I/O operation on closed file')
+        return self._own()
     def tell(self): return self.pos
     def seek(self, offset, whence=0):
         pos = offset + (self.pos if whence == 1 else self.length if whence == 2 else 0)
@@ -397,8 +426,10 @@ class _Raw(io.RawIOBase):
         self.pos += len(data); return data
     def close(self):
         if not self.closed:
-            if self.regions is not None: self.regions.pop(self.fd, None)
-            os.close(self.fd)
+            if self.own is not None:
+                if self.regions is not None: self.regions.pop(self.own, None)
+                os.close(self.own)
+            self.shared = None
         super().close()
 
 
@@ -407,8 +438,8 @@ class _Zstd(io.RawIOBase):
     over the extent (a seek back starts the frame again). fileno() decompresses it into an unlinked temporary file ($DM_TEMP, else the system's) and reads from
     there from then on. A read that ends within PEEK of the start and before the end (a tool reading a file's magic: shader_split.py zip_jobs opens every RomFS
     file for 4 bytes) decompresses only up to its end, not the whole file (peanuts-docs/reference/packing.md, A magic read of a .nup file decompressed all of it)"""
-    def __init__(self, path, start, stored, size, regions=None):
-        self.path, self.start, self.stored, self.length, self.regions = path, start, stored, size, regions
+    def __init__(self, path, start, stored, size, regions=None, shared=None):
+        self.path, self.start, self.stored, self.length, self.regions, self.shared = path, start, stored, size, regions, shared   # shared: PEANUTS, _Raw's
         self.pos, self.data, self.stream, self.tmp, self.head = 0, None, None, None, None
         zstd()   # fails here, at open, when there is no zstd module
     def readable(self): return True
@@ -420,7 +451,7 @@ class _Zstd(io.RawIOBase):
         self.pos = pos; return pos
     def _bad(self, got): return Error(f'{self.path}: zstd extent at {self.start:#x} gives {got} bytes, its record says {self.length}')
     def _load(self):
-        with _Raw(self.path, self.start, self.stored) as r: comp = r.readall()
+        with _Raw(self.path, self.start, self.stored, shared=self.shared) as r: comp = r.readall()
         try: self.data = zstd().decompress(comp)
         except Exception as e: raise Error(f'{self.path}: zstd extent at {self.start:#x}: {e}') from None
         if len(self.data) != self.length: raise self._bad(len(self.data))
@@ -429,7 +460,7 @@ class _Zstd(io.RawIOBase):
         """The file's first n bytes (n below its length), decompressed from as much of the extent as they need"""
         z = zstd(); d, out, got = z.ZstdDecompressor(), [], 0
         try:
-            with _Raw(self.path, self.start, self.stored) as r:
+            with _Raw(self.path, self.start, self.stored, shared=self.shared) as r:
                 while got < n and not d.eof:
                     if d.needs_input:
                         c = r.read(64 << 10)
@@ -453,7 +484,7 @@ class _Zstd(io.RawIOBase):
         else:
             if self.stream is None or self.stream.tell() > self.pos:
                 if self.stream is not None: self.stream.close()
-                self.stream = zstd().ZstdFile(_Raw(self.path, self.start, self.stored), 'rb')
+                self.stream = zstd().ZstdFile(_Raw(self.path, self.start, self.stored, shared=self.shared), 'rb')
             if self.stream.tell() < self.pos: self.stream.seek(self.pos)
             data = self.stream.read(want)
             if len(data) < want: raise self._bad(self.pos + len(data))
@@ -468,7 +499,7 @@ class _Zstd(io.RawIOBase):
     def fileno(self):
         if self.tmp is None:
             tmp = tempfile.TemporaryFile(dir=os.environ.get('DM_TEMP') or None)
-            src = _Zstd(self.path, self.start, self.stored, self.length)
+            src = _Zstd(self.path, self.start, self.stored, self.length, shared=self.shared)
             n = 0
             while b := src.read(8 << 20): tmp.write(b); n += len(b)
             src.close(); tmp.flush()
