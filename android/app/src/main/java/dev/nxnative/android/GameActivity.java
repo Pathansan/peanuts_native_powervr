@@ -1394,7 +1394,22 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (route != null) { audio.unregisterAudioDeviceCallback(route); route = null; }
         }
         if (activeInstance == this) activeInstance = null;
+        if (hostRunning && isFinishing() && !isChangingConfigurations()) endWithoutScreen();   // PEANUTS
         super.onDestroy();
+    }
+
+    /**
+     * PEANUTS: the game's screen is gone for good and nothing ended its process: the app was swiped away in Recents. The game hold (dev.peanuts.GameHold) is a
+     * foreground service, so Android lets the process live, and Tears of the Kingdom kept 4 GB for hours behind every game played after it (and the next Play landed
+     * in it). It ends as Stop ends it. Stop and a program switch have ended theirs before this runs (300 ms, 1 s); a screen made meanwhile keeps its game
+     */
+    private static void endWithoutScreen() {
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (activeInstance != null) return;
+            Native.note("stopped: its screen was closed");
+            ExitWatch.stopped();
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }, 2000);
     }
 
     /** Play on another game while this one runs reaches this activity (singleTask, the same :game process): this game stays, and the user is told to stop it first */

@@ -131,6 +131,7 @@ public final class PackService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        instances++;   // PEANUTS
         nm = getSystemService(NotificationManager.class);
         pm = getSystemService(PowerManager.class);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Building a game", NotificationManager.IMPORTANCE_LOW);   // PEANUTS: build text in the player's words (0.1.8)
@@ -152,7 +153,25 @@ public final class PackService extends Service {
         main.removeCallbacks(heatRecheck);   // PEANUTS: no cool-down check on a service that is gone (#803)
         unhold();   // PEANUTS: a held worker group is not left stopped (SIGSTOP) behind a service that is gone: the hold file goes, the tool goes on or takes the stop
         if (wake.isHeld()) wake.release();
+        instances--;   // PEANUTS
+        endIdle();   // PEANUTS
         super.onDestroy();
+    }
+
+    private static int instances;   // PEANUTS: services alive in this process (main thread)
+    private static final long IDLE_MS = 5_000;   // PEANUTS: a build started right after another finds its process still there
+    /**
+     * PEANUTS: the process ends once its job is done and nothing uses it: the tools' Python runs inside it and kept 520 MB after a build of Tears of the Kingdom,
+     * next to the game then started. A job that is not done keeps Android's own way (its record names this process: Job.packPid), and so does a short tool at work
+     */
+    private void endIdle() {
+        Job j = job;
+        if (j == null || !"done".equals(j.state())) return;
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (instances > 0 || shortTool != null || !afterShortTool.isEmpty()) return;
+            Log.i(TAG, "the build is done: its process ends");
+            Process.killProcess(Process.myPid());
+        }, IDLE_MS);
     }
 
     @Override public IBinder onBind(Intent i) { return messenger.getBinder(); }

@@ -608,6 +608,10 @@ static uint64_t g_bar_in, g_bar_kept, g_bar_late;
 static vkbw_known g_bwk; static uint64_t g_bar_wkept;
 enum { BH_WRITE, BH_POOL, BH_WALK, BH_COLOR, BH_DEPTH, BH_RDWR, BH_N };
 static uint64_t g_bh[BH_N], g_bh_swend;
+// Mesh draws through compute do their work before the pass: not with a game that makes any (V.memu alone is every device without task shaders, the PowerVR ones too).
+// A draw is recorded before it is replayed, so the answer is there in time
+int nvn_mesh_recorded(void);   // hle_nvn.c
+static int bw_ok(void) { return !V.memu || !nvn_mesh_recorded(); }
 // PEANUTS end
 int vka_rp_on(void) { return R.on; }
 static void rp_end_opt(int keep_pc) {
@@ -1341,8 +1345,8 @@ int vka_rp_game_barrier(uint32_t bits) {
     (void)bits;
     if (!R.on) return 0;
     g_bar_in++;
-    // PEANUTS: DM_VK_BAR_WRITES: the pass goes on past it when what its draws wrote is known (not with mesh draws through compute: their work runs before the pass)
-    int wk = R.swrite && g_bar_writes && !R.bw.bad && !V.memu;
+    // PEANUTS: DM_VK_BAR_WRITES: the pass goes on past it when what its draws wrote is known (bw_ok: not in a game with mesh draws through compute)
+    int wk = R.swrite && g_bar_writes && !R.bw.bad && bw_ok();
     if ((R.swrite && !wk) || vka_tf_pending() || !VKA_ENV("DM_VK_BAR_KEEP", 1)) { if (R.swrite) g_bh_swend++; return 0; }
     R.bar_pending = 1; g_bar_kept++; if (wk) g_bar_wkept++;
     if (g_bar_writes) { void vka_draw_run_break(void); vka_draw_run_break(); }   // an instanced run joins draws of both its sides: the next draw is looked at alone
@@ -3226,7 +3230,7 @@ static int bw_write_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d
     return 0;
 }
 static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, int mesh, const p_draw *dw, const p_draw_idx *di, uint32_t mdi_n, uint32_t mdi_st) {
-    int bw = g_bar_writes && !V.memu;
+    int bw = g_bar_writes && bw_ok();
     if (draw_writes(sh, d) && (!bw || bw_write_hazard(sh, d))) { g_bh[BH_WRITE]++; return 1; }
     if (R.swrite && (!bw || R.bw.bad || bw_reads(sh, d, mesh, dw, di, mdi_n, mdi_st, 0))) { g_bh[BH_RDWR]++; return 1; }   // (the switch went off inside a pass: as before)
     for (int st = 0; st < VKA_NSTAGE; st++) {
