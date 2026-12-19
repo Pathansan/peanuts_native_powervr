@@ -1306,6 +1306,24 @@ static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
     VRED_ONCE("%s of a packed depth-stencil texture (format %#x) is not on Vulkan yet: NVN's buffer layout interleaves what Vulkan copies by aspect", what, im->d.format);
     return 0;
 }
+// PEANUTS: a texture → buffer copy of a texture whose image is kept in another format (vka_tex.c vka_tex_b2t_decoded): the blocks of its storage, as inline data in queue order, so that
+// a copy back into a texture knows them
+static void copy_t2b_dec(const p_copy_b2t *c, vka_img *im, unsigned lv, unsigned l0) {
+    uint32_t bx = ((uint32_t)c->r.width + 3) / 4, by = ((uint32_t)c->r.height + 3) / 4, nz = c->r.depth > 0 ? (uint32_t)c->r.depth : 1, gp = 0, rows = 0, sl = 0; int is3d = c->tex->d.target == NVN_TEXTURE_TARGET_3D;
+    for (uint32_t z = 0; z < nz; z++) {
+        uint8_t *p = vka_tex_dec_level(im, c->tex, lv, is3d ? 0 : l0 + (unsigned)c->r.zoffset + z, &gp, &rows, &sl);
+        uint32_t sz = is3d ? (uint32_t)c->r.zoffset + z : 0, lw = (uint32_t)c->tex->d.width >> lv, bpb = p ? gp / (((lw ? lw : 1) + 3) / 4) : 0, x0 = (uint32_t)c->r.xoffset / 4, y0 = (uint32_t)c->r.yoffset / 4;
+        if (!p || sz >= sl || (x0 + bx) * bpb > gp || y0 + by > rows) {
+            VRED_ONCE("texture → buffer copy of serial %llu format %#x, kept in another format on this device: its storage cannot be read for the region: left out", (unsigned long long)im->serial, im->d.format); free(p); return; }
+        size_t wb = (size_t)bx * bpb, row = S.copy_stride ? (size_t)S.copy_stride : wb, img = S.copy_img_stride ? (size_t)S.copy_img_stride : row * by;
+        for (uint32_t y = 0; y < by; y++) {
+            uint8_t *q = p + ((size_t)sz * rows + y0 + y) * gp + (size_t)x0 * bpb;
+            if (row == wb) memmove(p + y * wb, q, wb); else buf_update(q, c->src + z * img + y * row, wb);
+        }
+        if (row == wb) buf_update(p, c->src + z * img, wb * by);
+        free(p);
+    }
+}
 // Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
 static void copy_bt(const p_copy_b2t *c, int to_tex) {
     if (!c->tex) return;
@@ -1322,6 +1340,10 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     vka_tex_soft_copy(im, to_tex ? (int)lv : -1, g_cb);   // (a soft texture copied from, or into at level 0: made whole first)
     unsigned lv_game = lv;   // PEANUTS(upstream-candidate): the game's level, for the storage mirror below (vka_img_lv maps it to the image's own)
     if (!vka_img_lv(im, &lv) || c->r.width <= 0 || c->r.height <= 0) return;
+    if (f->dec) {   // PEANUTS: the image's format is not the game's: the buffer holds the game's blocks
+        if (!to_tex) { copy_t2b_dec(c, im, lv_game, l0); g_stat_ops++; vka_barrier(g_cb); return; }
+        if (vka_tex_b2t_decoded(g_cb, im, c->tex, lv, lv_game, l0, &c->r, c->src, (size_t)S.copy_stride, (size_t)S.copy_img_stride)) { vka_img_written(im); g_stat_ops++; vka_barrier(g_cb); return; }
+    }
     size_t row = S.copy_stride ? (size_t)S.copy_stride : (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb, rows = (size_t)(c->r.height + f->bh - 1) / f->bh;
     size_t img = S.copy_img_stride ? (size_t)S.copy_img_stride : row * rows;
     int is3d = im->depth > 1 || c->tex->d.target == NVN_TEXTURE_TARGET_3D, nz = c->r.depth > 0 ? c->r.depth : 1;

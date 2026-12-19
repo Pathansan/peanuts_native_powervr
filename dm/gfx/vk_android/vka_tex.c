@@ -3456,6 +3456,50 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
     return 1;
 }
 
+// PEANUTS begin: a buffer -> texture copy into a texture this device has no format for (pn_bc_fmt_fallback: BC7 kept as ASTC 4x4, the others as plain texels). The buffer holds the
+// game's blocks, and vkCmdCopyBufferToImage put them into the image as they were: BC7 blocks read as ASTC are nearly all error blocks, so FINAL FANTASY RESONANCE's start-up logos and its
+// brightness picture, which it uploads this way, came out magenta on PowerVR. The blocks are decoded here as an upload from the storage does, on the CPU at recording: the bytes as
+// the GPU would see them at this place of the queue (vka_tex_gw_read), which the game does not change before its GPU work is done. lv: the image's level, lv_game: the texture's.
+// row / img: the strides in the buffer (0: tightly packed). The storage mirror takes the game's own blocks, as for any texture. 0 = not such a texture
+// The game's blocks of one level of such a texture, tightly packed (malloc; NULL: not readable), from its block-linear storage, for a copy the other way: the image holds none
+uint8_t *vka_tex_dec_level(vka_img *im, const tex_t *t, unsigned lv_game, unsigned layer, uint32_t *gpitch, uint32_t *rows, uint32_t *slices) {
+    const vka_fmt *f = &im->f; const typeof(t->d) *d = &t->d; int is3d = d->target == NVN_TEXTURE_TARGET_3D;
+    if (!t->mem || !t->pool || t->pool->vp || im->vpool || im->is_video || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || dm_guest_unmapped((uintptr_t)t->mem, t->L.size)) return NULL;
+    uint32_t w = (uint32_t)t->d.width >> lv_game, h = (uint32_t)t->d.height >> lv_game, z = is3d ? (uint32_t)t->d.depth >> lv_game : 1;
+    *gpitch = ((w ? w : 1) + 3) / 4 * (uint32_t)pn_bc_gbpb(f->dec, f->bpb); *rows = ((h ? h : 1) + 3) / 4; *slices = z ? z : 1;
+    uint8_t *p = malloc((size_t)*gpitch * *rows * *slices); if (!p) return NULL;
+    if (nvn_deswizzle(&t->d, lv_game, layer, t->mem, p, *gpitch)) { free(p); return NULL; }
+    return p;
+}
+int vka_tex_b2t_decoded(VkCommandBuffer cb, vka_img *im, const tex_t *t, uint32_t lv, unsigned lv_game, uint32_t l0, const NVNcopyRegion *r, uint64_t src, size_t row, size_t img) {
+    const vka_fmt *f = &im->f; if (!f->dec) return 0;
+    uint32_t gbpb = (uint32_t)pn_bc_gbpb(f->dec, f->bpb), bx = ((uint32_t)r->width + 3) / 4, by = ((uint32_t)r->height + 3) / 4, nz = r->depth > 0 ? (uint32_t)r->depth : 1;
+    uint32_t lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1;
+    if (r->xoffset < 0 || r->yoffset < 0 || (r->xoffset | r->yoffset) % 4 || (uint32_t)r->xoffset >= lw || (uint32_t)r->yoffset >= lh) {
+        VRED_ONCE("buffer -> texture copy into serial %llu format %#x: region at %d,%d of a %ux%u level is not on a block: left out", (unsigned long long)im->serial, im->d.format, r->xoffset, r->yoffset, lw, lh); return 1; }
+    uint32_t w = (uint32_t)r->width < lw - (uint32_t)r->xoffset ? (uint32_t)r->width : lw - (uint32_t)r->xoffset, h = (uint32_t)r->height < lh - (uint32_t)r->yoffset ? (uint32_t)r->height : lh - (uint32_t)r->yoffset;
+    size_t gp = (size_t)bx * gbpb; if (!row) row = gp; if (!img) img = row * by;
+    if (row < gp) { VRED_ONCE("buffer -> texture copy into serial %llu format %#x: row stride %zu under the row's %zu bytes: left out", (unsigned long long)im->serial, im->d.format, row, gp); return 1; }
+    int px = f->bw == 1, is3d = im->depth > 1 || im->d.target == NVN_TEXTURE_TARGET_3D; uint32_t dx = (w + 3) / 4, dy = (h + 3) / 4;   // (the blocks inside the level: a region may be padded to whole blocks)
+    size_t out = px ? (size_t)w * f->bpb * h : (size_t)dx * f->bpb * dy, span = row * (by - 1) + gp;
+    uint8_t *blk = malloc(span); if (!blk) { VRED_ONCE("buffer -> texture copy: no memory for %zu bytes: left out", span); return 1; }
+    int known = 1;
+    for (uint32_t z = 0; z < nz; z++) {
+        vka_span s; if (!vka_scratch(out, 16, &s)) break;
+        known &= vka_tex_gw_read(src + (uint64_t)z * img, span, blk);
+        if (row != (size_t)dx * gbpb) for (uint32_t y = 0; y < dy; y++) memmove(blk + (size_t)y * dx * gbpb, blk + (size_t)y * row, (size_t)dx * gbpb);
+        pn_bc_decode_slices(f->dec, blk, s.ptr, 0, 0, w, h, 1);
+        VkBufferImageCopy c = {s.off, px ? w : dx * 4, px ? h : dy * 4, {im->aspect, lv, is3d ? 0 : l0 + (uint32_t)r->zoffset + z, 1}, {r->xoffset, r->yoffset, is3d ? r->zoffset + (int32_t)z : 0}, {w, h, 1}};
+        vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        VkBuffer b; VkDeviceSize o;
+        if (!is3d && vka_gpu_addr(src + (uint64_t)z * img, span, &b, &o)) vka_tex_b2t_mirror(cb, im, t, lv_game, l0 + (unsigned)r->zoffset + z, r, b, o, row, span);
+    }
+    free(blk);
+    if (!known) VRED_ONCE("buffer -> texture copy into serial %llu format %#x: its blocks are written by GPU work that is not done yet: what the CPU sees was decoded", (unsigned long long)im->serial, im->d.format);
+    static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("buffer -> texture copy into serial %llu %ux%u format %#x level %u: its blocks decoded for this device's format", (unsigned long long)im->serial, im->w, im->h, im->d.format, lv);
+    return 1;
+}
+// PEANUTS end
 // PEANUTS(upstream-candidate): LEGO CITY UNDERCOVER moves texture storage with GPU buffer copies (its heap defragmenter); a buffer -> texture copy's result was only in the VkImage, so the moved
 // bytes were stale and the texture made at the new address was uploaded from them (half noise, half black). On the Switch a copy into a texture writes its storage: here the copy's source
 // is packed into the level's block-linear storage by the compute shader of tiled_wb_record, recorded at the copy's place in the queue (a later copy out of the storage reads it right).
@@ -3480,8 +3524,9 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
       if (!im->pgen || live != im->pgen || sparse || (pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL))) B2T_SKIP("pool: image pgen %llu live %llu sparse %d pool flags %#x", (unsigned long long)im->pgen, (unsigned long long)live, sparse, pf); }
     uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td;
     int grc = nvn_deswizzle_geom(&t->d, level, layer, &row_bytes, &rows, &slices, &base, &th, &td, &bpb);
-    if (grc || td || slices != 1 || bpb != im->f.bpb || base % 4 || !bpb) B2T_SKIP("geometry: rc %d td %u slices %u bpb %u (image %u) base %#llx", grc, td, slices, bpb, (unsigned)im->f.bpb, (unsigned long long)base);
-    int bw = im->f.bw ? im->f.bw : 1, bh = im->f.bh ? im->f.bh : 1;
+    uint32_t ibpb = (uint32_t)pn_bc_gbpb(im->f.dec, im->f.bpb);   // PEANUTS: the game's blocks, where the image keeps them decoded
+    if (grc || td || slices != 1 || bpb != ibpb || base % 4 || !bpb) B2T_SKIP("geometry: rc %d td %u slices %u bpb %u (image %u) base %#llx", grc, td, slices, bpb, ibpb, (unsigned long long)base);
+    int bw = im->f.dec ? 4 : im->f.bw ? im->f.bw : 1, bh = im->f.dec ? 4 : im->f.bh ? im->f.bh : 1;   // PEANUTS: dec
     uint32_t wb = (uint32_t)((r->width + bw - 1) / bw) * bpb, hb = (uint32_t)((r->height + bh - 1) / bh);
     if (r->xoffset || r->yoffset || wb != row_bytes || hb != rows) {   // a part of the level: the shader packs whole levels only
         if (atomic_fetch_add(&partial_log, 1) < 16) VLOG("buffer -> texture copy into serial %llu %ux%u format %#x level %u layer %u: a part of the level, not mirrored: region %d,%d %dx%d (%u x %u blocks bytes/rows), the level %u bytes x %u rows, block %dx%d",

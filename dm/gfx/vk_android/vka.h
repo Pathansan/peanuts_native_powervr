@@ -496,6 +496,8 @@ void vka_tex_kind_log(void);                          // log lines: the live ima
 int vka_rp_is_open(void);                            // a render pass is open in the replay's command buffer (vka_draw.c)
 void vka_tex_writeback(VkCommandBuffer cb);   // mtl_sub_commit, after the last pass
 // PEANUTS(upstream-candidate): a buffer -> texture copy's bytes into the texture's block-linear storage, in queue order (vka_tex.c; LEGO CITY UNDERCOVER's GPU defragmenter copies that storage); DM_VK_B2T_MIRROR
+uint8_t *vka_tex_dec_level(vka_img *im, const tex_t *t, unsigned lv_game, unsigned layer, uint32_t *gpitch, uint32_t *rows, uint32_t *slices);   // PEANUTS: the game's blocks of a level of such an image, from its storage (vka_tex.c)
+int vka_tex_b2t_decoded(VkCommandBuffer cb, vka_img *im, const tex_t *t, uint32_t lv, unsigned lv_game, uint32_t l0, const NVNcopyRegion *r, uint64_t src, size_t row, size_t img);   // PEANUTS: a buffer -> texture copy into an image of a format this device replaces (vka_tex.c); 0 = not one
 int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, unsigned level, unsigned layer, const NVNcopyRegion *r, VkBuffer sbuf, VkDeviceSize soff, size_t row, size_t span);
 // Texture pool reads (vka_tex.c, DM_VK_POOL_FB): the texture IDs shaders read through the pool, reported by the GPU, so their images are made and kept while read
 // The bitmap, a storage buffer of 2^20 bits, in a set of its own after the pool's: on Qualcomm's driver a storage buffer in the pool's set, after its 2^20 sampled images,
