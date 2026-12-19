@@ -103,7 +103,8 @@ body:
       label: "Peanuts Native version"
       description: "Settings › About shows it. In an older version, please try the newest first: many problems are fixed there."
       options:
-        - "0.2.2.3 (the newest)"
+        - "0.2.2.4 (the newest)"
+        - "0.2.2.3"
         - "0.2.2.2"
         - "0.2.2.1"
         - "0.2.2"

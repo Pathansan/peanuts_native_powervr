@@ -3,6 +3,37 @@
 What each `vX.Y.Z.W-powervr` release changed. CI takes a new release's notes from its section here (`.github/workflows/build-apk.yml`), so add one
 whenever `peanuts/VERSION` changes. Earlier releases: [GitHub releases](https://github.com/Pathansan/peanuts_native_powervr/releases).
 
+## v0.2.2.4-powervr
+
+Faster heavy scenes, fixed textures and builds that no longer get stuck. Measured on the Pixel 10 Pro XL (Tensor G5, PowerVR DXT-48-1536), with
+no change to resolution, effects or shader precision.
+
+### Performance
+
+- **Persona 5 Royal's title screen went from about 20 to 57-60 fps.** The first playable area, the casino, runs at 60 fps, and at about 40 once the
+  phone is hot.
+- **The Legend of Zelda: Tears of the Kingdom went from about 22 to 27-30 fps** in the open-world spot tested. It is not a locked 30 yet: the GPU is
+  the limit now, and the frame rate drops as the phone warms up.
+- The cause was general: PowerVR's driver gives memory the CPU reads slowly (8-9 ns a read, where cached memory takes about 1). A game's command memory
+  (`DM_VK_CMD_SHADOW`) and the memory pools it asks to have cached (`DM_VK_POOL_CACHED`) are now in memory the CPU caches. Both are on by default
+  with PowerVR's driver, for every game.
+- Breath of the Wild and Pokémon Legends: Arceus stay at 30 fps, their cap.
+
+### Fixes
+
+- **Builds no longer get stuck on another install's job.** Two installs of the app share a game's work folder, and one could take up the other's
+  half-finished build, stall, and ask for Resume.
+- **Large games build much faster:** Tears of the Kingdom took more than 107 minutes and now takes about 13, with the same result.
+- **Small grey squares in textures are gone** in games with BC7 textures, with the default texture setting.
+- **Pink pictures are gone** where a game copies compressed textures from a buffer, such as FINAL FANTASY RESONANCE's logos and brightness screen.
+
+### Good to know
+
+- Tested in the five games named here, for a few minutes each. FINAL FANTASY RESONANCE was tested in its opening screens only. Long sessions and
+  other games are not tested yet.
+- To compare or go back, set `DM_VK_CMD_SHADOW=0` and `DM_VK_POOL_CACHED=0` in the advanced settings.
+- The app's own update check follows upstream, so install this APK by hand.
+
 ## v0.2.2.3-powervr
 
 Smoother heavy scenes on the Pixel 10 Pro XL (Tensor G5, PowerVR DXT-48-1536), with no change to resolution, effects or shader precision.
