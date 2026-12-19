@@ -570,6 +570,7 @@ void vka_cpool_range(const void *p, uint64_t n, int inval) {
 }
 // Before mtl_pool_add: the pool at mem was made CPU_CACHED (or not: forget what was noted for the address)
 void vka_cpool_note(const void *mem, int cached) {
+    vka_init();   // (the device is set up by the first pool)
     if (!cpool_on()) return;
     pthread_rwlock_wrlock(&g_cpmu);
     int i = 0; while (i < g_cp_nwant && g_cp_want[i] != (uintptr_t)mem) i++;
