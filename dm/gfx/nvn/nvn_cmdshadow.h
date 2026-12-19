@@ -5,8 +5,8 @@
 // load of the records' headers alone. The GPU never reads records, so they need not be there: a record whose place is guest address a is written at a + delta, in one anonymous
 // mapping as large as the guest block (address space only, pages come as they are written). Every rule on the memory stays as it was, since the two addresses stand for each
 // other: what the game records over is recorded over here, slots keep their sizes, a list lives as long as its bytes.
-// One word is still the game's to write: the handle of a single texture bind (nvn_obj.h p_bind_tex1), which Luigi's Mansion 3 patches in its own command memory. It is written to the
-// guest address as well, and read from there.
+// One word is still the game's to write: the handle of a single texture bind (nvn_obj.h p_bind_tex1), which Luigi's Mansion 3 patches in its own command memory. A bind
+// recorded where the game has just asked GetCommandMemoryUsed (how it learns the place) has its handle written to the guest address as well, and read from there.
 // Ranges beyond NVN_CMDSHADOW_CAP of distinct command memory stay in the guest's memory, so the copy cannot grow without bound.
 #pragma once
 #include <stdint.h>

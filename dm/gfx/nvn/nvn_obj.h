@@ -85,6 +85,7 @@ typedef struct {
     int64_t copy_row, copy_img;          // PEANUTS: the last SetCopyRowStride / SetCopyImageStride recorded (0: none, tightly packed), for the bytes a buffer ↔ texture copy names (hle_nvn.c copy_span)
     uint64_t mem_size;                   // GetCommandMemorySize: used + free as of the last segment switch (AddCommandMemory, a host-lent segment, a lent room's tail given back), then fixed until the next one, as on NVN.
                                          // One aligned store per switch: a thread reading it while another records into the buffer sees a steady value (hle_nvn.c, at GetCommandMemorySize)
+    uint64_t used_asked;                 // PEANUTS: used + 1 when the game last asked GetCommandMemoryUsed (0: never): a texture bind recorded at that place is one it may patch (BIND_TEX1_PATCH)
 } cmd_t;                                                                                   FITS(cmd_t, NVNcommandBuffer);
 
 // ---------- State objects (defaults follow the NVN / GL defaults) ----------
@@ -167,6 +168,7 @@ typedef struct { int32_t stage, first, n, defer; uint64_t src; uint64_t h[32]; }
 // Read it with bind_rec, which gives a p_bind_handles
 typedef struct { int32_t stage, slot; uint64_t h; int32_t tbase, sbase; } p_bind_tex1;
 #define BIND_TEX1_NOBASE 0x100
+#define BIND_TEX1_PATCH 0x200   // PEANUTS: the game asked GetCommandMemoryUsed right before this bind, as a game that patches the handle must: read from its command memory (nvn_cmd_guest)
 // PEANUTS: where the game writes that handle when the records are kept in a cached copy of its command memory (nvn_cmdshadow.h, hle_nvn.c); any other record: itself
 #if defined(__ANDROID__)
 const void *nvn_cmd_guest(const void *rec);
@@ -175,9 +177,9 @@ static inline const void *nvn_cmd_guest(const void *rec) { return rec; }
 #endif
 static inline const p_bind_handles *bind_rec(uint32_t op, const void *a, p_bind_handles *t) {
     if (op != OP_BIND_TEX1) return a;
-    const p_bind_tex1 *b = a; uint64_t bh = ((const p_bind_tex1 *)nvn_cmd_guest(a))->h, tid = bh & 0xfffff, sid = (uint32_t)bh >> 20;
+    const p_bind_tex1 *b = a; uint64_t bh = b->stage & BIND_TEX1_PATCH ? ((const p_bind_tex1 *)nvn_cmd_guest(a))->h : b->h, tid = bh & 0xfffff, sid = (uint32_t)bh >> 20;
     int nobase = b->stage & BIND_TEX1_NOBASE; int32_t tb = nobase ? 0 : b->tbase, sb = nobase ? 0 : b->sbase;
-    t->stage = b->stage & ~BIND_TEX1_NOBASE; t->first = b->slot; t->n = 1; t->defer = 0; t->src = 0;
+    t->stage = b->stage & ~(BIND_TEX1_NOBASE | BIND_TEX1_PATCH); t->first = b->slot; t->n = 1; t->defer = 0; t->src = 0;
     t->h[0] = (tid ? tid + (uint64_t)tb : 0) | (sid ? sid + (uint64_t)sb : 0) << 20; return t;
 }
 // Texture slots of a stage: 0-127 nvnCommandBufferBindTexture's (combined handles), 128-255 the separate texture binds. The driver keeps the two in tables of their own (c2 DMSH_C2_TEX + 8 r and

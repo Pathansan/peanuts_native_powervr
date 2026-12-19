@@ -1691,10 +1691,8 @@ static void cmd_copy_list(cmd_t *o, const uint8_t *s) {
             return;
         }
         uint8_t *d = cmd_alloc(o, h.size); memcpy(d, s, h.size);
-        if (h.op == OP_BIND_TEX1) {   // PEANUTS: with the handle as the game last patched it (nvn_cmdshadow.h)
-            memcpy(d + 8 + offsetof(p_bind_tex1, h), (const uint8_t *)nvn_cmd_guest(s + 8) + offsetof(p_bind_tex1, h), 8);
-            uint8_t *g = (uint8_t *)(uintptr_t)nvn_cmd_guest(d + 8); if (g != d + 8) memcpy(g + offsetof(p_bind_tex1, h), d + 8 + offsetof(p_bind_tex1, h), 8);
-        }
+        if (h.op == OP_BIND_TEX1) { p_bind_tex1 *r = (p_bind_tex1 *)(d + 8);   // PEANUTS: with the handle as the game last patched it (nvn_cmdshadow.h): the copy is not its to patch
+            if (r->stage & BIND_TEX1_PATCH) { r->h = ((const p_bind_tex1 *)nvn_cmd_guest(s + 8))->h; r->stage &= ~BIND_TEX1_PATCH; } }
         s += h.size;
     }
 }
@@ -1750,8 +1748,14 @@ static void *rec(NVNcommandBuffer *c, uint32_t op, size_t payload) {
     return p + 8;
 }
 #define REC(c, OP, T) ((T *)rec((c), (OP), sizeof(T)))
-// PEANUTS: a single texture bind's handle is the game's to patch in its own command memory (nvn_obj.h p_bind_tex1): written there too when the record is in the cached copy
-static void tex1_patchable(const p_bind_tex1 *r) { p_bind_tex1 *g = (p_bind_tex1 *)(uintptr_t)nvn_cmd_guest(r); if (g != r) memcpy(&g->h, &r->h, sizeof g->h); }
+// PEANUTS: a single texture bind's handle is the game's to patch in its own command memory (nvn_obj.h p_bind_tex1): written there too when the record is in the cached copy,
+// and read there, for a bind recorded where the game last asked GetCommandMemoryUsed. It has no other way to know the place (the records' sizes are the host's), and reading
+// every bind's from uncached memory was 6% of the replay thread's time in Tears of the Kingdom. at: used before the record
+static void tex1_patchable(const NVNcommandBuffer *c, uint64_t at, p_bind_tex1 *r) {
+    if (__atomic_load_n(&((const cmd_t *)c)->used_asked, __ATOMIC_RELAXED) != at + 1) return;
+    p_bind_tex1 *g = (p_bind_tex1 *)(uintptr_t)nvn_cmd_guest(r); if (g == r) return;
+    memcpy(&g->h, &r->h, sizeof g->h); r->stage |= BIND_TEX1_PATCH;
+}
 // Binding records with arrays are allocated by the actual count: prefix fields + n elements (the replay side reads only the first n). Previously they were recorded at fixed length for the maximum count (bind vertex buffers 272 bytes, bind textures / samplers 280 bytes,
 // while there are usually only 1–2 in practice), and the empty tail took 40–50% of the command bytes per frame; the advanced stats page of the level 88 sorceress recorded 12.5 MB per frame, using up the game's own command memory pool (about 105 segments x 128 KB per frame)
 #define RECN(c, OP, T, ARR, N) ((T *)rec((c), (OP), offsetof(T, ARR) + sizeof(((T *)0)->ARR[0]) * (size_t)(N)))
@@ -3301,6 +3305,7 @@ NVN_NOPROTO(nvnWindowSetNumActiveTextures, void, NVNwindow *w, int n) { (void)w;
 // command buffer and records every frame into it; its memory callback (main+0x9ca960) takes chunk start + used as the position the GPU has reached and frees the ring up to there when the frame's fence
 // signals. Counted per recording, the position stayed at one frame's size (about 18 KB), the ring never freed past it, and after the first 16 MB (about 15 s) the callback waited for ring space forever
 NVN(nvnCommandBufferGetCommandMemoryUsed, size_t, const NVNcommandBuffer *c) { const cmd_t *m = (const cmd_t *)c;
+    __atomic_store_n(&((cmd_t *)(uintptr_t)m)->used_asked, m->used + 1, __ATOMIC_RELAXED);   // PEANUTS: (tex1_patchable)
     return m->begin ? (size_t)m->used : 0; }
 NVN(nvnCommandBufferGetControlMemoryUsed, size_t, const NVNcommandBuffer *c) { (void)c; return 0; }
 NVN(nvnCommandBufferGetControlMemoryFree, size_t, const NVNcommandBuffer *c) { return ((const cmd_t *)c)->ctl_size; }
@@ -3487,11 +3492,12 @@ NVN(nvnCommandBufferCallCommands, void, NVNcommandBuffer *c, int n, const NVNcom
 // Combined texture handle (texture id | sampler id << 20) is recorded into the texture slot as is: the replay layer takes the texture from the low 20 bits and the sampler from the high bits (nvn_mtl.m NVN_RB_SAMPT)
 // One combined handle: recorded as the hardware lays the command out, the handle 16 bytes in, where Luigi's Mansion 3 patches it after recording (nvn_obj.h p_bind_tex1)
 NVN(nvnCommandBufferBindTexture, void, NVNcommandBuffer *c, NVNshaderStage st, int i, NVNtextureHandle h) {
+    uint64_t at = CB(c)->used;   // PEANUTS: (tex1_patchable)
 #ifndef __ANDROID__   // PEANUTS(upstream-candidate)
     int32_t tb = CB(c)->tex_base, sb = CB(c)->samp_base;
-    if (tb || sb) { p_bind_tex1 *r = REC(c, OP_BIND_TEX1, p_bind_tex1); *r = (p_bind_tex1){st, i, (uint64_t)h, tb, sb}; tex1_patchable(r); return; }   // PEANUTS: tex1_patchable
+    if (tb || sb) { p_bind_tex1 *r = REC(c, OP_BIND_TEX1, p_bind_tex1); *r = (p_bind_tex1){st, i, (uint64_t)h, tb, sb}; tex1_patchable(c, at, r); return; }   // PEANUTS: tex1_patchable
 #endif
-    p_bind_tex1 *r = rec(c, OP_BIND_TEX1, offsetof(p_bind_tex1, tbase)); r->stage = st | BIND_TEX1_NOBASE; r->slot = i; r->h = (uint64_t)h; tex1_patchable(r);   // no bases: the record ends after h
+    p_bind_tex1 *r = rec(c, OP_BIND_TEX1, offsetof(p_bind_tex1, tbase)); r->stage = st | BIND_TEX1_NOBASE; r->slot = i; r->h = (uint64_t)h; tex1_patchable(c, at, r);   // no bases: the record ends after h
 }
 _Static_assert(offsetof(p_bind_tex1, h) == 8, "a single texture bind keeps its handle 16 bytes into the record (8 of header)");
 NVN(nvnCommandBufferBindTextures, void, NVNcommandBuffer *c, NVNshaderStage st, int first, int n, const NVNtextureHandle *h) { bind_handles(c, OP_BIND_TEX, st, first, n, (const uint64_t *)h); }

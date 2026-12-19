@@ -1200,6 +1200,9 @@ int vka_tex_gw_tbuf_pending(uint64_t addr, uint64_t n) {
     // (none kept: nothing to look for. Most games never store through a texel buffer, and this is asked for every read-only texel buffer of every draw. The stores
     // are recorded by the thread that asks, so a count read as 0 here is 0)
     if (!atomic_load_explicit(&g_gw_tb, memory_order_relaxed)) return 0;
+    // PEANUTS: any at all (every draw asks, vka_draw.c make_images): one is kept, and a kept one is pending. The prepare that set g_gw_done dropped the writes done by then, and those
+    // since have no fence yet or a later one. The lookup walked every cell of the index: 9% of the replay thread's time in Tears of the Kingdom
+    if (!addr && n == UINT64_MAX) return 1;
     if (!gwf_may_hit(&g_gwtbf, addr, n)) return 0;   // PEANUTS: lock-free chunk filter
     pthread_mutex_lock(&g_tmu);
     // The newest completed fence as this submission's prepare read it (g_gw_done), not as it is now: the fence watcher raises it at any moment, and an answer that
