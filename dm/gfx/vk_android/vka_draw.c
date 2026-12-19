@@ -419,11 +419,25 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
 enum { NPC = 32 };
 static struct { int n; vka_pclear c[NPC]; } PC;
 static void rp_end_opt(int keep_pc);
+// PEANUTS: why clears left the passes: counted where they are made outside (vka_clear_outside_batch), by what asked (vka_pc_why, set for the call)
+int vka_pc_why; static uint64_t g_pcw_n[VKA_PCW_N], g_pcw_px[VKA_PCW_N];
+void vka_pc_count(const vka_pclear *c, int n) {
+    for (int i = 0; i < n; i++) { g_pcw_n[vka_pc_why]++; g_pcw_px[vka_pc_why] += (uint64_t)c[i].rc.extent.width * c[i].rc.extent.height * (c[i].nl ? c[i].nl : 1); }
+}
+void vka_pc_stats(char *b, size_t n, double frames) {
+    static const char *const nm[VKA_PCW_N] = {"pass end", "game barrier", "dispatch", "event / sync wait", "image used", "sampled", "the same image cleared in parts", "pass of another shape", "not taken by a pass"};
+    static uint64_t n0[VKA_PCW_N], p0[VKA_PCW_N]; size_t o = 0; uint64_t t = 0;
+    if (n) b[0] = 0;
+    for (int i = 0; i < VKA_PCW_N; i++) t += g_pcw_n[i] - n0[i];
+    if (t && frames > 0) { o = (size_t)snprintf(b, n, "clears outside a pass per frame: %.1f:", t / frames);
+        for (int i = 0; i < VKA_PCW_N && o < n; i++) if (g_pcw_n[i] != n0[i]) o += (size_t)snprintf(b + o, n - o, " %s %.1f (%.0f kpixels)", nm[i], (g_pcw_n[i] - n0[i]) / frames, (g_pcw_px[i] - p0[i]) / frames / 1e3); }
+    memcpy(n0, g_pcw_n, sizeof n0); memcpy(p0, g_pcw_px, sizeof p0);
+}
 static void pc_flush(void) { if (R.on) { vka_tbdr_end(6); rp_end_opt(1); } int n = PC.n; PC.n = 0; if (n) vka_clear_outside_batch(PC.c, n); }
 void vka_pc_flush(void) { if (PC.n) pc_flush(); }
 void vka_pc_flush_img(const vka_img *im) {
     if (!PC.n || !im) return;
-    for (int i = 0; i < PC.n; i++) if (PC.c[i].im == im) { vka_pc_flush(); return; }
+    for (int i = 0; i < PC.n; i++) if (PC.c[i].im == im) { int w = vka_pc_why; vka_pc_why = VKA_PCW_IMG; vka_pc_flush(); vka_pc_why = w; return; }
 }
 int vka_rp_uses_img(const vka_img *im) {
     if (!R.on || !im) return 0;
@@ -437,7 +451,7 @@ static int pc_enqueue(const vka_pclear *c) {
             PC.c[k] = *c;
             return 1;
         }
-        pc_flush();
+        vka_pc_why = VKA_PCW_PART; pc_flush(); vka_pc_why = 0;
         break;
     }
     if (PC.n == NPC) pc_flush();
@@ -1134,7 +1148,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     }
     PC.n = nkeep;
     if (nkeep) memcpy(PC.c, keep, (size_t)nkeep * sizeof keep[0]);
-    if (nout) vka_clear_outside_batch(out, nout);
+    if (nout) { int w = vka_pc_why; vka_pc_why = VKA_PCW_SHAPE; vka_clear_outside_batch(out, nout); vka_pc_why = w; }
     uint32_t load_dc = 0, store_dc = 0;
     if (rd_only) {
         for (int i = 0; i < n; i++) if (ca[i].imageView) { load_dc |= 1u << i; store_dc |= 1u << i; }
@@ -4000,7 +4014,7 @@ static void pc_flush_if_read(const vka_dstate *d, vka_shader *const sh[VKA_NSTAG
     }
     if (need) {
         if (R.on) { vka_tbdr_end(6); rp_end_opt(1); }
-        pc_flush();
+        vka_pc_why = VKA_PCW_READ; pc_flush(); vka_pc_why = 0;
     }
 }
 

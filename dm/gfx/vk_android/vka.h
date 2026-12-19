@@ -773,6 +773,8 @@ void vka_clear_outside_batch(const vka_pclear *c, int n);   // PEANUTS: batch N 
 int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_pclear *c);
 int vka_rp_clear_tex(const vka_pclear *c);           // PEANUTS: defer OP_CLEAR_TEX for target-keyed LOAD_OP_CLEAR folding (0 = clear outside)
 int vka_rp_uses_img(const vka_img *im);              // PEANUTS: 1 if im is attached to the currently open render pass
+enum { VKA_PCW_END, VKA_PCW_BAR, VKA_PCW_DISP, VKA_PCW_WAIT, VKA_PCW_IMG, VKA_PCW_READ, VKA_PCW_PART, VKA_PCW_SHAPE, VKA_PCW_DIRECT, VKA_PCW_N };   // PEANUTS: why a clear was made outside a pass
+extern int vka_pc_why; void vka_pc_count(const vka_pclear *c, int n); void vka_pc_stats(char *b, size_t n, double frames);   // PEANUTS: counted, and said with the replay statistics
 void vka_pc_flush(void);                             // PEANUTS: flush any pending deferred image clears outside any pass
 void vka_pc_flush_img(const vka_img *im);            // PEANUTS: flush PC only if it holds a pending clear on im
 void vka_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
