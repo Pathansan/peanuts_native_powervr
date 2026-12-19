@@ -114,6 +114,8 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_nvn_shpcache
 # PEANUTS: #807, empty-pool command memory grants
 	$(B)/t_nvn_cmdarena
+# PEANUTS: command memory kept in cached host memory
+	$(B)/t_nvn_cmdshadow
 # PEANUTS(upstream-candidate): program keys by serial
 	$(B)/t_nvn_progkeys
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
@@ -590,6 +592,10 @@ run: $(B)/t_nvn_shpcache
 $(B)/t_nvn_cmdarena: t_nvn_cmdarena.c ../../gfx/nvn/nvn_cmdarena.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_cmdarena.c
 run: $(B)/t_nvn_cmdarena
+# PEANUTS: command memory kept in cached host memory (nvn_cmdshadow.h; hle_nvn.c cmd_place)
+$(B)/t_nvn_cmdshadow: t_nvn_cmdshadow.c ../../gfx/nvn/nvn_cmdshadow.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -fsanitize=undefined -I.. -o $@ t_nvn_cmdshadow.c
+run: $(B)/t_nvn_cmdshadow
 # PEANUTS(upstream-candidate): a program's stage keys found by its serial, so a copy of the program object finds them (nvn_progkeys.h; hle_nvn.c "Programs")
 $(B)/t_nvn_progkeys: t_nvn_progkeys.c ../../gfx/nvn/nvn_progkeys.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_progkeys.c

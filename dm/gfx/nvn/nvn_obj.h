@@ -167,9 +167,15 @@ typedef struct { int32_t stage, first, n, defer; uint64_t src; uint64_t h[32]; }
 // Read it with bind_rec, which gives a p_bind_handles
 typedef struct { int32_t stage, slot; uint64_t h; int32_t tbase, sbase; } p_bind_tex1;
 #define BIND_TEX1_NOBASE 0x100
+// PEANUTS: where the game writes that handle when the records are kept in a cached copy of its command memory (nvn_cmdshadow.h, hle_nvn.c); any other record: itself
+#if defined(__ANDROID__)
+const void *nvn_cmd_guest(const void *rec);
+#else
+static inline const void *nvn_cmd_guest(const void *rec) { return rec; }
+#endif
 static inline const p_bind_handles *bind_rec(uint32_t op, const void *a, p_bind_handles *t) {
     if (op != OP_BIND_TEX1) return a;
-    const p_bind_tex1 *b = a; uint64_t tid = b->h & 0xfffff, sid = (uint32_t)b->h >> 20;
+    const p_bind_tex1 *b = a; uint64_t bh = ((const p_bind_tex1 *)nvn_cmd_guest(a))->h, tid = bh & 0xfffff, sid = (uint32_t)bh >> 20;
     int nobase = b->stage & BIND_TEX1_NOBASE; int32_t tb = nobase ? 0 : b->tbase, sb = nobase ? 0 : b->sbase;
     t->stage = b->stage & ~BIND_TEX1_NOBASE; t->first = b->slot; t->n = 1; t->defer = 0; t->src = 0;
     t->h[0] = (tid ? tid + (uint64_t)tb : 0) | (sid ? sid + (uint64_t)sb : 0) << 20; return t;

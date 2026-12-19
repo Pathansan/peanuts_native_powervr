@@ -1129,6 +1129,11 @@ static void scratch_flush(int c) { pthread_mutex_lock(&g_smu); scratch_flush_loc
 // commit to the encoder or vk-submit thread: vka_scratch moves `used` on before the caller fills the span, so a flush from another thread would mark a span still being
 // written as flushed, and its bytes would never be
 void vka_scratch_flush(void) { scratch_flush(0); }
+// PEANUTS: the game's command memory is kept in cached host memory (hle_nvn.c cmd_place): by default where pools the GPU uses are mapped without the CPU's cache
+int vka_cmd_shadow_on(void) {
+    int e = VKA_ENV("DM_VK_CMD_SHADOW", -1);
+    return e >= 0 ? e != 0 : (V.placed || V.fd_alias) && V.guest_type < 32 && !(V.memp.memoryTypes[V.guest_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+}
 static int sblk_idle(const sblk *b, uint64_t done, uint64_t udone) { return b->fence <= (b->up ? udone : done); }
 static sblk *sblk_new(VkDeviceSize n) {
     sblk *b = calloc(1, sizeof *b); b->size = n;

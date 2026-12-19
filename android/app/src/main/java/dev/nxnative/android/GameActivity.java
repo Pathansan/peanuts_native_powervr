@@ -1399,9 +1399,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /**
-     * PEANUTS: the game's screen is gone for good and nothing ended its process: the app was swiped away in Recents. The game hold (dev.peanuts.GameHold) is a
-     * foreground service, so Android lets the process live, and Tears of the Kingdom kept 4 GB for hours behind every game played after it (and the next Play landed
-     * in it). It ends as Stop ends it. Stop and a program switch have ended theirs before this runs (300 ms, 1 s); a screen made meanwhile keeps its game
+     * PEANUTS: the game's screen is gone for good and its process is still there. The game hold (dev.peanuts.GameHold) is a foreground service, so Android may let it live:
+     * Tears of the Kingdom's once stayed for two hours with 4 GB behind every game played after it. How it got there is not known (a swipe in Recents ends the process on
+     * Android 17). It ends as Stop ends it. Stop and a program switch have ended theirs before this runs (300 ms, 1 s); a screen made meanwhile keeps its game
      */
     private static void endWithoutScreen() {
         new Handler(Looper.getMainLooper()).postDelayed(() -> {

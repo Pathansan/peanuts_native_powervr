@@ -15,6 +15,9 @@
 #include "nvn_dpool.h"
 #include "nvn_shpcache.h"
 #include "nvn_cmdarena.h"   // PEANUTS: rooms for empty-pool command memory grants (#807)
+#if defined(__ANDROID__)
+#include "nvn_cmdshadow.h"   // PEANUTS: command memory kept in CPU-cached host memory (DM_VK_CMD_SHADOW)
+#endif
 #include "../tex/nvn_deswizzle.h"
 #include "nvn_mtl.h"
 #include "nvn_pace.h"
@@ -1487,15 +1490,33 @@ static size_t hostseg_size(const cmd_t *o, int empty_pool, size_t want) {
     (void)o; if (empty_pool) return HOSTSEG_SZ;   // PEANUTS: #807, the small grants outside a recording take a room (cmdarena_grant)
     return want + 16 > HOSTSEG_SZ ? (want + 16 + 0xfff) & ~(size_t)0xfff : HOSTSEG_SZ;   // 16: room for the next JUMP (want holds OP_RESERVE already, this is slack for the alignment)
 }
+// PEANUTS begin: the records in a CPU-cached copy of the game's command memory (nvn_cmdshadow.h). vka_cmd_shadow_on: the device maps guest memory uncached, or the switch says so
+#if defined(__ANDROID__)
+int vka_cmd_shadow_on(void);   // vka_dev.c
+static nvn_cmdshadow g_cmdsh = {.mu = PTHREAD_MUTEX_INITIALIZER};
+void dm_gfx_guest_region(void *base, size_t size, const char *name) { uintptr_t lo = (uintptr_t)base, hi = lo + size; (void)name; if (!g_cmdsh.hi || lo < g_cmdsh.lo) g_cmdsh.lo = lo; if (hi > g_cmdsh.hi) g_cmdsh.hi = hi; }   // hle_svc.c, before the game runs: the heap and the alias region
+const void *nvn_cmd_guest(const void *rec) { return nvn_cmdshadow_guest(&g_cmdsh, rec); }
+static uint8_t *cmd_place(uint8_t *p, size_t n) {
+    if (!vka_cmd_shadow_on()) return p;
+    uint8_t *q = nvn_cmdshadow_place(&g_cmdsh, p, n);
+    static _Atomic uint64_t step = 1; uint64_t b = __atomic_load_n(&g_cmdsh.blocks, __ATOMIC_RELAXED) >> 4, s = atomic_load_explicit(&step, memory_order_relaxed);   // MiB
+    if (q != p && b + 1 > s && atomic_compare_exchange_strong(&step, &s, b + 64)) LOG("[nvn] command memory kept in cached host memory: %llu MB of the game's so far (DM_VK_CMD_SHADOW)", (unsigned long long)(b + 1));
+    static atomic_int full; if (q == p && !atomic_exchange(&full, 1)) LOG("[nvn] command memory %p+%#zx stays in the game's memory: %s", (void *)p, n, g_cmdsh.failed ? "no room for the copy" : "outside the guest block, or the copy is at its cap");
+    return q;
+}
+#else
+static uint8_t *cmd_place(uint8_t *p, size_t n) { (void)n; return p; }
+#endif
+// PEANUTS end
 // Take a segment of n bytes: origin = the current recording's guest bytes in the last grant through the JUMP; if the write pointer is already in a host segment (overflowing again), keep that segment's origin
 static uint8_t *hostseg_take(const cmd_t *o, size_t n) {
     static unsigned total; uint64_t f = dm_nvn_frame_count(); uint8_t *m = NULL;
-    uintptr_t lo = 0, hi = 0, cur = o ? (uintptr_t)o->cur : 0;
+    uintptr_t lo = 0, hi = 0, cur = o ? (uintptr_t)nvn_cmd_guest(o->cur) : 0, beg = o ? (uintptr_t)nvn_cmd_guest(o->begin) : 0;   // PEANUTS: guest addresses (nvn_cmdshadow.h)
     pthread_mutex_lock(&g_hostseg_mu);
     int in_seg = 0;   // by the segment's end too: a small segment can end where another one starts
     for (int i = 0; i < g_nhostseg && cur; i++) if (cur >= (uintptr_t)g_hostseg[i].mem && o->end == g_hostseg[i].mem + g_hostseg[i].n) { lo = g_hostseg[i].org_lo; hi = g_hostseg[i].org_hi; in_seg = 1; break; }
     if (!in_seg && o && o->recording && o->cur) {
-        lo = o->recording == 1 && o->begin && (uintptr_t)o->begin <= cur ? (uintptr_t)o->begin : cur;
+        lo = o->recording == 1 && beg && beg <= cur ? beg : cur;
         // AddCommandMemory can switch to a disjoint guest block mid-list. begin still names the first block, but used
         // was reset at the last guest grant. A grant in the gap must not release the segment holding this list's tail.
         if (cur - lo > o->used) lo = cur - o->used;
@@ -1578,7 +1599,7 @@ NVN(nvnCommandBufferAddCommandMemory, void, NVNcommandBuffer *c, const NVNmemory
     dm_guest_write_prepare(pl->mem + off, n);
     if (cs_on()) { pthread_mutex_lock(&g_cs_mu); g_cs.grants++; g_cs.grant_bytes += n; if (!g_cs.grant_min || n < g_cs.grant_min) g_cs.grant_min = n; if (n > g_cs.grant_max) g_cs.grant_max = n; pthread_mutex_unlock(&g_cs_mu); }
     { static int cblog = -1; if (cblog < 0) cblog = getenv("DM_NVN_CBLOG") != NULL; static uint64_t ng; if (cblog && (++ng <= 60 || ng % 500 == 0)) LOG("[nvn] AddCommandMemory #%llu cmd=%p pool %p +%#lx length %#zx (recording %d)", (unsigned long long)ng, (void *)c, (const void *)pl, (long)off, n, CB(c)->recording); }
-    cmd_new_segment(CB(c), pl->mem + off, n);
+    cmd_new_segment(CB(c), cmd_place(pl->mem + off, n), n);   // PEANUTS: cmd_place
     CB(c)->used = 0;   // GetCommandMemoryUsed counts from the start of the memory the game last added, across recordings (see there)
     __atomic_store_n(&CB(c)->mem_size, (uint64_t)(CB(c)->end - CB(c)->cur), __ATOMIC_RELAXED);   // GetCommandMemorySize, a stored value (see there)
 }
@@ -1669,7 +1690,11 @@ static void cmd_copy_list(cmd_t *o, const uint8_t *s) {
             static int once; if (!once++) LOG("[RED] CopyCommands: record %u of the source list at %p is not a record (op %u, size %u): the copy stops there", n, (const void *)s, h.op, h.size);
             return;
         }
-        memcpy(cmd_alloc(o, h.size), s, h.size);
+        uint8_t *d = cmd_alloc(o, h.size); memcpy(d, s, h.size);
+        if (h.op == OP_BIND_TEX1) {   // PEANUTS: with the handle as the game last patched it (nvn_cmdshadow.h)
+            memcpy(d + 8 + offsetof(p_bind_tex1, h), (const uint8_t *)nvn_cmd_guest(s + 8) + offsetof(p_bind_tex1, h), 8);
+            uint8_t *g = (uint8_t *)(uintptr_t)nvn_cmd_guest(d + 8); if (g != d + 8) memcpy(g + offsetof(p_bind_tex1, h), d + 8 + offsetof(p_bind_tex1, h), 8);
+        }
         s += h.size;
     }
 }
@@ -1725,6 +1750,8 @@ static void *rec(NVNcommandBuffer *c, uint32_t op, size_t payload) {
     return p + 8;
 }
 #define REC(c, OP, T) ((T *)rec((c), (OP), sizeof(T)))
+// PEANUTS: a single texture bind's handle is the game's to patch in its own command memory (nvn_obj.h p_bind_tex1): written there too when the record is in the cached copy
+static void tex1_patchable(const p_bind_tex1 *r) { p_bind_tex1 *g = (p_bind_tex1 *)(uintptr_t)nvn_cmd_guest(r); if (g != r) memcpy(&g->h, &r->h, sizeof g->h); }
 // Binding records with arrays are allocated by the actual count: prefix fields + n elements (the replay side reads only the first n). Previously they were recorded at fixed length for the maximum count (bind vertex buffers 272 bytes, bind textures / samplers 280 bytes,
 // while there are usually only 1–2 in practice), and the empty tail took 40–50% of the command bytes per frame; the advanced stats page of the level 88 sorceress recorded 12.5 MB per frame, using up the game's own command memory pool (about 105 segments x 128 KB per frame)
 #define RECN(c, OP, T, ARR, N) ((T *)rec((c), (OP), offsetof(T, ARR) + sizeof(((T *)0)->ARR[0]) * (size_t)(N)))
@@ -3462,9 +3489,9 @@ NVN(nvnCommandBufferCallCommands, void, NVNcommandBuffer *c, int n, const NVNcom
 NVN(nvnCommandBufferBindTexture, void, NVNcommandBuffer *c, NVNshaderStage st, int i, NVNtextureHandle h) {
 #ifndef __ANDROID__   // PEANUTS(upstream-candidate)
     int32_t tb = CB(c)->tex_base, sb = CB(c)->samp_base;
-    if (tb || sb) { *REC(c, OP_BIND_TEX1, p_bind_tex1) = (p_bind_tex1){st, i, (uint64_t)h, tb, sb}; return; }
+    if (tb || sb) { p_bind_tex1 *r = REC(c, OP_BIND_TEX1, p_bind_tex1); *r = (p_bind_tex1){st, i, (uint64_t)h, tb, sb}; tex1_patchable(r); return; }   // PEANUTS: tex1_patchable
 #endif
-    p_bind_tex1 *r = rec(c, OP_BIND_TEX1, offsetof(p_bind_tex1, tbase)); r->stage = st | BIND_TEX1_NOBASE; r->slot = i; r->h = (uint64_t)h;   // no bases: the record ends after h
+    p_bind_tex1 *r = rec(c, OP_BIND_TEX1, offsetof(p_bind_tex1, tbase)); r->stage = st | BIND_TEX1_NOBASE; r->slot = i; r->h = (uint64_t)h; tex1_patchable(r);   // no bases: the record ends after h
 }
 _Static_assert(offsetof(p_bind_tex1, h) == 8, "a single texture bind keeps its handle 16 bytes into the record (8 of header)");
 NVN(nvnCommandBufferBindTextures, void, NVNcommandBuffer *c, NVNshaderStage st, int first, int n, const NVNtextureHandle *h) { bind_handles(c, OP_BIND_TEX, st, first, n, (const uint64_t *)h); }
