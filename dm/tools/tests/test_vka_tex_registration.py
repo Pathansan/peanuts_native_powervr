@@ -26,6 +26,7 @@ static int g_gpu_end, *g_tdirty, g_ntd, g_tdcap;
 static uint8_t *g_tdflag;
 static _Atomic uint64_t *g_tver;
 static _Atomic uint8_t *g_tisbuf;
+static void tex_epoch_bump(void) {}
 static uint64_t nvn_pool_live(void *pool, void *unused, void *also_unused) {
     (void)pool; (void)unused; (void)also_unused; return 7;
 }
