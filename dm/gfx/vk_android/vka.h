@@ -564,6 +564,7 @@ uint32_t vka_tex_fb_loop_take(void);   // PEANUTS: the attachment aspects (VkIma
 void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n);   // the open pass's attachments and their levels (n 0: none), for vka_tex_id_view
 int vka_tex_id_in_pass(int id);   // texture ID id's image is an attachment of the open pass (1 = colour, 2 = depth / stencil, 0 = neither)
 int vka_tex_id_in_pass_rec(int id, uint8_t dim);
+vka_img *vka_tex_id_pass_im(int id, uint8_t dim);   // PEANUTS: that attachment
 vka_img *vka_tex_im_by_id_rec(int id, uint8_t dim);   // PEANUTS: lock-free vmemo lookup for PC clear hazard check (NULL = miss)
 int vka_tex_id_target(int id);                      // the NVN target texture ID id stands for (its view's), -1 = not registered
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format);   // a buffer texture: its storage's guest address, elements and NVN format; 0 = not one
