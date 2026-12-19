@@ -479,6 +479,8 @@ static void prefault(uintptr_t lo, uintptr_t hi) {
 // process's CPU time, its main thread 45 ms a frame. The game made those pools CPU_CACHED. On the console the GPU does not see the CPU's caches either: a game cleans what it
 // wrote to such a pool (MemoryPoolFlushMappedRange, BufferFlushMappedRange, TextureFlushTexels, os::FlushDataCache, which is the CPU's own instructions) and invalidates what
 // it reads back. So a CPU_CACHED pool (not a physical or virtual one) is placed in the cached, non-coherent type, and those calls do that work here.
+// Only a pool that is also GPU_UNCACHED: Breath of the Wild's small CPU_CACHED | GPU_CACHED pools (4 MiB in all, most of them written by shaders) placed this way took its GPU
+// from 27 to 33 ms a frame and the game from 30 to 22 fps (two runs against one, Pixel 10 Pro XL); which of them, and why, is not known.
 // Besides the game's own calls, so that nothing depends on them:
 // - every such pool is cleaned whole (32 MiB whose lines are clean: 0.4-0.7 ms on the Tensor G5) before the first of the host's submissions to the queue that follows a
 //   submission of the game's (vka_cpool_guest, vka_cpool_submit): what a submission reads, the game has written before it submits. The host makes several submissions of one
