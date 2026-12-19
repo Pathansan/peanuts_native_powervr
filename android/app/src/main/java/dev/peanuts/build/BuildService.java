@@ -10,7 +10,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.ServiceInfo;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.IBinder;
@@ -178,7 +177,7 @@ public final class BuildService extends Service {
             BuildQueue.Item next = q.running() != null ? q.running() : q.next();
             String parkedFor = BuildPipeline.waitReason();   // a queue parked for the night keeps its wait's notification while it looks again
             startForeground(NOTE, next == null ? note(0, "Starting") : worker == null ? parkedFor != null ? waitNote(next, parkedFor) : note(next, 0, "Starting") : current(),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    BuildForeground.TYPE);
             nm.cancel(PARKED);   // the service's own notification shows the wait now
         } catch (RuntimeException e) {   // ForegroundServiceStartNotAllowedException, or the manifest lacks the service type
             Log.w(TAG, "startForeground refused: " + e);
@@ -205,7 +204,7 @@ public final class BuildService extends Service {
         return START_STICKY;
     }
 
-    /** Android 15+'s daily limit for dataSync services: the game that runs goes back to the front of the queue, and the service ends within the seconds Android gives */
+    /** Android's limit for a service type (dataSync's 6 hours a day; BuildForeground's type has none today): the game that runs goes back to the front of the queue, and the service ends within the seconds Android gives */
     @Override public void onTimeout(int startId, int fgsType) {
         Log.w(TAG, "queue: Android's daily limit for builds was reached: the queue stops and goes on when the app is opened");
         timedOut = true;
@@ -240,6 +239,7 @@ public final class BuildService extends Service {
                 if (next == null) break;
                 runItem(q, next);
                 last = next;
+                androidWait();
                 Thread.interrupted();   // a Cancel meant for that game does not reach the next
             }
         } finally {
@@ -247,6 +247,21 @@ public final class BuildService extends Service {
             final BuildQueue.Item fl = last;
             main.post(() -> ended(q, fl));
         }
+    }
+
+    /** How long the queue waits before it tries again after a pause Android made, one after the other */
+    private static final long[] ANDROID_WAITS = {5_000, 30_000, 120_000};
+    private int androidPauses;   // the worker's: in a row, without a run between them that ended another way
+    private long androidWaitUntil;
+    private volatile boolean pausedByAndroid;
+
+    /** The wait after a pause Android made (runItem); Cancel all, a pause and a start of the service end it */
+    private void androidWait() {
+        long until = androidWaitUntil;
+        androidWaitUntil = 0;
+        try {
+            for (long left; !cancelAll && !BuildPipeline.queue(this).held() && (left = until - android.os.SystemClock.elapsedRealtime()) > 0; ) Thread.sleep(Math.min(left, 500));
+        } catch (InterruptedException e) { /* Cancel: the loop looks again */ }
     }
 
     /** The worker's end, on the main thread: a game added after the worker looked runs on; else the end's notification, and the service stops */
@@ -467,6 +482,7 @@ public final class BuildService extends Service {
         if (cut) BuildLogShare.line(this, it.titleId(), "queue: the last run of " + name + " ended with the app's process in its " + (cutStep.isEmpty() ? "first" : cutStep) + " step ("
                 + (cutEnd == null ? "Android has no record of why" : BuildLogBundle.reason(cutReason) + ", status " + cutEnd.getStatus() + (cutEnd.getDescription() == null ? "" : ", " + cutEnd.getDescription()))
                 + (cutThread == null ? "" : ", in the thread " + cutThread) + "); start " + it.tries + " of " + BuildQueue.MAX_TRIES);
+        pausedByAndroid = false;
         String[] end;
         if (cut && BuildWatch.stopsAtOnce(cutReason, cutStep, cutThread)) {
             // the importer crashed on these files (in the import's thread, or the tombstone does not say): a run again would crash the same way, and a second
@@ -483,11 +499,29 @@ public final class BuildService extends Service {
         // A pause is not this game's end: the packer's own Pause (its notification, Home's Prepare card), the control interface's job pause, or a pause
         // Android made (the daily limit, a start it refused). The game goes back to the front and the queue keeps it; Stop and Cancel stop this game only
         boolean packerPaused = !ok && BuildListener.CANCELLED.equals(code) && !cancelled;
+        // Android's pauses are not the player's: the queue is not held for them (it waited for a tap on Resume with the app open). It tries again by itself,
+        // a few times with a longer wait each, and then goes on when the app is opened (BuildPipeline.resume)
+        boolean byAndroid = packerPaused && pausedByAndroid && !pausing;
+        if (!byAndroid) androidPauses = 0;
         if (timedOut && !ok) {
             q.requeue(it.id);
             message = "Paused: Android allows only so much background work a day. The build of " + name + " goes on when you open the app.";
             code = BuildListener.CANCELLED;
             ok = false;
+        } else if (byAndroid) {
+            q.requeue(it.id);
+            if (androidPauses < ANDROID_WAITS.length) {
+                long wait = ANDROID_WAITS[androidPauses++];
+                message = "Paused by Android. The build of " + name + " goes on by itself.";
+                log("queue: Android paused the build; trying again in " + wait / 1000 + " s (" + androidPauses + " of " + ANDROID_WAITS.length + ")");
+                androidWaitUntil = android.os.SystemClock.elapsedRealtime() + wait;
+            } else {
+                message = "Paused: Android does not let the build run now. The build of " + name + " goes on when you open the app.";
+                log("queue: Android paused the build " + (ANDROID_WAITS.length + 1) + " times: the queue goes on when the app is opened");
+                androidPauses = 0;
+                timedOut = true;
+                cancelAll = true;
+            }
         } else if (!ok && (pausing || packerPaused)) {
             q.requeue(it.id);
             q.hold();
@@ -1178,6 +1212,7 @@ public final class BuildService extends Service {
             File pack = dir == null ? null : new File(dir, "pack");
             return p.run(dump, r.titleId, pack, buildAnyway, (pct, detail) -> progress("prepare", pct, detail));
         } finally {
+            pausedByAndroid = p.pausedByAndroid();
             prepare = null;
         }
     }
@@ -1331,13 +1366,13 @@ public final class BuildService extends Service {
     }
 
     private Notification note(int percent, String detail) {
-        return builder("Building " + name, detail, "").setProgress(100, Math.max(0, Math.min(100, percent)), false).addAction(action("Cancel", ACTION_CANCEL, 1)).build();
+        return builder("Building " + name, detail, "").setProgress(100, Math.max(0, Math.min(100, percent)), BuildPipeline.uncounted()).addAction(action("Cancel", ACTION_CANCEL, 1)).build();
     }
 
     /** The game that builds: its name, the step, its place in the queue ("2 of 5"); Cancel stops it, Cancel all the queue (while others wait) */
     private Notification note(BuildQueue.Item it, int percent, String detail) {
         BuildQueue q = BuildPipeline.queue(this);
-        Notification.Builder b = builder("Building " + it.name(), detail, q.placeText(it)).setProgress(100, Math.max(0, Math.min(100, percent)), false)
+        Notification.Builder b = builder("Building " + it.name(), detail, q.placeText(it)).setProgress(100, Math.max(0, Math.min(100, percent)), BuildPipeline.uncounted())
                 .addAction(action("Cancel", ACTION_CANCEL, 1));
         if (!q.waiting().isEmpty()) b.addAction(action("Cancel all", ACTION_CANCEL_ALL, 2));
         return b.build();

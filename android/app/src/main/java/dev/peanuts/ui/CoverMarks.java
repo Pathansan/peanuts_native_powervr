@@ -179,9 +179,9 @@ final class CoverMarks {
 
         /** The percent shown (a build's progress), drawn again in place */
         void percent(int p) {
-            p = Math.max(0, Math.min(100, p));
+            p = Math.max(-1, Math.min(100, p));   // -1: no count now, the hammer alone
             if (p == percent) return;
-            boolean wider = String.valueOf(p).length() != String.valueOf(Math.max(0, percent)).length();
+            boolean wider = p < 0 || percent < 0 || String.valueOf(p).length() != String.valueOf(Math.max(0, percent)).length();
             percent = p;
             if (wider) requestLayout();
             invalidate();

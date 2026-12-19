@@ -241,6 +241,8 @@ final class Upstream {
     }
 
     static String jobTitle(Object job) throws ReflectiveOperationException { return str(call(job.getClass(), job, "titleId", new Class<?>[0])); }
+    static String jobReason(Object job) throws ReflectiveOperationException { return str(call(job.getClass(), job, "reason", new Class<?>[0])); }
+
     static long jobUpdated(Object job) throws ReflectiveOperationException { return ((Number) call(job.getClass(), job, "updated", new Class<?>[0])).longValue(); }
 
     static void jobRemember(Context c, File jobFile) throws ReflectiveOperationException {

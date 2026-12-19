@@ -7,7 +7,6 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ServiceInfo;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -85,7 +84,7 @@ public final class ModBuildService extends Service {
         name = r.name == null || r.name.isEmpty() ? r.titleId : r.name;
         cancelled = false;
         try {
-            startForeground(NOTE, note(0, "Starting"), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            startForeground(NOTE, note(0, "Starting"), BuildForeground.TYPE);
         } catch (RuntimeException e) {
             Log.w(TAG, "startForeground refused (modded): " + e);
             ModBuildPipeline.finish(id, false, "Android did not let the build with mods start in the background. Open the app and try again.", BuildListener.OTHER);

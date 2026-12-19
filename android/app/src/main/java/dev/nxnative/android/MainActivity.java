@@ -791,7 +791,7 @@ public final class MainActivity extends Activity {
         if (p == null || unfinished != null) {
             // Why it needs preparing, so the card does not only say "Needs preparing": no pack yet, one that cannot be read, code left unfinished, or a Prepare that
             // stopped part way (its job beside the dump: the button continues it rather than asking to start over)
-            Job j = stoppedJob(gd, g.titleId);
+            Job j = stoppedJob(gd, g.titleId, getPackageName());
             Problem s = new Problem(j != null ? "Build not finished" : dump ? "Not built yet" : p == null ? "No build" : "Build unfinished", dump || j != null);   // PEANUTS: build text in the player's words (0.1.8)
             s.resume = j != null;
             s.reason = dump || j != null ? PrepareText.needsPreparing(pd.isDirectory() && readError != null && new File(pd, "pack.tsv").isFile(), unfinished != null, j != null)
@@ -841,11 +841,11 @@ public final class MainActivity extends Activity {
     }
 
     /** A Prepare of this dump that stopped part way (its job.json beside the dump, not done), else null */
-    private static Job stoppedJob(File dump, String titleId) {
+    private static Job stoppedJob(File dump, String titleId, String self) {
         File f = Job.fileOf(DumpCheck.workOf(dump, titleId));
         try {
             Job j = f.isFile() ? Job.read(f) : null;
-            return j != null && !"done".equals(j.state()) && !j.state().isEmpty() ? j : null;
+            return j != null && !"done".equals(j.state()) && !j.state().isEmpty() && !dev.peanuts.build.SharedJob.foreign(j.pack(), self) ? j : null;   // PEANUTS: not another install's
         } catch (IOException e) {
             return null;
         }

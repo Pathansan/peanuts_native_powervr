@@ -344,6 +344,21 @@ public final class BuildPipeline {
     public static String waitReason() { return waitReason; }
 
     // The build card's Go on anyway (GitHub #803): the game whose job waits in a heat pause that Go on anyway lifts (Prepare reads it from job.json), null when none
+    private static volatile boolean uncounted;
+
+    /** The packer works on something it cannot count (Prepare.running): the percent, an estimate, would stand still and look stuck */
+    static void uncounted(boolean on) {
+        if (uncounted == on) return;
+        uncounted = on;
+        changed();
+    }
+
+    /** Whether the percent of the build that runs is not to be shown now */
+    public static boolean uncounted() { return uncounted && running != 0; }
+
+    /** The running build's percent for a screen: "42 %", or "…" while the step gives no count (its words then say what it does and for how long) */
+    public static String percentText(int percent) { return uncounted() ? "…" : percent + " %"; }
+
     private static volatile String heatPaused;
 
     static void heatPaused(String titleId) {

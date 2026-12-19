@@ -103,6 +103,56 @@ final class Prepare {
 
     void cancel() { cancelled = true; }
 
+    private volatile String pausedBy = "";
+
+    /** Whether Android paused this run (the packer's timeout or a start it refused), not the player: the queue tries again by itself (BuildService.runItem) */
+    boolean pausedByAndroid() { return pausedBy.equals("timeout") || pausedBy.equals("refused"); }
+
+    // ---- A step that gives no count ----
+
+    private String quietAt = "";
+    private long quietSince;
+    private File beatDir;
+    private long beatAt;
+
+    /** Once a round of the wait: the other install sees that this app builds the job (SharedJob), written every BEAT_MS while the job runs or waits */
+    private void beat(File file) {
+        long now = SystemClock.elapsedRealtime();
+        if (beatDir != null && now - beatAt < SharedJob.BEAT_MS) return;
+        beatDir = file.getParentFile();
+        beatAt = now;
+        SharedJob.beat(beatDir, c.getPackageName(), System.currentTimeMillis());
+    }
+
+    /** The wait for the job ended, however it did */
+    private void waitOver() {
+        BuildPipeline.uncounted(false);
+        if (beatDir != null) SharedJob.beatEnd(beatDir, c.getPackageName());
+        beatDir = null;
+    }
+
+    /**
+     * The step's words for the card. A phase that gives no count (the split's look for packed files among Tears of the Kingdom's 304,243 takes most of its
+     * hour and a half) says what the tool does and for how long, and the percent, an estimate that stands still then, is not shown (BuildPipeline.percentText)
+     */
+    private String running(int si, long done, long total, String stage, JSONObject st) {
+        String note = st == null || st.optLong("progress_at") > st.optLong("note_at") ? "" : st.optString("note");
+        long now = SystemClock.elapsedRealtime();
+        String at = si + "|" + stage + "|" + done + "|" + note.replaceAll("[0-9][0-9.,]*", "#");
+        if (!at.equals(quietAt)) { quietAt = at; quietSince = now; }
+        long min = (now - quietSince) / 60_000;
+        boolean still = min >= 1;
+        BuildPipeline.uncounted(still && total <= 0);
+        return stillText(stepText(si, done, total, stage), note, still ? min : 0);
+    }
+
+    /** "Finding the shaders: looking for packed files among 304,243 files, still working (12 min so far)" */
+    static String stillText(String step, String note, long min) {
+        if (min <= 0) return step;
+        return step + (note.isEmpty() || step.contains(":") ? "" : ": " + note) + ", still working ("
+                + (min < 60 ? min + " min" : String.format(Locale.ROOT, "%d h %02d min", min / 60, min % 60)) + " so far)";
+    }
+
     /**
      * Runs the whole step; returns the pack folder of the ready game. Throws with a user-readable message when it cannot. consent: the player's explicit
      * "Build anyway" on the sheet's Version row for THIS build (P1) — without it, a dump whose version is not one of the profile's
@@ -117,6 +167,7 @@ final class Prepare {
             BuildLogShare.line(c, logId, "prepare: upstream reflection: " + e);
             throw new IOException("The build could not start because of a problem in the app. " + RETRY_SHARE);
         } finally {
+            waitOver();
             BuildPipeline.heatPaused(null);   // #803
             unbind();
         }
@@ -143,11 +194,30 @@ final class Prepare {
                 existing = null;   // another format or damaged: a new job replaces it
             }
         }
+        boolean anyLeft = false;
+        if (existing != null) {
+            // The job of the other install (Peanuts beside Peanuts Dev): its pack is in that app's own files, which this app can neither read nor write (SharedJob)
+            int whose = SharedJob.look(jf.getParentFile(), Upstream.jobPack(existing), Upstream.jobState(existing), Upstream.jobReason(existing), Upstream.jobUpdated(existing),
+                    c.getPackageName(), System.currentTimeMillis());
+            if (whose == SharedJob.BUSY) {
+                log("prepare: " + SharedJob.appName(Upstream.jobPack(existing)) + " builds this game now: " + Upstream.jobPack(existing));
+                throw new BuildListener.Failure(SharedJob.appName(Upstream.jobPack(existing)) + " is building this game now. Let that build finish, or stop it there, then tap Retry.",
+                        BuildListener.OTHER);
+            }
+            boolean gone = !"done".equals(Upstream.jobState(existing)) && !Upstream.jobDump(existing).exists();   // the game file was moved: nothing can go on with it
+            if (whose == SharedJob.LEFT || gone) {
+                log("prepare: " + (gone ? "an unfinished job's game file is gone (" + Upstream.jobDump(existing) + ")" : "the job here is another install's (" + Upstream.jobPack(existing) + ")")
+                        + ": this build makes its own");
+                anyLeft = anyBuild;   // Build anyway was said for this game's version already
+                anyBuild = false;
+                existing = null;
+            }
+        }
         long firstRead = existing == null ? -1 : updatedOf(existing);   // job.json's "updated" as this run first read it: a job the packer still holds from then is not this run's
         // The game file was imported again since the job's pack was made (BuildService's import marked it: PackNote). The old job says nothing about the new
         // file: it is left below, and its Try anyway with it, unless the version itself needed that (had). Without this a job that finished without the DLC's
         // shaders answered "Already prepared" for a .nup that now has the DLC
-        boolean fresh = existing == null, reimported = false, had = anyBuild;
+        boolean fresh = existing == null, reimported = false, had = anyBuild || anyLeft;
         if (existing != null) {
             try { reimported = PackNote.stale(Upstream.jobPack(existing)); } catch (ReflectiveOperationException | RuntimeException e) { /* no pack named: not stale */ }
             if (reimported) { anyBuild = false; log("prepare: " + dump.getName() + " was imported again since its pack was made: the shaders and the pack are made again"); }
@@ -281,6 +351,7 @@ final class Prepare {
             jobStarted = true;
         } catch (RuntimeException e) {   // ForegroundServiceStartNotAllowedException (Android 12+): the app counts as background now
             log("PackService start refused: " + e);
+            pausedBy = "refused";
             throw new BuildListener.Failure("Android did not let the build start in the background. Nothing is lost. Open " + appName() + " and tap Resume on the game's card.", BuildListener.CANCELLED);
         }
         p.on(percent.hold(SystemClock.elapsedRealtime()), STEP_TEXT[0]);
@@ -299,6 +370,7 @@ final class Prepare {
                 continue;
             }
             lastReadable = SystemClock.elapsedRealtime();
+            beat(file);
             if (!json.equals(lastJson)) { lastJson = json; lastChange = lastReadable; w.changed(SystemClock.uptimeMillis()); }
             JSONObject o;
             try { o = new JSONObject(json); } catch (org.json.JSONException e) { continue; }
@@ -367,12 +439,14 @@ final class Prepare {
             int pct = weigh(o, si, state);   // the build's percent by time (BuildPercent); a state from before this run holds it
             BuildPipeline.heatPaused(goOn(state, reason, o) ? logId : null);   // the card's Go on anyway (#803)
             if (state.equals("paused")) {
+                BuildPipeline.uncounted(false);
                 // the pause of the run before (its "updated" older than this start): the packer has not taken the job yet. A queue would take it for a pause
                 // of this run and hold all its games; after 30 s it counts, as before
                 boolean before = o.optLong("updated") < startedAt && System.currentTimeMillis() - startedAt < 30_000;
                 if (before) { p.on(pct, STEP_TEXT[si]); continue; }
                 if (stops(reason)) {
                     log("prepare: the job paused at " + step + " (" + reason + ")");
+                    pausedBy = reason;
                     throw new BuildListener.Failure(pausedText(reason) + " Tap Resume on the game's card to go on.", BuildListener.CANCELLED);
                 }
                 p.on(pct, pausedLine(reason, o) + " " + stepText(si, done, total, stage));   // a heat pause's words by how often it paused (#803)
@@ -383,7 +457,7 @@ final class Prepare {
                 watch(w, file, step, stage, startedAt, false);
                 continue;
             }
-            p.on(pct, stepText(si, done, total, stage));
+            p.on(pct, running(si, done, total, stage, st));
             watch(w, file, step, stage, startedAt, false);
         }
         throw new BuildListener.Failure("Build cancelled. What it made so far is kept. Tap Resume on the game's card to go on.", BuildListener.CANCELLED);
@@ -406,6 +480,7 @@ final class Prepare {
             BuildLogShare.line(c, logId, "modded prepare: upstream reflection: " + e);
             throw new IOException("The build with mods could not start because of a problem in the app. " + MODS_AGAIN);
         } finally {
+            waitOver();
             BuildPipeline.heatPaused(null);   // #803
             unbind();
         }
@@ -566,6 +641,7 @@ final class Prepare {
                 continue;
             }
             lastReadable = SystemClock.elapsedRealtime();
+            beat(file);
             if (!json.equals(lastJson)) { lastJson = json; lastChange = lastReadable; w.changed(SystemClock.uptimeMillis()); }
             JSONObject o;
             try { o = new JSONObject(json); } catch (org.json.JSONException e) { continue; }
@@ -591,6 +667,7 @@ final class Prepare {
             int pct = weigh(o, si, state);   // the build's percent by time (BuildPercent); a state from before this run holds it
             BuildPipeline.heatPaused(goOn(state, reason, o) ? logId : null);   // the card's Go on anyway (#803)
             if (state.equals("paused")) {
+                BuildPipeline.uncounted(false);
                 if (stops(reason)) throw new BuildListener.Failure(pausedText(reason) + " " + MODS_AGAIN, BuildListener.CANCELLED);
                 p.on(pct, pausedLine(reason, o) + " " + stepText(si, done, total, stage));   // #803
                 if (packerHolds()) lastChange = SystemClock.elapsedRealtime();
@@ -598,7 +675,7 @@ final class Prepare {
                 watch(w, file, step, stage, startedAt, true);
                 continue;
             }
-            p.on(pct, stepText(si, done, total, stage));
+            p.on(pct, running(si, done, total, stage, st));
             watch(w, file, step, stage, startedAt, true);
         }
         throw new BuildListener.Failure("Build cancelled.", BuildListener.CANCELLED);

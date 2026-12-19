@@ -717,7 +717,7 @@ public final class BottomPanel extends Presentation {
         buildBar.setIndeterminate(b.indeterminate);
         if (!b.indeterminate) Motion.progress(buildBar, b.percent, fresh);
         buildPct.setVisibility(b.failed || b.indeterminate ? View.GONE : View.VISIBLE);
-        buildPct.setText(b.percent + " %");
+        buildPct.setText(dev.peanuts.build.BuildPipeline.percentText(b.percent));
         // running: Stop and Screens off; stopped or not ours: Open Builds
         ((View) buildStop.getParent()).setVisibility(b.failed ? View.GONE : View.VISIBLE);
         buildStop.setVisibility(b.stop != null ? View.VISIBLE : View.GONE);

@@ -135,7 +135,7 @@ class Starts(unittest.TestCase):
         # is not done paused "refused", and a build whose job.json was that job just then (its own start right behind) stopped with "Preparing paused"
         br = self.nothing()
         self.assertNotIn('startForeground(j)', br)
-        self.assertRegex(br, r'try \{ startForeground\(id, id == NOTE \? note\(job\) : note\(\(Job\) null\), ServiceInfo\.FOREGROUND_SERVICE_TYPE_DATA_SYNC\); \}')
+        self.assertRegex(br, r'try \{ startForeground\(id, id == NOTE \? note\(job\) : note\(\(Job\) null\), dev\.peanuts\.build\.BuildForeground\.TYPE\); \}')
 
     def test_a_checks_start_that_runs_nothing_takes_no_builds_notification(self):
         # answered under NOTE ("Preparing a game", then removed), it took a failed or finished build's notification away, as the check did before it had its own

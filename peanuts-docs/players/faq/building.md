@@ -62,8 +62,10 @@ build goes on from what was made.
 - If Android ends the app, its build service starts again and the game that was building goes on where it stopped. After a
   restart of the device, it goes on when you open the app. If the app ended three times while building the same game, or
   crashed while importing its files, that game is marked **Build stopped** and the queue goes on without it.
-- When Android limits the app's background work, the card says "Paused: Android allows only so much background work a day.
-  The build of … goes on when you open the app."
+- When Android pauses a build, the app tries again by itself. After several refusals the card says "Paused: Android does not
+  let the build run now. The build of … goes on when you open the app."
+- A part of a build that cannot be counted shows "…" for its percent, what it does, and for how long ("still working
+  (12 min so far)"). On a very large game this can take over an hour.
 - If the screen going off stops builds on your device, turn on Settings › Screens › **Keep the screen on while preparing** and
   keep the device charging.
 - A build can also wait by itself for heat or a low battery: see [When does the queue wait?](#when-does-the-queue-wait)

@@ -91,7 +91,8 @@ The app watches every build and stops one that is really stuck:
 A build goes on when you leave the app or the screen goes off, but Android can stop it. The messages:
 
 - "Android did not let the build start in the background. Nothing is lost. Open … and tap Resume on the game's card."
-- "Paused: Android allows only so much background work a day. The build of … goes on when you open the app." Android 15 and newer allow a limited time of such work a day.
+- "Paused by Android. The build of … goes on by itself." The app tries again after a few seconds, then after longer waits.
+- "Paused: Android does not let the build run now. The build of … goes on when you open the app." Several tries in a row were refused.
 - "The build stopped because its process ended and Android did not start it again. What it made so far is kept. Tap Resume on the game's card to go on."
 - "Stopped by you. What it made so far is kept.": **Stop** on the card or **Cancel** in the notification stopped it.
 
@@ -187,6 +188,7 @@ Without internet on the phone, tap **Use a kit file…**: it names the file to d
 | "The app has no game folder to save the imported game in. Add a game folder in Settings › Library, then tap Retry." | Add one with Settings › Library › **Add folder**, then tap **Retry**. |
 | "The game's build folder cannot be reached. Connect its storage again, or pick another Build destination, then tap Retry." | Put the microSD card back, or pick another folder under the game page's **Destination**. |
 | "This game has an unfinished build in another folder." | Pick that folder (Details names it) as the game's **Destination**, then tap **Build**. |
+| "Peanuts Dev is building this game now." (or Peanuts Native) | Two installs of the app use the same game files. Let that build finish, or stop it in that app, then tap **Retry**. |
 | "These game files already have an unfinished build of another version." | Let that build finish, or delete its working files, then tap **Retry**. |
 | "Installing the dual-screen companion stopped. … is ready to play without it. Tap Retry to try the companion again." | The game is built. Tap **Retry** for the companion. |
 | "… stopped on a bug in the app's tools (…), so Retry will stop the same way." or "… this app version's setup for this game lacks its '…' entry" | Look for a newer app version (Settings › App › **Check for updates**), or report it with the build log. |

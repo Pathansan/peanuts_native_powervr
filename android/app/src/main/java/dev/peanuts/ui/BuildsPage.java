@@ -417,7 +417,7 @@ public final class BuildsPage {
         if (a == null || nowBar == null) return;
         BuildSteps.Now n = BuildSteps.now(a);
         if (n == null) return;
-        nowPct.setText(n.percent + " %");
+        nowPct.setText(dev.peanuts.build.BuildPipeline.percentText(n.percent));
         Motion.progress(nowBar, Math.max(0, Math.min(100, n.percent)), false);
         nowLeft.setText(n.mods ? "" : BuildTime.leftWords(n.left));
         for (int s = 0; s < BuildHistory.STEPS; s++) {
@@ -854,7 +854,7 @@ public final class BuildsPage {
         String left = BuildTime.leftWords(n.left);
         BottomScreen.Explain e = start("running", "build", n.mods ? n.name + " with mods" : n.name, n.mods ? n.detail
                 : step + (n.stagePercent >= 0 ? ", " + n.stagePercent + " % of this step" : "") + ". " + (left.isEmpty() ? "" : left + ". ")
-                + "Before each game the queue waits while the phone is hot, the battery is low or a game runs. It goes on with the screens off.", n.percent + " %");
+                + "Before each game the queue waits while the phone is hot, the battery is low or a game runs. It goes on with the screens off.", dev.peanuts.build.BuildPipeline.percentText(n.percent));
         show(a, e, keys(new String[] {"A", "Game page"}, new String[] {"Y", "Stop"}, new String[] {"B", "Home"}, new String[] {"L", ""}, new String[] {"R", "Tabs"}));
     }
 

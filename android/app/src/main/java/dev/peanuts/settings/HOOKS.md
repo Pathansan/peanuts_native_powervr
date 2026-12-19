@@ -34,11 +34,13 @@ A game without a pack gets one row, "Build the game first". Both sections draw u
 
 ## 2. AndroidManifest.xml — the build service (one element)
 
-File: `android/app/src/ondevice/AndroidManifest.xml` (merged over main's in every APK; it already declares FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC and
+File: `android/app/src/ondevice/AndroidManifest.xml` (merged over main's in every APK; it already declares FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, FOREGROUND_SERVICE_SPECIAL_USE and
 POST_NOTIFICATIONS). Inside `<application>`, after the PackService element:
 
 ```xml
-        <service android:name="dev.peanuts.build.BuildService" android:exported="false" android:foregroundServiceType="dataSync" />   <!-- PEANUTS: the library's build service -->
+        <service android:name="dev.peanuts.build.BuildService" android:exported="false" android:foregroundServiceType="dataSync|specialUse">   <!-- PEANUTS: the library's build service; its type: BuildForeground -->
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="…" />
+        </service>
 ```
 
 The service runs in the launcher's process (no `android:process`), so the game sheet's listener is called directly; the packer it starts (`PackService`) stays in `:pack`.

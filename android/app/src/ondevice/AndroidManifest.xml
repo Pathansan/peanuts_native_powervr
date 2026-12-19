@@ -4,19 +4,27 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android 14+: the type's own permission -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />   <!-- PEANUTS: the builds' type (dev.peanuts.build.BuildForeground) -->
     <!-- Android 13+: the progress notification; asked for when the user starts a job (the job runs without it, the notification is then only in the task manager) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application>
         <!-- The job runs in a process of its own: a crash in a tool never takes the launcher or a running game with it, and the job goes on when the app is swiped away.
-             dataSync: Android 14+ allows it 6 hours a day (onTimeout pauses the job cleanly); shortService is too short -->
+             PEANUTS: specialUse on Android 14+ (dev.peanuts.build.BuildForeground): Android 15+ ends dataSync after 6 hours a day for all the app's services together,
+             and one game can take hours; shortService is too short. dataSync is for Android 12 and 13, which do not know specialUse -->
         <service
             android:name=".PackService"
             android:exported="false"
             android:process=":pack"
-            android:foregroundServiceType="dataSync" />
-        <service android:name="dev.peanuts.build.BuildService" android:exported="false" android:foregroundServiceType="dataSync" />   <!-- PEANUTS: the library's build service (import → Prepare → companion) -->
-        <service android:name="dev.peanuts.build.ModBuildService" android:exported="false" android:foregroundServiceType="dataSync" />   <!-- PEANUTS: the modded-variant build (DESIGN-MODS.md "Code injection"), the Mods section's "Build with mods" -->
+            android:foregroundServiceType="dataSync|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Converts a game the player owns on the phone, started by the player, with its progress in the notification; one game can take hours" />
+        </service>
+        <service android:name="dev.peanuts.build.BuildService" android:exported="false" android:foregroundServiceType="dataSync|specialUse">   <!-- PEANUTS: the library's build service (import → Prepare → companion) -->
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Converts a game the player owns on the phone, started by the player, with its progress in the notification; one game can take hours" />
+        </service>
+        <service android:name="dev.peanuts.build.ModBuildService" android:exported="false" android:foregroundServiceType="dataSync|specialUse">   <!-- PEANUTS: the modded-variant build (DESIGN-MODS.md "Code injection"), the Mods section's "Build with mods" -->
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Converts a game the player owns on the phone, started by the player, with its progress in the notification; one game can take hours" />
+        </service>
         <service android:name="dev.peanuts.mods.ModImportHold" android:exported="false" android:foregroundServiceType="dataSync" />   <!-- PEANUTS: holds the process while a mod is added (Add mod, Install mod) -->
     </application>
 </manifest>

@@ -169,7 +169,7 @@ class Library(unittest.TestCase):
         self.assertLess(cover.index('k.letter = bm == null;'), cover.index('mark(k, '), 'known before the mark is made')
         mark = method(self.src, 'private View mark(Cover k, int markDp) {')
         self.assertIn('int edge = k.letter ? R.color.bn_on_banana : 0;', mark)
-        self.assertIn('new CoverMarks.BuildPill(a, markDp, k.ownBuild ? Math.max(0, b.percent) : -1, k.letter);', mark)
+        self.assertIn('new CoverMarks.BuildPill(a, markDp, k.ownBuild && !dev.peanuts.build.BuildPipeline.uncounted() ? Math.max(0, b.percent) : -1, k.letter);', mark)
         self.assertIn('round(markDp, R.color.bn_banana, edge, "update", R.color.bn_on_banana)', mark, 'a new update')
         self.assertIn('round(markDp, R.color.bn_banana, edge, "build", R.color.bn_on_banana)', mark, 'Build needed')
         self.assertNotIn('round(markDp, R.color.bn_banana, 0,', mark, 'no yellow mark without the edge on a letter tile')

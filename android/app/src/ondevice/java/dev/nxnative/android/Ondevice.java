@@ -310,7 +310,8 @@ final class Ondevice {
             if (f == null || !f.isFile()) { job = null; return; }
             try {
                 job = Job.read(f);
-                if (!job.modArgs().isEmpty()) job = null;   // PEANUTS: a build with code mods an earlier app remembered: never this panel's job (see onMessage)
+                if (dev.peanuts.build.SharedJob.foreign(job.pack(), a.getPackageName())) job = null;   // PEANUTS: another install's job took its place
+                else if (!job.modArgs().isEmpty()) job = null;   // PEANUTS: a build with code mods an earlier app remembered: never this panel's job (see onMessage)
             } catch (IOException e) {
                 // being renamed over, or damaged: keep the last one
             }
@@ -558,7 +559,7 @@ final class Ondevice {
                 try {
                     String id = Pack.titleIdOf(dump);   // a .nup, a folder's base, or an update-only dump's newest update
                     File jf = Job.fileOf(DumpCheck.workOf(dump, id));
-                    if (jf.isFile()) {
+                    if (jf.isFile() && !leftByOther(a, jf)) {   // PEANUTS: not the job another install of the app left unfinished (SharedJob): a new one replaces it
                         f.existing = jf;
                         try { any |= Job.read(jf).tryAnyway(); } catch (IOException e) { /* another format: a new job replaces it */ }
                     }
@@ -583,6 +584,15 @@ final class Ondevice {
             }, "nxpack-check").start();
         }
 
+        // PEANUTS: whether jf is an unfinished job of another install of the app that does not build now
+        private static boolean leftByOther(MainActivity a, File jf) {
+            try {
+                Job j = Job.read(jf);
+                return !"done".equals(j.state()) && dev.peanuts.build.SharedJob.look(jf.getParentFile(), j.pack(), j.state(), j.reason(), j.updated(), a.getPackageName(), System.currentTimeMillis())
+                        == dev.peanuts.build.SharedJob.LEFT;
+            } catch (IOException | RuntimeException e) { return false; }
+        }
+
         void checked(Found f, boolean start, File packOverride, boolean again, boolean card) {
             DumpCheck.Result r = f.r;
             if (!r.ok()) {
@@ -596,6 +606,13 @@ final class Ondevice {
             if (f.existing != null) {
                 try {
                     Job j = Job.read(f.existing);
+                    // PEANUTS: another install of the app builds this game now (SharedJob)
+                    if (!"done".equals(j.state()) && dev.peanuts.build.SharedJob.foreign(j.pack(), a.getPackageName())) {
+                        if (!card) Ui.explain(a, "The game is being built", dev.peanuts.build.SharedJob.appName(j.pack()) + " is building this game now. Let that build finish, or stop it there first.", "")
+                                .setPositiveButton("OK", null).show();
+                        show();
+                        return;
+                    }
                     boolean same = j.dump().getPath().equals(r.dump.getPath()) && j.version() == r.version && (packOverride == null || packOverride.equals(j.pack()));
                     String s = j.state();
                     if (same && (s.equals("running") || s.equals("paused") || s.equals("failed") || s.equals("pending"))) {

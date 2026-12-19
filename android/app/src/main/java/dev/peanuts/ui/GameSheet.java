@@ -146,7 +146,7 @@ public final class GameSheet {
         Library lib = Library.now();
         if (lib != null && lib.building(titleId)) {
             BuildSteps.Now n = BuildSteps.now(a);
-            return n != null && !n.mods ? "Building, " + n.percent + " %" : "Building";
+            return n != null && !n.mods ? "Building, " + dev.peanuts.build.BuildPipeline.percentText(n.percent) : "Building";
         }
         BuildQueue.Item q = Library.queued(titleId);
         if (q != null) return queuedWords(q);
@@ -518,7 +518,7 @@ public final class GameSheet {
         String step = n.stage >= 0 ? BuildSteps.NAMES[n.stage] : "Starting";
         String wait = BuildPipeline.goOnOffered(titleId) ? "Paused: the phone is too hot" : null;
         liveStep.setText(wait != null ? wait : step);
-        livePct.setText(n.percent + " %");
+        livePct.setText(dev.peanuts.build.BuildPipeline.percentText(n.percent));
         Motion.progress(liveBar, Math.max(0, Math.min(100, n.percent)), false);
         int total = 0, at = 0;
         for (int s = 0; s < BuildHistory.STEPS; s++) if (BuildSteps.runs(n, s)) { total++; if (s <= n.stage) at = total; }
@@ -1241,7 +1241,7 @@ public final class GameSheet {
         BottomScreen.Explain e = start("live", "build", "Building", step + ". It goes on with the screens off and when you leave the app. Stop keeps what it made so far.", null);
         if (n != null) {
             e.rows = new ArrayList<>();
-            e.rows.add(new CharSequence[] {"Done", n.percent + " %"});
+            e.rows.add(new CharSequence[] {"Done", dev.peanuts.build.BuildPipeline.percentText(n.percent)});
             String left = BuildTime.leftWords(n.left);
             if (!left.isEmpty()) e.rows.add(new CharSequence[] {"Left", left.replace(" left", "")});
         }

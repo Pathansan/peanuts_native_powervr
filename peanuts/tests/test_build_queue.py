@@ -17,6 +17,7 @@ BUILD = APP / 'main/java/dev/peanuts/build'
 SRC = [BUILD / n for n in ('BuildQueue.java', 'BuildRequest.java', 'FileChoice.java', 'Reimport.java', 'BuildListener.java', 'BuildWatch.java')]
 TEST = APP / 'jvmtest/java/dev/peanuts/build/BuildQueueJvmTest.java'
 WATCH_TEST = APP / 'jvmtest/java/dev/peanuts/build/BuildWatchJvmTest.java'
+SHARED_TEST = APP / 'jvmtest/java/dev/peanuts/build/SharedJobJvmTest.java'
 
 
 def read(p):
@@ -27,9 +28,9 @@ def read(p):
 class QueueJvm(unittest.TestCase):
     def test_rules(self):
         with tempfile.TemporaryDirectory() as d:
-            c = subprocess.run(['javac', '-Xlint:all,-serial', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(s) for s in SRC] + [str(TEST), str(WATCH_TEST)], capture_output=True, text=True)
+            c = subprocess.run(['javac', '-Xlint:all,-serial', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(s) for s in SRC] + [str(BUILD / 'SharedJob.java'), str(TEST), str(WATCH_TEST), str(SHARED_TEST)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for cls in ('BuildQueueJvmTest', 'BuildWatchJvmTest'):
+            for cls in ('BuildQueueJvmTest', 'BuildWatchJvmTest', 'SharedJobJvmTest'):
                 r = subprocess.run(['java', '-cp', d, 'dev.peanuts.build.' + cls, d], capture_output=True, text=True, timeout=300)
                 self.assertEqual(r.returncode, 0, cls + ': ' + r.stderr)
                 self.assertEqual(r.stdout.strip(), 'ok', cls)
@@ -123,6 +124,44 @@ class Wiring(unittest.TestCase):
         self.assertRegex(j, r'case "ended": return "[^"]+";\s+// PEANUTS:')
         # the packer's own sentence for a full disk is not said twice on the card
         self.assertIn('first.contains("Free up") || first.contains("Free some")', read(APP / 'main/java/dev/peanuts/ui/Library.java'))
+
+    def test_android_pauses_do_not_hold_the_queue(self):
+        """Android's pause (a time limit, a start it refused) held the queue like the player's: it waited for Resume with the app open"""
+        s = read(BUILD / 'BuildService.java')
+        self.assertIn('boolean byAndroid = packerPaused && pausedByAndroid && !pausing;', s)
+        own = s[s.index('        } else if (byAndroid) {'):s.index('        } else if (!ok && (pausing || packerPaused)) {')]
+        self.assertIn('q.requeue(it.id);', own)
+        self.assertNotIn('q.hold()', own)
+        self.assertIn('if (androidPauses < ANDROID_WAITS.length)', own, 'a few tries, not for ever')
+        self.assertIn('timedOut = true;', own, 'then the queue ends unheld: BuildPipeline.resume goes on when the app is opened')
+        p = read(BUILD / 'Prepare.java')
+        self.assertIn('return pausedBy.equals("timeout") || pausedBy.equals("refused");', p)
+
+    def test_no_daily_limit(self):
+        """Android 15+ ends dataSync after 6 hours a day for all the app's services together; a build's services use specialUse where Android knows it"""
+        m = read(APP / 'ondevice/AndroidManifest.xml')
+        self.assertIn('android.permission.FOREGROUND_SERVICE_SPECIAL_USE', m)
+        self.assertEqual(m.count('android:foregroundServiceType="dataSync|specialUse"'), 3)
+        self.assertEqual(m.count('android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE'), 3)
+        for f in (BUILD / 'BuildService.java', BUILD / 'ModBuildService.java', APP / 'ondevice/java/dev/nxnative/android/PackService.java'):
+            self.assertIn('BuildForeground.TYPE', read(f))
+            self.assertNotIn('FOREGROUND_SERVICE_TYPE_DATA_SYNC', read(f))
+
+    def test_another_installs_job(self):
+        """Peanuts and Peanuts Dev share a game's job.json: neither goes on with the other's, whose pack it cannot read"""
+        p = read(BUILD / 'Prepare.java')
+        self.assertLess(p.index('SharedJob.look('), p.index('job = existing;   // resumed where it stopped'))
+        self.assertEqual(p.count('            beat(file);'), 2, 'a build and a build with mods')
+        self.assertEqual(p.count('            waitOver();'), 2)
+        k = read(APP / 'ondevice/java/dev/nxnative/android/PackService.java')
+        self.assertIn('SharedJob.foreign(j.pack(), getPackageName())', k)
+
+    def test_no_percent_for_a_step_without_a_count(self):
+        ui = APP / 'main/java/dev/peanuts/ui'
+        for f in ('BuildsPage.java', 'BottomPanel.java', 'GameSheet.java', 'Library.java'):
+            s = read(ui / f)
+            self.assertIn('BuildPipeline.percentText(', s)
+            self.assertNotRegex(s, r'[bn]\.percent \+ " %"')
 
     def test_packer_jobs_one_at_a_time(self):
         p = read(BUILD / 'Prepare.java')
