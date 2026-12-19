@@ -4617,16 +4617,6 @@ static inline vmemo *vm_slot(int id, uint8_t dim) { return &g_vm[(((unsigned)id 
 static inline int vm_hit(const vmemo *m, int id, uint8_t dim) {
     return m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im);   // PEANUTS(upstream-candidate)
 }
-// PEANUTS: the attachment of the open pass that texture ID id stands for (vka_tex_id_in_pass_rec not 0), NULL when it is none
-vka_img *vka_tex_id_pass_im(int id, uint8_t dim) {
-    vka_img *im = vka_tex_im_by_id_rec(id, dim);
-    if (im || !g_nfb || id <= 0) return im && in_fb(im) ? im : NULL;
-    pthread_mutex_lock(&g_tmu);
-    const treg_ent *te = treg_lookup(id);
-    if (te->t.serial) { smap_ent *e = map_get(te->t.serial); if (e && e->im && in_fb(e->im)) im = e->im; }
-    pthread_mutex_unlock(&g_tmu);
-    return im;
-}
 int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     if (!g_nfb || id <= 0) return 0;
     if (id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1)) {

@@ -40,7 +40,6 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 static VkCommandBuffer g_cb; static unsigned g_slot; static int g_prof, g_ubs_on, g_dyn_filter = 1, g_pass_keep = 1, g_vb_filter = 1, g_ub_spv_bound = 1, g_ub_sub_cache = 1;   // g_prof: this draw is timed (vka_draw)
 static int g_nan_sub, g_tstats_sub, g_blend_copy = 1, g_dloop_keep, g_dfeed_split_on = 1, g_tbdr_load_dc, g_tbdr_store_dc, g_tbdr_log, g_tbdr_barrier, g_ds_pass = 1, g_rp_area = 1, g_ub_defer_persist = 1;   // PEANUTS: submission-cached per-draw switches
 static int g_bar_writes;   // PEANUTS: DM_VK_BAR_WRITES (vka_barw.h)
-static int g_bar_color;   // PEANUTS: DM_VK_BAR_COLOR (bar_hazard)
 static VkPipelineStageFlags g_pbar_vs_src; static VkAccessFlags g_pbar_vs_acc;   // PEANUTS: attachment writes synced to fragment/compute/transfer only; deferred pre-fragment flush (DM_VK_TBDR_BARRIER)
 static int g_prof_all, g_prof_every;   // DM_VK_PROF: every draw timed; the pace line's sample (DM_VK_PACE_PROF): one draw in g_prof_every
 static int g_vin_skip = 1;             // DM_VK_VIN_SKIP (vin_build_kept)
@@ -238,7 +237,6 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_dloop_keep = VKA_ENV("DM_VK_DLOOP_KEEP", 0);
     g_dfeed_split_on = VKA_ENV("DM_VK_DEPTH_FEEDBACK_SPLIT", 1);
     g_bar_writes = VKA_ENV("DM_VK_BAR_WRITES", 0);   // PEANUTS
-    g_bar_color = VKA_ENV("DM_VK_BAR_COLOR", 0);   // PEANUTS
     g_tbdr_load_dc = VKA_ENV("DM_VK_TBDR_LOAD_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? 2 : 0);
     g_tbdr_store_dc = VKA_ENV("DM_VK_TBDR_STORE_DC", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY);
     g_tbdr_log = VKA_ENV("DM_VK_TBDR_LOG", 0);
@@ -288,7 +286,6 @@ static struct {
     int bar_pending;                                     // a game barrier came inside the pass and was taken there (vka_rp_game_barrier): the draws after it are checked (bar_hazard)
     int rt_cont, dread, dloop;                           // SET_RT continued the pass; a draw of the pass sampled its depth attachment; a draw of the pass entered a depth feedback loop (V.fb_loop)   // PEANUTS: dloop
     int dwrote;                                          // PEANUTS: the pass wrote its depth / stencil attachment (a draw, a clear in it, a CLEAR load op): a draw sampling it ends the pass first (vka_dfeed_split)
-    uint8_t cwrote;                                      // PEANUTS: the colour targets the pass wrote (a draw, a clear, a load op that is not LOAD): bit i slot i (DM_VK_BAR_COLOR)
     vkbw_pass bw;                                        // PEANUTS: the memory its draws wrote, and read of what draws write (DM_VK_BAR_WRITES)
     uint32_t sdc;                                        // PEANUTS: attachments whose store was dropped by the look-ahead (bit i colour i, 8 depth, 9 stencil): a clear of one ends the pass
     int oqsys;                                           // PEANUTS: a draw of the pass announced the feedback loop for an occlusion query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
@@ -610,7 +607,7 @@ static uint64_t g_bar_in, g_bar_kept, g_bar_late;
 // PEANUTS begin: DM_VK_BAR_WRITES (live: the next submission): barriers kept in a pass whose draws wrote memory (vka_barw.h); bar_hazard's reasons, a pass end each
 static vkbw_known g_bwk; static uint64_t g_bar_wkept;
 enum { BH_WRITE, BH_POOL, BH_WALK, BH_COLOR, BH_DEPTH, BH_RDWR, BH_N };
-static uint64_t g_bh[BH_N], g_bh_swend, g_bh_cclean;   // g_bh_cclean: draws after a barrier that sample only colour targets the pass has not written
+static uint64_t g_bh[BH_N], g_bh_swend;
 // Mesh draws through compute do their work before the pass: not with a game that makes any (V.memu alone is every device without task shaders, the PowerVR ones too).
 // A draw is recorded before it is replayed, so the answer is there in time
 int nvn_mesh_recorded(void);   // hle_nvn.c
@@ -1310,8 +1307,6 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     g_zdir = 0;
     if (dp) { g_zs.npb++; if (dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) g_zs.nlc++; for (int k = 0; k < nlate; k++) if (late[k].asp & VK_IMAGE_ASPECT_DEPTH_BIT) g_zs.ncl++; }
     // PEANUTS: a depth or stencil clear at the pass's begin is a write of the pass (vka_dfeed_split)
-    R.cwrote = late_c;   // PEANUTS: (DM_VK_BAR_COLOR)
-    for (int i = 0; i < n; i++) if (ca[i].imageView && ca[i].loadOp != VK_ATTACHMENT_LOAD_OP_LOAD) R.cwrote |= (uint8_t)(1u << i);
     R.dwrote = (dp && dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) || (sp && sp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR);
     for (int k = 0; k < nlate; k++) if (late[k].asp & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) R.dwrote = 1;
     g_rtl_pass = rtl_size(w, h); g_rtl_d = 0;
@@ -1354,7 +1349,7 @@ int vka_rp_game_barrier(uint32_t bits) {
     int wk = R.swrite && g_bar_writes && !R.bw.bad && bw_ok();
     if ((R.swrite && !wk) || vka_tf_pending() || !VKA_ENV("DM_VK_BAR_KEEP", 1)) { if (R.swrite) g_bh_swend++; return 0; }
     R.bar_pending = 1; g_bar_kept++; if (wk) g_bar_wkept++;
-    if (g_bar_writes || g_bar_color) { void vka_draw_run_break(void); vka_draw_run_break(); }   // an instanced run joins draws of both its sides: the next draw is looked at alone
+    if (g_bar_writes) { void vka_draw_run_break(void); vka_draw_run_break(); }   // an instanced run joins draws of both its sides: the next draw is looked at alone
     if (R.df) g_zs.nbk++;
     if (g_zlog_pass && zlog_room()) VLOG("zlog game barrier %#x kept inside pass %llu", bits, (unsigned long long)vka_n_rp);
     return 1;
@@ -1377,14 +1372,14 @@ void vka_rp_dfeed_stats(char *b, size_t n, double frames) {
 // PEANUTS end
 void vka_rp_bar_stats(char *b, size_t n, double frames) {
     static uint64_t i0, k0, l0;
-    static uint64_t h0[BH_N], s0, w0, cc0;   // PEANUTS: why passes ended (bar_hazard)
-    if (frames <= 0 || g_bar_in == i0) { if (n) b[0] = 0; i0 = g_bar_in; k0 = g_bar_kept; l0 = g_bar_late; memcpy(h0, g_bh, sizeof h0); s0 = g_bh_swend; w0 = g_bar_wkept; cc0 = g_bh_cclean; return; }
+    static uint64_t h0[BH_N], s0, w0;   // PEANUTS: why passes ended (bar_hazard)
+    if (frames <= 0 || g_bar_in == i0) { if (n) b[0] = 0; i0 = g_bar_in; k0 = g_bar_kept; l0 = g_bar_late; memcpy(h0, g_bh, sizeof h0); s0 = g_bh_swend; w0 = g_bar_wkept; return; }
     snprintf(b, n, "game barriers inside a draw pass per frame: %.1f, %.1f taken inside it (DM_VK_BAR_KEEP), %.1f of those ended it later at a draw sampling its targets or writing memory"
-             "; ended by a write %.1f, a read of a write %.1f, a colour target sampled %.1f, depth sampled %.1f, the texture pool %.1f, a failed walk %.1f; ended at once after a write %.1f, kept after one %.1f (DM_VK_BAR_WRITES=%d); draws sampling only colour targets the pass had not written %.1f (DM_VK_BAR_COLOR=%d)",
+             "; ended by a write %.1f, a read of a write %.1f, a colour target sampled %.1f, depth sampled %.1f, the texture pool %.1f, a failed walk %.1f; ended at once after a write %.1f, kept after one %.1f (DM_VK_BAR_WRITES=%d)",
              (g_bar_in - i0) / frames, (g_bar_kept - k0) / frames, (g_bar_late - l0) / frames,
              (g_bh[BH_WRITE] - h0[BH_WRITE]) / frames, (g_bh[BH_RDWR] - h0[BH_RDWR]) / frames, (g_bh[BH_COLOR] - h0[BH_COLOR]) / frames, (g_bh[BH_DEPTH] - h0[BH_DEPTH]) / frames,
-             (g_bh[BH_POOL] - h0[BH_POOL]) / frames, (g_bh[BH_WALK] - h0[BH_WALK]) / frames, (g_bh_swend - s0) / frames, (g_bar_wkept - w0) / frames, g_bar_writes, (g_bh_cclean - cc0) / frames, g_bar_color);
-    i0 = g_bar_in; k0 = g_bar_kept; l0 = g_bar_late; memcpy(h0, g_bh, sizeof h0); s0 = g_bh_swend; w0 = g_bar_wkept; cc0 = g_bh_cclean;
+             (g_bh[BH_POOL] - h0[BH_POOL]) / frames, (g_bh[BH_WALK] - h0[BH_WALK]) / frames, (g_bh_swend - s0) / frames, (g_bar_wkept - w0) / frames, g_bar_writes);
+    i0 = g_bar_in; k0 = g_bar_kept; l0 = g_bar_late; memcpy(h0, g_bh, sizeof h0); s0 = g_bh_swend; w0 = g_bar_wkept;
 }
 int vka_rp_is_open(void) { return R.on; }
 int vka_rp_open_for(const p_set_rt *rt, int has_rt) { return R.on && rt_same(rt, has_rt, &R.rt, R.has_rt); }
@@ -1419,7 +1414,6 @@ int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_
     VkClearAttachment ca = {c->asp, ci >= 0 ? (uint32_t)ci : 0, c->in}; VkClearRect cr = {rc, 0, nl};
     vka_oq_pass_end();   // a clear adds no samples on NVN: outside any occlusion query (the next draw begins another)
     if (ci >= 0) R.bc_full = 1;   // PEANUTS: in-pass colour clear marks pass full for BC alias sync
-    if (ci >= 0) R.cwrote |= (uint8_t)(1u << ci);   // PEANUTS: (DM_VK_BAR_COLOR)
     vk.vkCmdClearAttachments(g_cb, 1, &ca, 1, &cr);
     if (c->asp & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) R.dwrote = 1;   // PEANUTS: (vka_dfeed_split)
     if (c->asp & VK_IMAGE_ASPECT_DEPTH_BIT) { g_zs.ncl++; if (g_zlog_pass && zlog_room()) VLOG("zlog depth clear inside pass %llu: %.6f at %d,%d %ux%u", (unsigned long long)vka_n_rp, c->in.depthStencil.depth, rc.offset.x, rc.offset.y, rc.extent.width, rc.extent.height); }
@@ -3235,30 +3229,19 @@ static int bw_write_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d
     }
     return 0;
 }
-// A colour target of the pass is sampled after a game barrier taken inside it: 1 = the pass wrote it, so the draw waits for the pass's end. One only loaded holds in memory
-// what it held before the pass, behind the barrier that ended what wrote it, and a pass begun again for the draw has the same target attached and sampled: that end
-// orders nothing, and costs a store and a load of every attachment. Not for an image that is not one of the colour slots' own (R.catt)
-static int bar_color_wrote(const vka_img *im) {
-    int own = 0;
-    for (int i = 0; i < 8; i++) if (im && R.catt[i] == im) { if (R.cwrote >> i & 1) return 1; own = 1; }
-    return !own;
-}
 static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, int mesh, const p_draw *dw, const p_draw_idx *di, uint32_t mdi_n, uint32_t mdi_st) {
     int bw = g_bar_writes && bw_ok();
     if (draw_writes(sh, d) && (!bw || bw_write_hazard(sh, d))) { g_bh[BH_WRITE]++; return 1; }
     if (R.swrite && (!bw || R.bw.bad || bw_reads(sh, d, mesh, dw, di, mdi_n, mdi_st, 0))) { g_bh[BH_RDWR]++; return 1; }   // (the switch went off inside a pass: as before)
-    int clean = 0;   // a colour target it samples was not written by the pass
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st] || (st == 1 && d->rast_discard)) continue;
         if ((g_wk.pool[st] & VKA_POOL_READS) || g_wk.n[st] < 0) { g_bh[g_wk.n[st] < 0 ? BH_WALK : BH_POOL]++; return 1; }   // PEANUTS: pool bit only
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid) {
             int in = vka_tex_id_in_pass_rec(r[i].tid, r[i].dim);
-            if (in == 1 && !bar_color_wrote(vka_tex_id_pass_im(r[i].tid, r[i].dim))) { clean = 1; continue; }
             if (in) { g_bh[in == 2 ? BH_DEPTH : BH_COLOR]++; return 1; }
         }
     }
-    if (clean) { g_bh_cclean++; if (!g_bar_color) { g_bh[BH_COLOR]++; return 1; } }
     return 0;
 }
 // PEANUTS end
@@ -4415,8 +4398,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         else R.dread = 1;
     }
     if (depth_writes(d)) R.dwrote = 1;   // PEANUTS: (vka_dfeed_split)
-    { uint8_t cw = draw_rast_colors(sh, d) & (uint8_t)~R.cwrote;   // PEANUTS: (DM_VK_BAR_COLOR)
-      for (int i = 0; cw; i++, cw >>= 1) if (cw & 1) R.cwrote |= (uint8_t)(1u << (R.dup_of[i] >= 0 ? R.dup_of[i] : i)); }
     int dwr = (g_bar_writes || !R.swrite) && draw_writes(sh, d);
     if (dwr) R.swrite = 1;   // (a game barrier in this pass from now on ends it: vka_rp_game_barrier)
     if (g_bar_writes) bw_note(sh, d, mesh, dw, di, mdi_n, mdi_st, dwr);   // PEANUTS: (or not: DM_VK_BAR_WRITES)
