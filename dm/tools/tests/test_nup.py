@@ -397,5 +397,28 @@ public final class BuildConfig {
         finally: shutil.rmtree(t, ignore_errors=True)
 
 
+class LargeFolder(unittest.TestCase):
+    """PEANUTS: a lookup copied its folder's whole list, so opening the files of a folder of 75,940 (Tears of the Kingdom) took an hour on a phone"""
+    def test_lookups_in_a_folder_of_many(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t); d = t / 'dump/base/romfs'; (d / 'many/sub').mkdir(parents=True); (d / 'one').mkdir()
+            (t / 'dump/base/exefs').mkdir(); (t / 'dump/base/exefs/main').write_bytes(module(b'x')); (t / 'dump/base/exefs/main.npdm').write_bytes(npdm(TID))
+            names = [f'f{i}.bin' for i in range(400)] + ['A', 'z', 'f', 'f1', 'f1.bi', 'f1.bin2']
+            for n in names: (d / 'many' / n).write_text(n)
+            (d / 'many/sub/x').write_text('x'); (d / 'one/z').write_text('last')
+            out = t / 'g.nup'
+            subprocess.run([sys.executable, REPO / 'dm/tools/nup_pack.py', t / 'dump', out, '--raw'], check=True, capture_output=True)
+            for _ in range(2):   # the second time from the folders kept
+                for n in names:
+                    with romfs.open(f'{out}:base/romfs/many/{n}') as fh: self.assertEqual(fh.read(), n)
+                with romfs.open(f'{out}:base/romfs/many//./sub/x') as fh: self.assertEqual(fh.read(), 'x')
+                with romfs.open(f'{out}:base/romfs/one/z') as fh: self.assertEqual(fh.read(), 'last')
+                for gone in ('many/', 'many/f400.bin', 'many/zz', 'many/ ', 'one/a', 'one/zz', 'none/f1.bin', 'many/sub/y'):
+                    with self.assertRaises(OSError, msg=gone): romfs.open(f'{out}:base/romfs/{gone}')
+                with self.assertRaises(NotADirectoryError): romfs.open(f'{out}:base/romfs/many/f1.bin/x')
+            n = nup.open_nup(out); top = n.node('base/romfs')
+            with mock.patch.object(n, '_dir_kids', side_effect=AssertionError('a copy of the folder')): n.find('many/f7.bin', top)
+
+
 if __name__ == '__main__':
     unittest.main()

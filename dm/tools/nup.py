@@ -163,6 +163,7 @@ class Nup:
         nkids = sum(DIR.unpack_from(toc, self.o_dir + DIR.size * d)[3] for d in range(nd))
         if self.o_kids + 4 * nkids > pool: raise Error(f'{path}: the children array runs into the string pool')
         self.kids = struct.unpack_from(f'<{nkids}I', toc, self.o_kids)
+        self._folders = {}   # PEANUTS: find()'s folders by (start, path): {} of at most one node per folder
         self.packages = []
         for i in range(npk):
             tid, root, exe, rom, ver, kind, pflags, r1, r2, moff, msize, r3 = PKG.unpack_from(toc, self.o_pkg + PKG.size * i)
@@ -305,18 +306,25 @@ class Nup:
         """The child of directory node k named name, or None"""
         if not isinstance(k, int): return dict(self.children(k)).get(name)
         if k >= self.nd: raise NotADirectoryError(errno.ENOTDIR, 'not a directory', self.path)
-        want = os.fsencode(name); kids = self._dir_kids(k)
-        lo, hi = 0, len(kids)
+        # PEANUTS: searched where they are. A copy of the folder's list for each lookup was most of the time of opening a file: Tears of the Kingdom has 75,940 in one folder
+        want = os.fsencode(name); kids = self.kids
+        _, _, lo, count, _ = DIR.unpack_from(self.toc, self.o_dir + DIR.size * k)
+        hi = end = lo + count
         while lo < hi:
             mid = (lo + hi) // 2
             if self.name(kids[mid]) < want: lo = mid + 1
             else: hi = mid
-        return kids[lo] if lo < len(kids) and self.name(kids[lo]) == want else None
+        return kids[lo] if lo < end and self.name(kids[lo]) == want else None
 
     def find(self, inner, start: str | int | tuple[str, int]=''):   # PEANUTS(upstream-candidate): virtual package roots are ('pkg', index).
         """The node of a path inside the container ('' its root; 'update/458752/romfs/a/b', 'base/exefs/main'); FileNotFoundError when there is none"""
-        k = start
-        for part in inner.split('/'):
+        # PEANUTS: the folder a path is in is looked up once (the container never changes while it is open: open_nup's identity)
+        folder, _, last = inner.rpartition('/')
+        k, parts = start, (inner.split('/') if not folder else (last,))
+        if folder:
+            k = self._folders.get((start, folder))
+            if k is None: k = self._folders[start, folder] = self.find(folder, start)
+        for part in parts:
             if not part or part == '.': continue
             c = self.lookup(k, part)
             if c is None: raise FileNotFoundError(errno.ENOENT, 'no such file in the NUP', f'{self.path}:{inner}')

@@ -99,6 +99,21 @@ class SplitReuse(unittest.TestCase):
         self.same(after, ref)
         self.assertGreaterEqual(self.kept(line), MODELS - 16 - 1)   # the unchanged files of the Model folder (less a batch scanned to check them and m05)
 
+    def test_the_files_beside_one_are_those_with_its_stem(self):
+        # found by a search in the sorted names, not by a look at all of them for each file (an hour on a phone for a folder of 75,940)
+        c = object.__new__(split_reuse.Context)
+        names = sorted(['a', 'a.data', 'a.dict', 'ab.data', 'a-1.x', 'A.data', 'b.data', 'b.dict', 'ba', '\u00e9.bin', '\u00e9', 'z', 'a.data.bak', 'level.idx', 'leve.data', 'levels'])
+        c.dirs, c.trees = {'g.nup:base/romfs/d': [(n, b'folder' if n == 'levels' else bytes([i + 1]) * 32) for i, n in enumerate(names)]}, {'g.nup:base/romfs/d/levels': 'tree'}
+        files = c.dirs['g.nup:base/romfs/d']
+        for name in names:
+            for is_nlg in (False, True):
+                stem = os.path.splitext(name)[0]
+                if is_nlg:
+                    if len(name) < 5: self.assertIsNone(c._siblings(f'g.nup:base/romfs/d/{name}', True)); continue
+                    stem = min(stem, name[:-5], key=len)
+                near = [(n, s, 'tree') if is_nlg and s == b'folder' else (n, s) for n, s in files if n.startswith(stem)]
+                self.assertEqual(c._siblings(f'g.nup:base/romfs/d/{name}', is_nlg), split_reuse.digest(*[x for e in near for x in e]), (name, is_nlg))
+
     def test_past_the_cap_this_games_kept_results_go(self):
         # the kept results count in the cap of every title's kept copies (igawa6's review of #150: they were outside it), and they never take another copy's place
         other = self.tmp / '0100000000CC0000' / 'library' / 'v-aaaaaaaaaaaa' / 'dmsh_vk.lib'

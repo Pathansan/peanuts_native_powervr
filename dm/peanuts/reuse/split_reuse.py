@@ -22,6 +22,7 @@
 # results must equal the kept one (as values: sets and dicts in any order). One that differs raises Stale: the caller drops what was filled in and scans the
 # files again, and the kept results of this common part are deleted. The split's own checks after it (its tables against the profile, the absences) stay.
 # Anything else that goes wrong here (a file that cannot be read or written) turns the reuse off for the run with one line; it is never a reason to fail.
+import bisect
 import hashlib
 import io
 import os
@@ -164,8 +165,11 @@ class Context:
         files = self._listing(parent)
         if files is None: return None
         near = []
-        for n, sha in files:
-            if not n.startswith(stem): continue
+        # the names that start with the stem stand together in the sorted list: a look at every name for every file took an hour on a phone for a folder of 75,940
+        # (Tears of the Kingdom), with nothing on the card moving
+        for at in range(bisect.bisect_left(files, (stem,)), len(files)):
+            n, sha = files[at]
+            if not n.startswith(stem): break
             if nlg and sha == b'folder':
                 t = self._tree(f'{parent}/{n}')
                 if t is None: return None

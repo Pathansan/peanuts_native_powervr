@@ -142,7 +142,7 @@ final class Prepare {
         if (!at.equals(quietAt)) { quietAt = at; quietSince = now; }
         long min = (now - quietSince) / 60_000;
         boolean still = min >= 1;
-        BuildPipeline.uncounted(still && total <= 0);
+        BuildPipeline.uncounted(still && (total <= 0 || min >= 2));
         return stillText(stepText(si, done, total, stage), note, still ? min : 0);
     }
 

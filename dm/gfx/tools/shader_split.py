@@ -1363,7 +1363,7 @@ def ttdat_jobs(files, parts=64):
     import ttdat
     dats = []
     for p, r in files:
-        if not ttdat.is_ttdat(p): continue
+        if not (at := ttdat.index_at(head8(p))) or at[1] < 0x20 or sum(at) > os.path.getsize(p) or not ttdat.is_ttdat(p): continue   # PEANUTS: is_ttdat's first checks from the shared head
         try: dats.append((p, r, ttdat.files(p)))
         except (ValueError, struct.error) as e: print(f'[RED] /{r}: the DAT index cannot be read ({e}); scanned as one file', flush=True)
     jobs, step = [], max(sum(e[3] for _, _, es in dats for e in es) / parts, 1)
@@ -1509,7 +1509,7 @@ def cra_jobs(files, parts=64, nros=()):
     one of nros (runtime_nros). → ([(path, rel, entries), …], the archive paths)"""
     jobs, arcs = [], set()
     for p, r in files:
-        with open(p, 'rb') as f: h = f.read(4)
+        h = head4(p)   # PEANUTS
         if h != CRA: continue
         import cra
         idx = None
@@ -1544,7 +1544,7 @@ def pdat_jobs(files, parts=64):
     each. → ([(path, rel, (PDAT, start, end)), …], the PDAT paths)"""
     ds = []
     for p, r in files:
-        with open(p, 'rb') as f: h = f.read(4)
+        h = head4(p)   # PEANUTS
         if h == PDAT: ds.append((p, r, os.path.getsize(p)))
     step = max(sum(n for *_, n in ds) // parts, 1 << 24)
     return [(p, r, (PDAT, a, min(a + step, n))) for p, r, n in ds for a in range(0, n, step)], {p for p, _, _ in ds}
@@ -1677,7 +1677,7 @@ def zip_jobs(files, parts=64):
         # the full scan gives every RomFS file (186,583 in Ocarina of Time): a 'progress' line at most twice a second, so the phone's card counts them instead of
         # standing still (the scan's own lines start again from 0 after it)
         if len(files) >= 1000 and time.monotonic() - shown >= 0.5: print(f'progress: {i}/{len(files)}', flush=True); shown = time.monotonic()
-        with open(p, 'rb') as f: h = f.read(4)
+        h = head4(p)   # PEANUTS
         if h not in (ZIP, VZIP): continue   # VZIP: Star Fox's data.zip
         try:
             with open(p, 'rb') as source, zipfile.ZipFile(source) as z: zs.append((p, r, [(i.filename, i.file_size) for i in z.infolist() if not i.is_dir()]))
@@ -5609,6 +5609,15 @@ def ue_archived_files(files, taken):
     return {p for p, _ in files if p not in taken and (p.endswith(('.utoc', '.ucas')) or (p.endswith('.pak') and uepak.magic_near_end(p)))}
 # PEANUTS end
 
+HEADS = {}   # PEANUTS: head4's, while scan_jobs runs
+def head8(path):
+    """PEANUTS: a file's first 8 bytes, read once for all the archive kinds that look at every file (Tears of the Kingdom's 304,243 were opened once for each kind)"""
+    if (h := HEADS.get(path)) is None:
+        with open(path, 'rb', 0) as f: h = HEADS[path] = f.read(8) or b''
+    return h
+
+def head4(path): return head8(path)[:4]   # PEANUTS
+
 def scan_jobs(files, want=None, mains=(), nros=(), ue_archived=False):   # PEANUTS: ue_archived
     """The scan's jobs: (archive ranges, the other files). Each archive kind's index sees every file (a PAK's newest copy of a path, an index beside its data); with
     want, only the jobs of those files are kept, in the full scan's order. nros: the game's runtime NROs (runtime_nros), where Camelot's archive keeps its file table.
@@ -5626,6 +5635,11 @@ def scan_jobs(files, want=None, mains=(), nros=(), ue_archived=False):   # PEANU
     # Windows PC before the targeted scan had printed anything)
     vc_jobs, vc2ks = shader_readers.ssr_vc2k.jobs(_SS, files, want)   # Visual Concepts 2K's archives (NBA 2K26: the 0A index over the .iff ZIPs and streams)
     by_head = [f for f in (files if want is None else [f for f in files if f[1] in want]) if f[0] not in vc2ks]   # the archives 0A names are vc_jobs' only
+    # PEANUTS: each file's first bytes, read once for the kinds below, with the count on the phone's card (zip_jobs' own count follows at once: its reads are done)
+    shown = time.monotonic()
+    for i, (p, _) in enumerate(by_head):
+        if len(by_head) >= 1000 and time.monotonic() - shown >= 0.5: print(f'progress: {i}/{len(by_head)}', flush=True); shown = time.monotonic()
+        head8(p)
     # PEANUTS: Plan parallel jobs for selected Diablo III packages.
     d3_jobs, d3s = d3cpk_jobs(by_head)
     cr_jobs, cras = cra_jobs(by_head, nros=nros)
@@ -5646,6 +5660,7 @@ def scan_jobs(files, want=None, mains=(), nros=(), ue_archived=False):   # PEANU
         print(f'split: {len(ue_skip):,} Unreal paks and containers ({sum(os.path.getsize(p) for p in ue_skip) / 2**30:.1f} GB) are not read: their shaders are in the decoded shader code archives', flush=True)
     files = [(p, r) for p, r in files if p not in ue_skip and not linkdata_jobs(p, r) and p not in vc2ks and p not in paks and p not in trp and p not in uep and p not in bdts and p not in arcs and p not in pkzs and p not in cpks and p not in d3s and p not in cras and p not in zips and p not in arhs and p not in fbs and p not in pdats and p not in mvgls and p not in tts and p not in t2s and p not in bls and p not in tgs and p not in idcls]   # PEANUTS: and mvgls, and tts, and idcls
     if want is not None: big, files = [j for j in big if j[1] in want], [f for f in files if f[1] in want]
+    HEADS.clear()   # PEANUTS
     return big, files
 
 def split_tables(results, big, files, dumps, J, common, zdicts, cache, targeted=False, direct=None):   # PEANUTS: direct= on-device split support (see file header)
