@@ -644,6 +644,7 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
     VkSemaphore ws[9]; uint64_t wv[9]; VkPipelineStageFlags wst[9];
     if (nwait > 8) { VRED_ONCE("vka_submit: %u waits, at most 8 taken: the rest are dropped", nwait); nwait = 8; }
     for (uint32_t i = 0; i < nwait; i++) { ws[i] = wait[i]; wv[i] = wait_vals[i]; wst[i] = stages[i]; }
+    if (cb) vka_cpool_submit();   // PEANUTS: (its own time, not the queue lock's)
     uint64_t t0 = now_ns();
     pthread_mutex_lock(&V.qmu);
     uint64_t t1 = now_ns();
@@ -859,6 +860,7 @@ int vka_gate_banned(const volatile uint32_t *w) {
     pthread_mutex_lock(&g_gmu); int b = 0; for (int i = 0; i < g_ngban; i++) if (g_gban[i] == w) b = 1; pthread_mutex_unlock(&g_gmu); return b;
 }
 static void gate_open_locked(int why) {   // the oldest gate opens (why: 0 its word, 1 a CPU wait, 2 its time)
+    vka_cpool_submit();   // PEANUTS: what the CPU wrote before its signal reaches the memory (CPU-cached pools), as at a submission
     gate_t *x = &g_gate[g_gate_out % NGATE];
     if (x->ev && !vka_hung()) { VkResult re = vk.vkSetEvent(V.dev, x->ev); if (re) VRED_ONCE("gate event set %llu: %d", (unsigned long long)x->g, re); }   // (before the semaphore: the GPU reaches the event's wait only after it)
     VkSemaphoreSignalInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, .semaphore = g_gate_sem, .value = x->g};
@@ -1076,6 +1078,7 @@ static void *completion_main(void *arg) {
         }
         if (vka_hung()) v = sub;   // every fence submitted so far is taken as done: its CPU-side effects run, the guest's waits return
         if (v > sub) v = sub;
+        if (v > done) vka_cpool_done();   // PEANUTS: before any effect the game can see
         for (uint64_t f = done + 1; f <= v; f++) {
             post_rec *p = &g_post[f % POST_RING];
             if (p->fence == f) {
@@ -1289,6 +1292,7 @@ void vka_up_flush(void) {
     VkFence hf = V.tl_host && !r ? tls_fence() : VK_NULL_HANDLE;   // host-signalled timelines: the host signals v after this fence
     VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .signalSemaphoreValueCount = hf ? 0 : 1, .pSignalSemaphoreValues = &v};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .commandBufferCount = 1, .pCommandBuffers = &cb, .signalSemaphoreCount = hf ? 0 : 1, .pSignalSemaphores = &g_utl};
+    vka_cpool_submit();   // PEANUTS
     pthread_mutex_lock(&V.qmu);
     if (!r) {
         scratch_flush(1);

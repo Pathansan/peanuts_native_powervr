@@ -67,6 +67,7 @@ static void logq_flush(void) {
 static void fb_placed(uintptr_t lo, uintptr_t hi);           // File-backed pools (below): a placement took [lo, hi) from the file
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalized (back 1: its pieces go back to anonymous memory) or released (0: dropped)
 typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias;
+                 uint8_t *cmap;   // PEANUTS: the driver's map of a segment in CPU-cached memory (Pools in CPU-cached memory), else NULL
                  VkDeviceSize boff; } seg_t;   // PEANUTS: boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
 static seg_t *g_sg; static int g_nsg, g_sgcap;   // sorted by lo, disjoint
 // Bumped (under g_rw for writing) whenever a segment comes or goes: the replay's per-thread lookup cache (vka_addr, vka_addr_run) holds while it stands
@@ -472,6 +473,112 @@ static void prefault(uintptr_t lo, uintptr_t hi) {
 // it into a host-visible buffer of the guest kind. A count under 16384 on either side means the alias does not see the GPU's writes (or the GPU the CPU's) without more:
 // Kirby and the Forgotten Land on the Adreno 740's system driver never builds its title background (954 pipelines and 11 compute on Turnip at the title, 140 and 0
 // there), as if a value the GPU writes and the game polls for never arrives (2026-11-13; open)
+// PEANUTS begin: Pools in CPU-cached memory (DM_VK_POOL_CACHED)
+// PowerVR's driver has no memory that is both coherent and cached by the CPU, so a placed pool is mapped uncached: every load of it costs about 8 ns wherever it lies (a
+// cached line: 1 ns), also the game's own. Persona 5 Royal keeps its draw lists in three 32 MiB pools it also gives the GPU: one load of a list's next pointer was 37 % of the
+// process's CPU time, its main thread 45 ms a frame. The game made those pools CPU_CACHED. On the console the GPU does not see the CPU's caches either: a game cleans what it
+// wrote to such a pool (MemoryPoolFlushMappedRange, BufferFlushMappedRange, TextureFlushTexels, os::FlushDataCache, which is the CPU's own instructions) and invalidates what
+// it reads back. So a CPU_CACHED pool (not a physical or virtual one) is placed in the cached, non-coherent type, and those calls do that work here.
+// Besides the game's own calls, so that nothing depends on them:
+// - before each submission of the host's to the queue every such pool is cleaned whole (vka_cpool_submit; 32 MiB whose lines are clean: 0.4-0.5 ms on the Tensor G5), which
+//   covers what the host wrote too;
+// - a pool the GPU has written to (copies and fills by their buffer, shader stores by vka_tex.c gw_add, transform feedback) is cleaned and invalidated whole once the
+//   submission is done, before its fence is published (vka_cpool_done).
+// The work is done through the driver's own map of the memory, which no protection of the guest range touches (the caches are physically tagged: an alias is as good)
+typedef struct { uintptr_t lo, hi; uint8_t *map; VkBuffer buf; } cpool_t;
+enum { NCPOOL = 64 };
+static cpool_t g_cp[NCPOOL]; static _Atomic int g_ncp; static _Atomic int g_cpw[NCPOOL], g_ncpw; static uint64_t g_cp_bytes;
+static pthread_rwlock_t g_cpmu = PTHREAD_RWLOCK_INITIALIZER;   // a leaf: nothing else is taken under it; for writing where the table changes
+static _Atomic uint64_t g_cp_ns[2], g_cp_n[2];
+static int g_place_cached;   // the pool being placed is CPU_CACHED (under g_pl)
+static uintptr_t g_cp_want[NCPOOL * 4]; static int g_cp_nwant;   // the starts of pools the game made CPU_CACHED (under g_cpmu)
+#if defined(__aarch64__)
+static size_t dc_line(void) { static size_t l; if (!l) { uint64_t c; __asm__("mrs %0, ctr_el0" : "=r"(c)); l = (size_t)4 << (c >> 16 & 15); } return l; }
+static void dc_clean(const uint8_t *p, size_t n) { size_t l = dc_line(); for (uintptr_t a = (uintptr_t)p & ~(l - 1), e = (uintptr_t)p + n; a < e; a += l) __asm__ volatile("dc cvac, %0" :: "r"(a)); __asm__ volatile("dsb ish" ::: "memory"); }
+static void dc_clean_inval(const uint8_t *p, size_t n) { size_t l = dc_line(); for (uintptr_t a = (uintptr_t)p & ~(l - 1), e = (uintptr_t)p + n; a < e; a += l) __asm__ volatile("dc civac, %0" :: "r"(a)); __asm__ volatile("dsb ish" ::: "memory"); }
+static int dc_have(void) { return 1; }
+#else
+static void dc_clean(const uint8_t *p, size_t n) { (void)p; (void)n; }
+static void dc_clean_inval(const uint8_t *p, size_t n) { (void)p; (void)n; }
+static int dc_have(void) { return 0; }
+#endif
+static int cpool_on(void) {
+    static int v = -1;
+    if (v < 0) {
+        v = dc_have() && V.fd_alias && V.guest_type < 32 && !(V.memp.memoryTypes[V.guest_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) && VKA_ENV("DM_VK_POOL_CACHED", 0);
+        if (v) VLOG("memory pools the game made CPU_CACHED are placed in memory the CPU caches, cleaned before each submission (DM_VK_POOL_CACHED)");
+    }
+    return v;
+}
+static void cpool_add(const seg_t *s) {   // a segment of cached memory was placed
+    pthread_rwlock_wrlock(&g_cpmu);
+    int n = atomic_load(&g_ncp); g_cpw[n] = 0;
+    g_cp[n] = (cpool_t){s->lo, s->hi, s->cmap, s->buf}; g_cp_bytes += s->hi - s->lo;
+    atomic_store(&g_ncp, n + 1); uint64_t b = g_cp_bytes;
+    pthread_rwlock_unlock(&g_cpmu);
+    static _Atomic int nl; if (atomic_fetch_add(&nl, 1) < 8) VLOG("pool memory %#lx+%#lx placed in CPU-cached memory (%.0f MiB in all)", (unsigned long)s->lo, (unsigned long)(s->hi - s->lo), b / 1048576.0);
+}
+static void cpool_del(const seg_t *s) {   // before its memory is unmapped
+    if (!s->cmap) return;
+    pthread_rwlock_wrlock(&g_cpmu);
+    int n = atomic_load(&g_ncp);
+    for (int i = 0; i < n; i++) if (g_cp[i].map == s->cmap) {
+        g_cp_bytes -= g_cp[i].hi - g_cp[i].lo; if (g_cpw[i]) atomic_fetch_sub(&g_ncpw, 1);
+        g_cp[i] = g_cp[n - 1]; g_cpw[i] = atomic_load(&g_cpw[n - 1]); atomic_store(&g_ncp, n - 1); break;
+    }
+    pthread_rwlock_unlock(&g_cpmu);
+}
+static int cpool_room(uint64_t n) {   // (a whole clean of each a submission: a cap on their bytes)
+    pthread_rwlock_rdlock(&g_cpmu); int r = atomic_load(&g_ncp) < NCPOOL && g_cp_bytes + n <= (uint64_t)VKA_ENV("DM_VK_POOL_CACHED_MB", 256) << 20; pthread_rwlock_unlock(&g_cpmu); return r;
+}
+static void cpool_all(int done) {
+    uint64_t t0 = mono_ns(), b = 0;
+    pthread_rwlock_rdlock(&g_cpmu);
+    for (int i = 0, n = atomic_load(&g_ncp); i < n; i++) {
+        if (done && !atomic_load(&g_cpw[i])) continue;
+        (done ? dc_clean_inval : dc_clean)(g_cp[i].map, g_cp[i].hi - g_cp[i].lo); b += g_cp[i].hi - g_cp[i].lo;
+    }
+    pthread_rwlock_unlock(&g_cpmu);
+    uint64_t ns = atomic_fetch_add(&g_cp_ns[done], mono_ns() - t0), k = atomic_fetch_add(&g_cp_n[done], 1) + 1;
+    if (k == 64 || !(k & 8191)) VLOG("CPU-cached pools: %.0f MiB %s %llu times, %.2f ms each", b / 1048576.0, done ? "cleaned and invalidated after a submission" : "cleaned before a submission", (unsigned long long)k, ns / 1e6 / (double)k);
+}
+void vka_cpool_submit(void) { if (atomic_load_explicit(&g_ncp, memory_order_acquire)) cpool_all(0); }
+void vka_cpool_done(void) { if (atomic_load_explicit(&g_ncpw, memory_order_acquire)) cpool_all(1); }
+static void cpool_mark(int i) { if (!atomic_exchange(&g_cpw[i], 1)) { atomic_fetch_add(&g_ncpw, 1); static _Atomic int nl; if (atomic_fetch_add(&nl, 1) < 8) VLOG("CPU-cached pool memory %#lx+%#lx: the GPU writes to it: invalidated after each submission", (unsigned long)g_cp[i].lo, (unsigned long)(g_cp[i].hi - g_cp[i].lo)); } }
+void vka_cpool_gpu_writes(uint64_t addr, uint64_t n) {   // recorded, not submitted yet
+    if (!atomic_load_explicit(&g_ncp, memory_order_acquire)) return;
+    pthread_rwlock_rdlock(&g_cpmu);
+    for (int i = 0, k = atomic_load(&g_ncp); i < k; i++) if (addr < g_cp[i].hi && g_cp[i].lo < addr + n) cpool_mark(i);
+    pthread_rwlock_unlock(&g_cpmu);
+}
+void vka_cpool_gpu_writes_buf(VkBuffer b) {
+    if (!atomic_load_explicit(&g_ncp, memory_order_acquire)) return;
+    pthread_rwlock_rdlock(&g_cpmu);
+    for (int i = 0, k = atomic_load(&g_ncp); i < k; i++) if (g_cp[i].buf == b) cpool_mark(i);
+    pthread_rwlock_unlock(&g_cpmu);
+}
+// The game's own cache calls on a range of a pool (hle_nvn.c); inval: the CPU is to see what the GPU wrote
+void vka_cpool_range(const void *p, uint64_t n, int inval) {
+    if (!n || !atomic_load_explicit(&g_ncp, memory_order_acquire)) return;
+    uintptr_t a = (uintptr_t)p, e = a + n;
+    pthread_rwlock_rdlock(&g_cpmu);
+    for (int i = 0, k = atomic_load(&g_ncp); i < k; i++) {
+        uintptr_t lo = a > g_cp[i].lo ? a : g_cp[i].lo, hi = e < g_cp[i].hi ? e : g_cp[i].hi;
+        if (lo < hi) (inval ? dc_clean_inval : dc_clean)(g_cp[i].map + (lo - g_cp[i].lo), hi - lo);
+    }
+    pthread_rwlock_unlock(&g_cpmu);
+}
+// Before mtl_pool_add: the pool at mem was made CPU_CACHED (or not: forget what was noted for the address)
+void vka_cpool_note(const void *mem, int cached) {
+    if (!cpool_on()) return;
+    pthread_rwlock_wrlock(&g_cpmu);
+    int i = 0; while (i < g_cp_nwant && g_cp_want[i] != (uintptr_t)mem) i++;
+    if (!cached) { if (i < g_cp_nwant) g_cp_want[i] = g_cp_want[--g_cp_nwant]; }
+    else if (i == g_cp_nwant && i < (int)(sizeof g_cp_want / sizeof *g_cp_want)) g_cp_want[g_cp_nwant++] = (uintptr_t)mem;
+    pthread_rwlock_unlock(&g_cpmu);
+}
+static int cpool_wanted(uintptr_t mem) { int r = 0; pthread_rwlock_rdlock(&g_cpmu); for (int i = 0; i < g_cp_nwant && !r; i++) r = g_cp_want[i] == mem; pthread_rwlock_unlock(&g_cpmu); return r; }
+// PEANUTS end
 static void fd_alias_gpu_probe(void) {
     static int done; if (done) return; done = 1;
     const size_t n = 65536, nw = n / 4; vka_fd_memory ex; VkResult r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | (V.xfb ? 2 : 0), &ex);
@@ -531,7 +638,10 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     vka_fd_memory exported = {.fd = -1};
     if (V.fd_alias) {
         fd_alias_gpu_probe();
-        r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | (V.xfb ? 2 : 0), &exported);
+        int cached = g_place_cached && cpool_room(n);   // PEANUTS: Pools in CPU-cached memory
+        r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | (V.xfb ? 2 : 0) | (cached ? VKA_FD_CACHED : 0), &exported);
+        if (r && cached) { cached = 0; r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | (V.xfb ? 2 : 0), &exported); }
+        if (!r && cached) s.cmap = exported.mapped;
         if (r) { VRED("pool memory %#lx+%#llx: exported allocation %d", (unsigned long)lo, (unsigned long long)n, r); return 0; }
         s.buf = exported.buf; s.mem = exported.mem; s.fd_alias = 1;
     } else {
@@ -559,6 +669,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     prot_readonly(pr, npr);   // writers wait in the fault hook from here
     if ((s.fd_alias ? (p = exported.mapped, 0) : vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &p)) == 0 && p) {
         copy_readable(p, lo, pr, npr);
+        if (s.cmap) dc_clean(s.cmap, n);   // PEANUTS
         p3 = mono_ns(); g_ph[2] += p3 - p2; p2 = p3;
         replaced = 1;   // (from here the range's pages are replaced: the placed map, or anonymous pages with the bytes after a failed one)
         if (s.fd_alias) {
@@ -597,6 +708,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
                                (unsigned long long)g_ph_n, g_ph[0] / 1e6, g_ph[1] / 1e6, (double)g_maps_lines / g_ph_n, g_ph[2] / 1e6, g_ph[3] / 1e6, g_ph[4] / 1e6, g_ph[5] / 1e6, atomic_load(&g_maps_n), atomic_load(&g_maps_max));
     if (!ok) { VRED("pool memory %#lx+%#llx: placed map %d at %p", (unsigned long)lo, (unsigned long long)n, r, p); if (s.fd_alias) vk.vkUnmapMemory(V.dev, s.mem); vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); return 0; }
     if (V.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
+    if (s.cmap) cpool_add(&s);   // PEANUTS: before a lookup can find it
     pthread_rwlock_wrlock(&g_rw);
     sg_insert(&s);
     g_placed_bytes += n; if (g_placed_bytes > g_placed_peak) g_placed_peak = g_placed_bytes; t_place_bytes += n;
@@ -643,6 +755,7 @@ static void detach(int i, segvec *v) {   // caller holds g_pl, and g_rw for writ
 _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroyed: views made over segment buffers (vka_tbuf.c) are made again
 static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     atomic_fetch_add(&vka_seg_gen, 1);
+    cpool_del(s);   // PEANUTS
     if (waited) { if (s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem); vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return; }
     static _Atomic int nk; if (atomic_fetch_add(&nk, 1) < 8) VRED("giving back pool memory %#lx+%#zx: the GPU is not known to be done with it (fence %llu%s): its Vulkan memory is kept, not freed",
                                                                (unsigned long)s->lo, (size_t)(s->hi - s->lo), (unsigned long long)fence, vka_hung() ? ", GPU hang" : " not reached in the hang time");
@@ -1360,7 +1473,9 @@ static int place_pool(uintptr_t mem, uint64_t size, seglist *l, int *lg, uint64_
     // The placement's own time and bytes: from here (not the wait for another placement), less the time cover waited for give-backs (pend_wait, which lets other
     // placements run: their bytes are theirs)
     uint64_t b0 = t_place_bytes, tw = mono_ns(); t_pend_ns = 0;
+    g_place_cached = cpool_on() && cpool_wanted(mem);   // PEANUTS: Pools in CPU-cached memory
     int placed = cover(lo, hi, l); *tot = g_placed_bytes;
+    g_place_cached = 0;   // PEANUTS
     uint64_t mine = t_place_bytes - b0, waitns = t_pend_ns;
     if (*tot >= g_placed_logged + (256ull << 20) || *tot + (256ull << 20) <= g_placed_logged) { g_placed_logged = *tot; *lg = 1; }
     if (mine) { atomic_fetch_add(&g_place_bytes, mine); atomic_fetch_add(&g_place_n, 1); }
@@ -1790,9 +1905,11 @@ static void join_finish(seg_t *sp, seg_t *old, int cnt, seglist *l) {
 // that lie across a 16 MiB part's end (missing background textures; `which are not joined (a part is an exported alias)`, 2026-11-13)
 static int join_alias(int k0, int k1, seglist *l) {
     uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi; size_t n = hi - lo; int cnt = k1 - k0 + 1;
-    vka_fd_memory ex; VkResult r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | (V.xfb ? 2 : 0), &ex);
+    int cached = 1; for (int k = k0; k <= k1; k++) cached &= g_sg[k].cmap != NULL;   // PEANUTS: cached only where every part is
+    if (cached && !cpool_room(n)) cached = 0;
+    vka_fd_memory ex; VkResult r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | (V.xfb ? 2 : 0) | (cached ? VKA_FD_CACHED : 0), &ex);
     if (r) { VRED("joining pool memory %#lx+%#zx (exported alias): no allocation for it (%d; %.2f GiB placed): its %d parts stay apart", (unsigned long)lo, n, r, g_placed_bytes / 1073741824.0, cnt); return 0; }
-    seg_t s = {lo, hi, .mem = ex.mem, .buf = ex.buf, .refs = 1, .fd_alias = 1};
+    seg_t s = {lo, hi, .mem = ex.mem, .buf = ex.buf, .refs = 1, .fd_alias = 1, .cmap = cached ? ex.mapped : NULL};   // PEANUTS: cmap
     seg_t *old = malloc((size_t)cnt * sizeof *old); if (!old) { vka_fd_destroy(&vk, V.dev, &ex); return 0; }
     memcpy(old, &g_sg[k0], (size_t)cnt * sizeof *old);
     nvn_dirty_hold((const void *)lo, n);
@@ -1809,11 +1926,13 @@ static int join_alias(int k0, int k1, seglist *l) {
     prot_readonly(pr, npr);   // writers wait in the fault hook from here
     for (int i = 0; i < npr; i++) if (!(pr[i].prot & PROT_READ)) sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, PROT_READ);
     memcpy(ex.mapped, (const void *)lo, n);
+    if (s.cmap) dc_clean(s.cmap, n);   // PEANUTS
     void *q = (void *)syscall(__NR_mmap, lo, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, ex.fd, 0);
     // A failed MAP_FIXED may have taken the parts' maps down already, and the bytes are in the new memory only: as join, the host stops rather than lose them
     if (q != (void *)lo) die("joining pool memory %#lx+%#zx (exported alias): the map of the new memory over the range failed (errno %d)", (unsigned long)lo, n, errno);
     close(ex.fd);
     for (int i = 0; i < cnt; i++) seg_free(&old[i], 1, 0);   // (the queue is idle: vka_mem_join_due)
+    if (s.cmap) cpool_add(&s);   // PEANUTS
     prefault(lo, hi);
     prot_apply(pr, npr);
     swap_end_ok(0);

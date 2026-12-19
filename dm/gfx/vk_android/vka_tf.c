@@ -238,6 +238,7 @@ vka_shader *vka_tf_capture(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d
 typedef struct { VkCommandBuffer cb; VkBuffer buf[4]; uint32_t mask; VkDeviceSize off[4], len[4]; } begin_arg;
 static void begin_run(const void *a) {   // (on the encoder thread when it is on: in order with the calls before)
     begin_arg g; memcpy(&g, a, sizeof g);
+    for (uint32_t b = 0; b < 4; b++) if (g.mask >> b & 1) vka_cpool_gpu_writes_buf(g.buf[b]);   // PEANUTS
     for (uint32_t b = 0; b < 4; b++) if (g.mask >> b & 1) vk.vkCmdBindTransformFeedbackBuffersEXT(g.cb, b, 1, &g.buf[b], &g.off[b], &g.len[b]);
     vk.vkCmdBeginTransformFeedbackEXT(g.cb, 0, 0, NULL, NULL);
 }

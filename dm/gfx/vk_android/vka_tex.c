@@ -1156,6 +1156,7 @@ static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t va
     if (kind != GW_UPDATE) atomic_fetch_add_explicit(&g_gw_other, 1, memory_order_relaxed);
     if (!n) return;
     vka_tbuf_wrote(dst, n);   // (images of buffer textures over it are copied again at their next use)
+    vka_cpool_gpu_writes(dst, n);   // PEANUTS
     pthread_mutex_lock(&g_tmu);
     gw_grow();   // PEANUTS: (g_gwbits)
     if (kind == GW_OPAQUE)   // the same range again in this submission (a storage buffer bound by draw after draw): one entry, at the newest place

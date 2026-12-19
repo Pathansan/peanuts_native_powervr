@@ -16,6 +16,7 @@ static VkBufferUsageFlags vka_guest_usage(int flags) {
            ((flags & 2) ? VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT : 0);
 }
 
+enum { VKA_FD_CACHED = 4 };   // PEANUTS: with vka_guest_usage's flags (1 device addresses, 2 transform feedback)
 typedef struct { VkBuffer buf; VkDeviceMemory mem; void *mapped; int fd; } vka_fd_memory;
 
 static void vka_fd_destroy(vka_fns *f, VkDevice dev, vka_fd_memory *m) {
@@ -41,6 +42,10 @@ static VkResult vka_fd_create(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, con
     uint32_t type = UINT32_MAX; const VkMemoryPropertyFlags hv = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     for (uint32_t i = 0; i < mp->memoryTypeCount; i++) if ((mr.memoryTypeBits & (1u << i)) && (mp->memoryTypes[i].propertyFlags & hv) == hv) {
         if (type == UINT32_MAX || (mp->memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) type = i;
+    }
+    if (bda & VKA_FD_CACHED) {   // PEANUTS: memory the CPU caches and the device is not coherent with (vka_mem.c Pools in CPU-cached memory): the caller cleans and invalidates
+        const VkMemoryPropertyFlags hc = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT; type = UINT32_MAX;
+        for (uint32_t i = 0; i < mp->memoryTypeCount && type == UINT32_MAX; i++) if ((mr.memoryTypeBits & (1u << i)) && (mp->memoryTypes[i].propertyFlags & hc) == hc) type = i;
     }
     if (type == UINT32_MAX) { r = VK_ERROR_FEATURE_NOT_PRESENT; goto fail; }
     VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};

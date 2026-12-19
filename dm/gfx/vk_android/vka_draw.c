@@ -2659,7 +2659,8 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 if (!drv_seg(d, st, r[i].bank, pool, bi, c0)) return 0;
                 if (g_prof) g_ps[3] += cntvct() - td_;
                 break; }
-            case VKA_R_GMEM_MAP: { g_ubs_gmem++; uint64_t tg_ = g_prof && g_ubs_on ? cntvct() : 0; ok = gmem_map(bi); if (tg_) g_ubs_t_gmem += cntvct() - tg_; break; }
+            case VKA_R_GMEM_MAP: { g_ubs_gmem++; vka_cpool_gpu_writes(0, UINT64_MAX);   // PEANUTS: (it may store anywhere)
+                                   uint64_t tg_ = g_prof && g_ubs_on ? cntvct() : 0; ok = gmem_map(bi); if (tg_) g_ubs_t_gmem += cntvct() - tg_; break; }
             case VKA_R_GMEM_LOG: { g_ubs_gmem++; uint64_t tg_ = g_prof && g_ubs_on ? cntvct() : 0; ok = gmem_log(bi); if (tg_) g_ubs_t_gmem += cntvct() - tg_; break; }
             case VKA_R_SHARED_SPILL: ok = st == 5 && g_spill_range && g_spill.buf; if (ok) *bi = (VkDescriptorBufferInfo){g_spill.buf, g_spill.off, g_spill_range}; break;
             default: ok = 0; break;
