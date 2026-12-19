@@ -511,7 +511,7 @@ DM_VK_PLACED	developer	Diagnostics			text			both
 DM_VK_PLACE_JOIN_MB	developer	Diagnostics			text			both						
 DM_VK_PLACE_PART_MB	developer	Diagnostics			text			both						
 DM_VK_PLACE_SHADER_POOLS	developer	Memory			text			both						
-DM_VK_POOL_CACHED	developer	Performance			text			both						
+DM_VK_POOL_CACHED	developer	Performance			text		1 with PowerVR's driver, else 0	both						
 DM_VK_POOL_CACHED_MB	developer	Diagnostics			text			both						
 DM_VK_POOL_FB	developer	Memory			text			both						
 DM_VK_POOL_SLOT_BIND	developer	Diagnostics			text			both						

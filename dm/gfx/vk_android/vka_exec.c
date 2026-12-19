@@ -336,7 +336,7 @@ static void oq_done(const pop *o, uint64_t ticks) {   // post_run, after the fen
             // Unannounced, the store faulted, and the fault released the whole run of protected pages around it (DM_DIRTY_FAULT_RUN_KB, up to 1 MiB each way) as written:
             // Batman: Arkham Asylum's occlusion queries landed beside its textures about 1,000 times a second in Killer Croc's lair, 180,000 pages a second stamped and
             // rechecked or uploaded again, 10-11 ms of the replay's frame (DM_DIRTY_FAULT_SITES: vka_exec.c oq_done, Retroid Pocket G2, 2026-12-05)
-            uint64_t rec[2] = {g_oq_acc, ticks}; dm_guest_write_prepare((void *)(uintptr_t)o->addr, sizeof rec); memcpy((void *)(uintptr_t)o->addr, rec, sizeof rec);
+            uint64_t rec[2] = {g_oq_acc, ticks}; dm_guest_write_prepare((void *)(uintptr_t)o->addr, sizeof rec); memcpy((void *)(uintptr_t)o->addr, rec, sizeof rec); vka_cpool_range((void *)(uintptr_t)o->addr, sizeof rec, 0);
         }
     }
     if (o->q1 > o->q0) {   // given back, in order
@@ -435,15 +435,16 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
         if (ops[i].kind == 2 && ops[i].v) {   // a segment timestamp: the completion time less the GPU time from this report to the last
             uint64_t back = (uint64_t)((double)(tmax - gq[q++]) * g_sq_ns); uint64_t tk = nvn_timestamp_from_ns(g > back ? g - back : 0), tt = ops[i].type;
             uint64_t rec[2] = {DM_GAME_RENDER_COND ? 0 : tk, tk}; (void)tt;
-            memcpy((void *)(uintptr_t)ops[i].addr, rec, sizeof rec); continue;
+            memcpy((void *)(uintptr_t)ops[i].addr, rec, sizeof rec); vka_cpool_range((void *)(uintptr_t)ops[i].addr, sizeof rec, 0); continue;   // PEANUTS: cpool_range, as below
         }
         if (ops[i].kind == 1) { volatile uint32_t *v = (volatile uint32_t *)(uintptr_t)ops[i].addr; if (ops[i].mode == NVN_EVENT_SIGNAL_MODE_ADD) *v += ops[i].v; else *v = ops[i].v;
+                                vka_cpool_range((void *)(uintptr_t)ops[i].addr, 4, 0);
                                 vka_qtrace(QT_LAND, 0, vka_done(), 0, ops[i].mode, ops[i].v, *v, 0, v); }
         else {
             // A timestamp report's counter: the time, or 0 under render_cond (as on the GPU, nvn_mtl.m rc_value). Samples passed not counted (oq_report: DM_VK_OCCLUSION=0, no query
             // pool, no reset before it, no GPU): 1, so occlusion culling keeps everything visible
             uint64_t t = ops[i].type, rec[2] = {t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? (DM_GAME_RENDER_COND ? 0 : ticks) : t == NVN_COUNTER_TYPE_SAMPLES_PASSED ? 1 : 0, ticks};
-            memcpy((void *)(uintptr_t)ops[i].addr, rec, sizeof rec);
+            memcpy((void *)(uintptr_t)ops[i].addr, rec, sizeof rec); vka_cpool_range((void *)(uintptr_t)ops[i].addr, sizeof rec, 0);
         }
     }
     free(ops);

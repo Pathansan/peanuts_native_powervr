@@ -294,7 +294,8 @@ void *vka_mem_mapped(size_t n);   // no placed maps: a mapped allocation as a se
 int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max);   // the placed segments by address (guest range and device address); the count
 uint64_t vka_mem_sink(void);   // raw global memory's sink for accesses in no pool (entry 0 of its table); 0 if none
 // PEANUTS begin: memory pools in CPU-cached memory (vka_mem.c, DM_VK_POOL_CACHED)
-void vka_cpool_submit(void);   // before a submission goes to the queue: what the CPU wrote reaches the memory
+void vka_cpool_submit(int force);   // before a submission goes to the queue: what the CPU wrote reaches the memory (force: also when no submission of the game's came since the last time)
+void vka_cpool_range(const void *p, uint64_t n, int inval);   // [p, p + n) cleaned (inval: and invalidated)
 void vka_cpool_done(void);     // a submission is done, its fence not published yet: the CPU sees what the GPU wrote
 void vka_cpool_gpu_writes(uint64_t addr, uint64_t n);   // GPU work that writes guest memory was recorded
 void vka_cpool_gpu_writes_buf(VkBuffer b);              // the same, by its buffer

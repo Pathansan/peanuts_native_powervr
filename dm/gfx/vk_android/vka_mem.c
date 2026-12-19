@@ -480,8 +480,9 @@ static void prefault(uintptr_t lo, uintptr_t hi) {
 // wrote to such a pool (MemoryPoolFlushMappedRange, BufferFlushMappedRange, TextureFlushTexels, os::FlushDataCache, which is the CPU's own instructions) and invalidates what
 // it reads back. So a CPU_CACHED pool (not a physical or virtual one) is placed in the cached, non-coherent type, and those calls do that work here.
 // Besides the game's own calls, so that nothing depends on them:
-// - before each submission of the host's to the queue every such pool is cleaned whole (vka_cpool_submit; 32 MiB whose lines are clean: 0.4-0.5 ms on the Tensor G5), which
-//   covers what the host wrote too;
+// - every such pool is cleaned whole (32 MiB whose lines are clean: 0.4-0.7 ms on the Tensor G5) before the first of the host's submissions to the queue that follows a
+//   submission of the game's (vka_cpool_guest, vka_cpool_submit): what a submission reads, the game has written before it submits. The host makes several submissions of one
+//   of the game's (Persona 5 Royal: six a frame), and the later ones find nothing new. The host's own writes (counter reports, events) are cleaned one by one;
 // - a pool the GPU has written to (copies and fills by their buffer, shader stores by vka_tex.c gw_add, transform feedback) is cleaned and invalidated whole once the
 //   submission is done, before its fence is published (vka_cpool_done).
 // The work is done through the driver's own map of the memory, which no protection of the guest range touches (the caches are physically tagged: an alias is as good)
@@ -505,7 +506,7 @@ static int dc_have(void) { return 0; }
 static int cpool_on(void) {
     static int v = -1;
     if (v < 0) {
-        v = dc_have() && V.fd_alias && V.guest_type < 32 && !(V.memp.memoryTypes[V.guest_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) && VKA_ENV("DM_VK_POOL_CACHED", 0);
+        v = dc_have() && V.fd_alias && V.guest_type < 32 && !(V.memp.memoryTypes[V.guest_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) && VKA_ENV("DM_VK_POOL_CACHED", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY);   // (measured there only)
         if (v) VLOG("memory pools the game made CPU_CACHED are placed in memory the CPU caches, cleaned before each submission (DM_VK_POOL_CACHED)");
     }
     return v;
@@ -531,6 +532,7 @@ static void cpool_del(const seg_t *s) {   // before its memory is unmapped
 static int cpool_room(uint64_t n) {   // (a whole clean of each a submission: a cap on their bytes)
     pthread_rwlock_rdlock(&g_cpmu); int r = atomic_load(&g_ncp) < NCPOOL && g_cp_bytes + n <= (uint64_t)VKA_ENV("DM_VK_POOL_CACHED_MB", 256) << 20; pthread_rwlock_unlock(&g_cpmu); return r;
 }
+static _Atomic uint64_t g_cp_seq = 1, g_cp_clean;   // the game's submissions, and the newest one a whole clean has covered
 static void cpool_all(int done) {
     uint64_t t0 = mono_ns(), b = 0;
     pthread_rwlock_rdlock(&g_cpmu);
@@ -542,7 +544,14 @@ static void cpool_all(int done) {
     uint64_t ns = atomic_fetch_add(&g_cp_ns[done], mono_ns() - t0), k = atomic_fetch_add(&g_cp_n[done], 1) + 1;
     if (k == 64 || !(k & 8191)) VLOG("CPU-cached pools: %.0f MiB %s %llu times, %.2f ms each", b / 1048576.0, done ? "cleaned and invalidated after a submission" : "cleaned before a submission", (unsigned long long)k, ns / 1e6 / (double)k);
 }
-void vka_cpool_submit(void) { if (atomic_load_explicit(&g_ncp, memory_order_acquire)) cpool_all(0); }
+void vka_cpool_guest(void) { atomic_fetch_add(&g_cp_seq, 1); }   // on the game's thread, before its submission is queued
+void vka_cpool_submit(int force) {
+    if (!atomic_load_explicit(&g_ncp, memory_order_acquire)) return;
+    uint64_t seq = atomic_load(&g_cp_seq), was = atomic_load(&g_cp_clean);
+    if (!force && was >= seq) return;
+    cpool_all(0);
+    while (was < seq && !atomic_compare_exchange_weak(&g_cp_clean, &was, seq)) { }   // (after the clean: another thread's submission that comes meanwhile cleans for itself)
+}
 void vka_cpool_done(void) { if (atomic_load_explicit(&g_ncpw, memory_order_acquire)) cpool_all(1); }
 static void cpool_mark(int i) { if (!atomic_exchange(&g_cpw[i], 1)) { atomic_fetch_add(&g_ncpw, 1); static _Atomic int nl; if (atomic_fetch_add(&nl, 1) < 8) VLOG("CPU-cached pool memory %#lx+%#lx: the GPU writes to it: invalidated after each submission", (unsigned long)g_cp[i].lo, (unsigned long)(g_cp[i].hi - g_cp[i].lo)); } }
 void vka_cpool_gpu_writes(uint64_t addr, uint64_t n) {   // recorded, not submitted yet

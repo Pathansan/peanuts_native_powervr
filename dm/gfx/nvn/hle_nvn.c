@@ -361,11 +361,13 @@ static void pc_log(uint64_t present) {
 // PEANUTS begin: a pool the game made CPU_CACHED may be placed in memory the CPU caches and the GPU does not see through (vka_mem.c, Pools in CPU-cached memory): the game's
 // cache calls on it do their work there. TextureFlushTexels has no range here: such a texture's bytes are cleaned with their pool before the next submission
 #if defined(__ANDROID__)
-void vka_cpool_note(const void *mem, int cached), vka_cpool_range(const void *p, uint64_t n, int inval);   // vka_mem.c
+void vka_cpool_note(const void *mem, int cached), vka_cpool_range(const void *p, uint64_t n, int inval), vka_cpool_guest(void);   // vka_mem.c
+static void cpool_guest(void) { vka_cpool_guest(); }
 static void cpool_note(const void *mem, int cached) { vka_cpool_note(mem, cached); }
 static void cpool_range(const void *p, uint64_t n, int inval) { vka_cpool_range(p, n, inval); }
 #else
 static void cpool_note(const void *mem, int cached) { (void)mem; (void)cached; }
+static void cpool_guest(void) { }
 static void cpool_range(const void *p, uint64_t n, int inval) { (void)p; (void)n; (void)inval; }
 #endif
 // PEANUTS end
@@ -2122,6 +2124,7 @@ void dm_gfx_suspend(int on) {
 // graphics gate: inside it, going to the background meanwhile (dm_gfx_suspend, on the main thread) waited for it, minutes on a first start. It stays host work for the guest scheduler. The lock
 // comes before the gate: a second submission waiting for it must not count as in flight, or the suspend waits for it while the first waits to enter the closed gate holding the lock
 NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h) {
+    cpool_guest();   // PEANUTS
     dm_host_mutex_lock(&g_sub_mu);
     dm_host_work++; mtl_prepare(); dm_host_work--;
     gfx_enter();
