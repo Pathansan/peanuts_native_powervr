@@ -125,6 +125,14 @@ static void encode_astc4x4_rgba8(const uint8_t rgba[16 * 4], uint8_t out[16]) {
         }
     }
 
+    // ASTC's direct RGB(A) endpoints (CEM 8/12) are in order: when the second one's r+g+b is the smaller,
+    // the decoder swaps them and mixes blue into red and green (blue contraction), and the block comes out
+    // grey. Both weight tables are symmetric, so the same line the other way round is the same colours.
+    if (e1[0] + e1[1] + e1[2] < e0[0] + e0[1] + e0[2]) {
+        for (int c = 0; c < nch; c++) { int t = e0[c]; e0[c] = e1[c]; e1[c] = t; }
+        for (int i = 0; i < 16; i++) widx[i] = (uint8_t)(wmax - widx[i]);
+    }
+
     // Header: 11-bit mode (0x53 opaque 3-bit, 0x42 alpha 2-bit), 2-bit parts=0, 4-bit CEM (8 or 12),
     // followed by 8-bit endpoints packed directly into two little-endian 64-bit words.
     uint64_t lo = (opaque ? 0x53ull : 0x42ull) | ((opaque ? 8ull : 12ull) << 13)
