@@ -2650,6 +2650,42 @@ static uint64_t ub_type_size(const ub_tctx *c, uint32_t id, uint32_t mstride, ui
     return 0;
 }
 
+int vka_spv_const_stores(const uint32_t *w, size_t nw, uint32_t binding, uint32_t *val) {
+    enum { OpC32 = 43, OpSt = 62, OpTypeI = 21, OpTypeF = 22, NAMES_END = 8 };
+    if (!w || nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > 0x3fffff) return 0;
+    uint32_t bound = w[3]; uint8_t *c = calloc(bound, 1); uint32_t *cv = calloc(bound, 4), *pos = malloc(nw * 4);   // c: 1 / 2 its binding / set match, 4 the buffer's variable, 8 a pointer into it, 16 a 32-bit constant, 32 a 32-bit type
+    int ok = c && cv && pos, stores = 0; uint32_t v = 0;
+    for (size_t i = 5; ok && i < nw;) {
+        const uint32_t *in = w + i; uint32_t op = in[0] & 0xffff, len = in[0] >> 16;
+        if (!len || len > nw - i) { ok = 0; break; }
+        i += len;
+        if (op == OpDecorate) {
+            if (len >= 4 && in[1] < bound) { if (in[2] == DecBinding && in[3] == binding) c[in[1]] |= 1; else if (in[2] == DecDescriptorSet && !in[3]) c[in[1]] |= 2; }
+            continue;
+        }
+        if (op < NAMES_END || op == OpMemberDecorate) continue;   // names, source lines
+        if (op == 73 || op == 74 || op == 75) { ok = 0; break; }   // decoration groups: not followed
+        if ((op == OpTypeI || op == OpTypeF) && len >= 3 && in[1] < bound) { if (in[2] == 32) c[in[1]] |= 32; continue; }
+        if (op == OpC32 && len == 4 && in[1] < bound && in[2] < bound && (c[in[1]] & 32)) { c[in[2]] |= 16; cv[in[2]] = in[3]; continue; }
+        if (op == OpVariable && len >= 4 && in[2] < bound) { if ((c[in[2]] & 3) == 3) c[in[2]] |= 4; if (len < 5) continue; }
+        if (op == OpEntryPoint) continue;   // (its interface lists the variables from SPIR-V 1.4 on)
+        if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && in[2] < bound && in[3] < bound && (c[in[3]] & 12)) {
+            c[in[2]] |= 8;
+            for (uint32_t k = 4; k < len; k++) if (in[k] >= bound || (c[in[k]] & 12)) ok = 0;
+            continue;
+        }
+        if (op == OpSt && len == 3 && in[1] < bound && in[2] < bound && (c[in[1]] & 8)) {   // (with a memory access operand, volatile say: anything else, below)
+            if (!(c[in[2]] & 16) || (stores && cv[in[2]] != v)) { ok = 0; break; }
+            v = cv[in[2]]; stores++; continue;
+        }
+        size_t np = 0, res = 0, rt = 0; vka_spv_ids(in, len, pos, &np, &res, &rt);
+        for (size_t k = 0; k < np; k++) { uint32_t id = in[pos[k]]; if (id < bound && (c[id] & 12)) ok = 0; }
+    }
+    free(c); free(cv); free(pos);
+    if (!ok || !stores) return 0;
+    if (val) *val = v;
+    return 1;
+}
 int vka_spv_ub_bounds(const uint32_t *w, size_t nw, uint32_t base_binding, vka_spv_ub_bound out[64]) {
     memset(out, 0, 64 * sizeof *out);
     if (!w || nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > 0x3fffff) return 0;

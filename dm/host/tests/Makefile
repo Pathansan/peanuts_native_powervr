@@ -138,6 +138,8 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_cubeview
 # PEANUTS: depth feedback loop keep-pass without fb_loop
 	$(B)/t_android_dloop
+# PEANUTS: shader memory writes across game barriers (DM_VK_BAR_WRITES)
+	$(B)/t_android_barw
 # PEANUTS: occlusion queries out of tile memory (DM_VK_OQ_SYSMEM)
 	$(B)/t_android_oqsys
 # PEANUTS: render conditions the GPU decides (DM_VK_RC_GPU)
@@ -677,6 +679,10 @@ $(B)/t_android_cubeview: t_android_cubeview.c $(VKA)/vka_cubeview.h | $(B)
 run: $(B)/t_android_dloop
 $(B)/t_android_dloop: t_android_dloop.c $(VKA)/vka_dloop.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ $<
+# PEANUTS: shader memory writes across game barriers inside a pass (vka_barw.h; vka_draw.c bar_hazard, DM_VK_BAR_WRITES)
+run: $(B)/t_android_barw
+$(B)/t_android_barw: t_android_barw.c $(VKA)/vka_barw.h $(VKA)/vka_spvpatch.c $(VKA)/vka_spvpatch.h $(VKA)/vka_spv_operands.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_barw.c $(VKA)/vka_spvpatch.c
 # PEANUTS: occlusion queries out of tile memory on Turnip (vka_oqsys.h; vka_draw.c draw_body, DM_VK_OQ_SYSMEM)
 run: $(B)/t_android_oqsys
 $(B)/t_android_oqsys: t_android_oqsys.c $(VKA)/vka_oqsys.h | $(B)

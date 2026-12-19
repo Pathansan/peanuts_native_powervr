@@ -630,6 +630,7 @@ typedef struct vka_shader {
     uint8_t full_loc[2], full_comp[2];  // PEANUTS: vertex attribute location & component for NDC X and Y
     float full_sx[2], full_bx[2], full_ww;   // PEANUTS: gl_Position.x = attr0*sx[0]+bx[0], .y = attr1*sx[1]+bx[1], .w = full_ww
     uint8_t reads_tex_or_mem;           // PEANUTS: stage reads textures, images, storage buffers, or gmem (TBDR barrier scoping)
+    uint8_t ncst; struct { uint16_t binding; uint32_t val; } cst[4];   // PEANUTS: a pixel shader's storage buffers it does nothing with but store one constant into (vka_spv_const_stores; DM_VK_BAR_WRITES)
     uint32_t ub_lo, ub_read[64], ub_struct[64];   // PEANUTS: SPIR-V CBUF read/declared byte bounds per Set 0 slot in [ub_lo, ub_lo + 64)
 } vka_shader;
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform

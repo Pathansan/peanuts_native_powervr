@@ -109,6 +109,9 @@ static inline int vka_spv_addr64_wanted(int sw, int has_int64) { return sw < 0 ?
 // OpAccessChain/OpInBoundsAccessChain from that variable uses constant indices and its pointer never escapes; else struct_bytes.
 typedef struct { uint32_t struct_bytes, read_bytes; } vka_spv_ub_bound;
 int vka_spv_ub_bounds(const uint32_t *w, size_t nw, uint32_t base_binding, vka_spv_ub_bound out[64]);
+// PEANUTS: 1 when all the module does with the set 0 buffer at `binding` is store one 32-bit constant into it (*val): every access chain from its variables is only the
+// pointer of plain OpStores of that OpConstant. 0 when anything else is done with it, or it is not found (DM_VK_BAR_WRITES, vka_barw.h)
+int vka_spv_const_stores(const uint32_t *w, size_t nw, uint32_t binding, uint32_t *val);
 // PEANUTS: PowerVR SPIR-V float/gather lean pass (runtime counterpart of vk_android_pvr.py pvr_lean).
 // Returns NULL if nothing changed; else a malloc'd SPIR-V word buffer of *out_nw words.
 enum {

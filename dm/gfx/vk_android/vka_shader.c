@@ -1552,6 +1552,15 @@ static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, con
         ub_sh->ub_lo = lo;
         vka_spv_ub_bounds(w, nb / 4, lo, ubb);
         for (int ui = 0; ui < 64; ui++) { ub_sh->ub_read[ui] = ubb[ui].read_bytes; ub_sh->ub_struct[ui] = ubb[ui].struct_bytes; }
+        // PEANUTS: buffers it only marks with a constant (vka_barw.h). From the base module: the other variants of the entry make the same stores
+        if (variant == DMSH_VK_MOD_BASE && e->stage == DMSH_VK_STAGE_FS) {
+            ub_sh->ncst = 0;
+            for (uint32_t k = 0; k < ub_sh->e->bind_count && ub_sh->ncst < 4; k++) {
+                const dmsh_vk_bind *q = &ub_sh->b[k]; uint32_t cv;
+                if ((q->kind != DMSH_VK_KIND_SBUF && q->kind != DMSH_VK_KIND_SBUF_UBO) || (q->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != DMSH_VK_BF_RW || q->set != DMSH_VK_SET_DRAW || q->count > 1) continue;
+                if (vka_spv_const_stores(w, nb / 4, q->binding, &cv)) { ub_sh->cst[ub_sh->ncst].binding = q->binding; ub_sh->cst[ub_sh->ncst++].val = cv; }
+            }
+        }
     }
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nb, .pCode = w};
     VkShaderModule mod = VK_NULL_HANDLE; VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
