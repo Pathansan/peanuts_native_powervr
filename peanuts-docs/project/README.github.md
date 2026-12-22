@@ -325,6 +325,8 @@ What Peanuts Native has beyond running a game, and who made it. Everyone's work 
 - Android 13 or later, a Snapdragon GPU with Vulkan 1.3, and 12 GB of RAM recommended (less is fine
   when the game runs fine on your phone). A Turnip Vulkan driver is
   recommended; the app can download one.
+- Google Pixel 10 (Tensor G5 / PowerVR D-Series DXT-48-1536 GPU) — **experimental** support: uses PowerVR-specific
+  Vulkan workarounds and defaults on the system driver; rendering and performance are still being tuned.
 - Free storage for the game and its build. Plan for the size of the game plus a few GB.
 - Your own `prod.keys`, your own firmware dump (a folder or a `.zip`) and your own game dump (NSP, XCI, either compressed
   as NSZ or XCZ, or a dump folder), with its update.
