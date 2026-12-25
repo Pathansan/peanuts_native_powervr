@@ -802,12 +802,17 @@
       "profile_name": "CRISIS CORE –FINAL FANTASY VII– REUNION",
       "builds": [
         {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.0.4"
+        },
+        {
           "version": "v0",
           "number": 0,
           "display": "1.0.0"
         }
       ],
-      "readme_update": "1.0.0",
+      "readme_update": "1.0.0, 1.0.4",
       "package": "v0",
       "companion": false,
       "since": "0.1.9",

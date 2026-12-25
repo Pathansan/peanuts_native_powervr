@@ -35,11 +35,17 @@ Bring-up. The opening plays to the Behemoth fight at 60 fps on Turnip.
 
 ## Tested on
 
+- Pixel 10 Pro XL (Tensor G5, PowerVR DXT-48-1536), driver 26.1, 1.0.4, 2026-12-24: the briefing room, cutscenes and menus.
 - Galaxy Z Fold 8 (`SM-F971B`, Snapdragon 8 Elite Gen 5, Adreno 840), Android 17, Turnip Gen8 V39-patched (`git-2648b2059f`), base 1.0.0, 2026-12-05/06: a new Normal game through the station sentries to the Behemoth fight, about 10 minutes of fighting over several starts.
 
 ## Builds
 
-- v0 (1.0.0) only.
+- v0 (1.0.0).
+- v262144 (1.0.4), 2026-12-24: its Unreal archives hold 22,108 shaders, 294 of them new and 290 of 1.0.0's gone (`shader_optional.tsv`). With the 1.0.0-only profile the pack lacked the 294 and the draws that use them were skipped (`is not in the shader library` in the log, ten pixel shaders in one session). A pack built before this needs a rebuild. Not yet run on a phone with the new keys.
+
+## PowerVR: the tiled light shader (2026-12-24)
+
+Free movement in the briefing room ran at 22 fps on the Pixel 10 Pro XL while its cutscenes and dialogues ran at 32. Unreal's tiled light shader (compute `994e7a7f675cd091`, four dispatches a frame) took 22.3 of the GPU's 45 ms, and the game had lowered its own resolution to 1024x576. With that shader's subgroup operations as one-invocation subgroups, same save and spot: 32 fps, 31 ms, the shader 2.4 ms, and the game back at 1280x720. The picture is the same (average colours of three still areas equal). On by default on PowerVR's driver (`DM_VK_PVR_ONE_LANE`).
 
 ## Open
 
