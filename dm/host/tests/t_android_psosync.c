@@ -48,6 +48,16 @@ int main(void) {
     d = draw(16, 16, 1); CHECK(vkps_why(&d) == VKPS_SMALL, "both apply: the small target is the reason");
     CHECK(VKPS_SMALL != 0 && VKPS_WRITES != 0 && VKPS_SMALL != VKPS_WRITES, "the reasons are apart and not 0");
     CHECK(strcmp(vkps_name(VKPS_SMALL), vkps_name(VKPS_WRITES)) && strcmp(vkps_name(0), vkps_name(VKPS_SMALL)) && strcmp(vkps_name(0), vkps_name(VKPS_WRITES)), "the reasons' names differ");
+    // Dispatches: a shader that writes a 3D image is not skipped, whatever else it binds; reading one, or writing 2D images and buffers, is
+#define B(k, f, d) {.kind = (k), .flags = (f), .dim = (d)}
+    { dmsh_vk_bind b[] = {B(DMSH_VK_KIND_CBUF, 0, 0), B(DMSH_VK_KIND_IMG, DMSH_VK_BF_RW, 2)}; CHECK(vkps_cs_volume(b, 2) == 1, "writes a volume"); CHECK(vkps_cs_volume(b, 1) == 0, "the count is kept to"); }
+    { dmsh_vk_bind b[] = {B(DMSH_VK_KIND_IMG, DMSH_VK_BF_RW, 2 | DMSH_VK_DIM_UINT)}; CHECK(vkps_cs_volume(b, 1) == 1, "an integer volume (a light volume's index)"); }
+    { dmsh_vk_bind b[] = {B(DMSH_VK_KIND_IMG_UBO, DMSH_VK_BF_RW, 2)}; CHECK(vkps_cs_volume(b, 1) == 1, "a volume by its handle in a uniform buffer"); }
+    { dmsh_vk_bind b[] = {B(DMSH_VK_KIND_IMG, DMSH_VK_BF_ATOMIC, 2 | DMSH_VK_DIM_UINT)}; CHECK(vkps_cs_volume(b, 1) == 1, "atomics on a volume"); }
+    { dmsh_vk_bind b[] = {B(DMSH_VK_KIND_IMG, 0, 2), B(DMSH_VK_KIND_TEX, 0, 2)}; CHECK(vkps_cs_volume(b, 2) == 0, "only reads volumes"); }
+    { dmsh_vk_bind b[] = {B(DMSH_VK_KIND_IMG, DMSH_VK_BF_RW, 1), B(DMSH_VK_KIND_IMG, DMSH_VK_BF_RW, 1 | DMSH_VK_DIM_ARRAY), B(DMSH_VK_KIND_IMG, DMSH_VK_BF_RW, 3), B(DMSH_VK_KIND_SBUF, DMSH_VK_BF_RW, 2)};
+      CHECK(vkps_cs_volume(b, 4) == 0, "writes 2D images, an array, a cube and a buffer"); }
+    CHECK(vkps_cs_volume(NULL, 0) == 0, "no bindings");
     printf(fails ? "t_android_psosync: %d FAILED\n" : "t_android_psosync: ok\n", fails);
     return fails != 0;
 }

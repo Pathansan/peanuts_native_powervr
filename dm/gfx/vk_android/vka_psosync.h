@@ -22,6 +22,7 @@
 #ifndef VKA_PSOSYNC_H
 #define VKA_PSOSYNC_H
 #include <stdint.h>
+#include "../nvn/dmsh_abi_vk.h"
 
 enum { VKPS_SMALL = 1, VKPS_WRITES = 2,   // the reason vkps_why returns
        VKPS_SMALL_PX = 64,                // a small target's side at most
@@ -36,6 +37,16 @@ static inline int vkps_why(const vkps_draw *d) {
     uint32_t px = d->layers > 1 ? VKPS_LAYERED_PX : VKPS_SMALL_PX;   // PEANUTS: a cube map or array keeps its capture
     if (d->w && d->h && d->w <= px && d->h <= px) return VKPS_SMALL;
     if (d->writes) return VKPS_WRITES;
+    return 0;
+}
+// The same for dispatches (DM_VK_CS_ASYNC; vka_pso.c cs_obtain): 1 = the shader writes a 3D image, and its pipeline is made on the frame path. Volumes are what engines
+// fill once with a compute shader and then only read: light volumes at a level load, colour lookup tables. DRAGON QUEST VII Reimagined on a Pixel 10 Pro XL
+// (PowerVR), cold pipeline cache: everything lit by ambient light black for the whole session, right with DM_VK_CS_ASYNC=0, and right with only the
+// library's 125 volume-writing compute shaders made ahead (2026-12-24). A volume redone every frame (fog) costs its one compile on the frame, no more.
+// Compute shaders that write buffers and 2D images stay skipped: that is where the long effect compiles are (Ocarina of Time)
+static inline int vkps_cs_volume(const dmsh_vk_bind *b, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++)
+        if ((b[i].kind == DMSH_VK_KIND_IMG || b[i].kind == DMSH_VK_KIND_IMG_UBO) && (b[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && (b[i].dim & DMSH_VK_DIM_MASK) == 2) return 1;
     return 0;
 }
 static inline const char *vkps_name(int why) { return why == VKPS_SMALL ? "a small target" : why == VKPS_WRITES ? "it writes memory" : "none"; }

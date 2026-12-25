@@ -814,7 +814,7 @@ android-imgfam: $(B)/t_android_imgfam
 # PEANUTS begin: which draws are not skipped while their pipeline is made in the background (vka_psosync.h vkps_why; vka_draw.c draw_body): small
 # targets and draws that write memory, the size limit's edges, other draws left skipped. Built with run; android-psosync builds and runs it
 run: $(B)/t_android_psosync
-$(B)/t_android_psosync: t_android_psosync.c $(VKA)/vka_psosync.h | $(B)
+$(B)/t_android_psosync: t_android_psosync.c $(VKA)/vka_psosync.h $(VKA)/../nvn/dmsh_abi_vk.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psosync.c
 .PHONY: android-psosync
 android-psosync: $(B)/t_android_psosync
