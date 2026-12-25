@@ -66,6 +66,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(p, "DM_VK_TBDR_BARRIER", 1, NULL);                                                          // vka_draw.c overlap tiling with the pass before (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_TBDR_STORE_DC", 1, NULL);                                                         // vka_draw.c lookahead STORE_OP_DONT_CARE on PowerVR TBDR (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_OCCLUSION", 0, NULL);                                                             // vka_exec.c avoid PowerVR KickEmptyTileRenderWithOcclusionQuery stall in vkQueueSubmit (PEANUTS)
+    VKA_AUTO_ADD(p, "DM_VK_OQ_CONST_NOW", 1, NULL);                                                          // vka_exec.c oq_const_now (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_FF_FIX", 2, NULL);                                                            // vka_shader.c pvr_invert_frontfacing (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_BC_FIX", 1, NULL);                                                            // vka_shader.c pvr_bitcast_roundtrip (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_UNORM_TRUNC", 1, NULL);                                                       // vka_shader.c pvr_unorm_trunc (PEANUTS)

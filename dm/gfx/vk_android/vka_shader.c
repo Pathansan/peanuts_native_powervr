@@ -454,7 +454,8 @@ static void one_lane_env(void) {
 // filled warp (its min / max goes to the shared word itself), and a list append is one atomic add per lane, so the lists hold the same lights (their order was never fixed).
 // Only keys checked that way belong here. DM_VK_PVR_ONE_LANE (restart; read once): 1 on PowerVR's driver, 0 elsewhere; 0 / 1 to choose. DM_VK_ONE_LANE=0 leaves these on
 static int pvr_one_lane(uint64_t key) {
-    static const uint64_t k[] = {0x994e7a7f675cd091ull};
+    static const uint64_t k[] = {0x994e7a7f675cd091ull,
+        0x2f8dbf85b746fb2full};   // DRAGON QUEST VII Reimagined's tiled occluder lists at 480x270, the same two forms and appends: its step 10.0 ms to 1.4 ms (512 entries a list at most, as before)
     static _Atomic int on = -1; int v = atomic_load(&on);
     if (v < 0) atomic_store(&on, v = VKA_ENV("DM_VK_PVR_ONE_LANE", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY) != 0);
     for (unsigned i = 0; v && i < sizeof k / sizeof *k; i++) if (k[i] == key) return 1;

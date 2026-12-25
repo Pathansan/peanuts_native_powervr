@@ -236,6 +236,7 @@ static uint64_t g_oq_head, g_oq_seg0;           // the next query's sequence num
 static _Atomic uint64_t g_oq_ready;             // queries below it are reset and may begin (the completion thread moves it on)
 static uint64_t g_oq_acc; static pthread_mutex_t g_oq_mu = PTHREAD_MUTEX_INITIALIZER;   // the running count (post_run; vka_fence_cpu may run a submission's effects on another thread)
 static uint64_t g_oqs_reset, g_oqs_rep, g_oqs_const, g_oqs_q, g_oqs_full, g_oqs_skip, g_oqs_fly; static _Atomic uint64_t g_oqs_unav, g_oqs_zero;   // statistics (oq_stats)
+static uint64_t g_oqs_now;   // PEANUTS: constant reports written by the replay (oq_const_now)
 static uint64_t g_oqs_sys;   // PEANUTS: passes announced as a feedback loop for their occlusion query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
 static int oq_on(void) {
     if (g_oq >= 0) return g_oq;
@@ -311,6 +312,19 @@ static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_P
     if (split) vka_rp_end();
     return 1;
 }
+// PEANUTS: samples-passed reports that are not counted (DM_VK_OCCLUSION=0, PowerVR's default) are written when the replay reaches them, not when their submission's GPU work is
+// done. Nothing the GPU does changes such a record: it is the constant 1 and a time. A game that waits on the CPU for last frame's occlusion results waited for the whole
+// frame's GPU work instead: DRAGON QUEST VII Reimagined (Unreal) polls them from its render thread in short sleeps until the GPU is done and only then makes the next frame,
+// 31 ms of GPU and 13 ms of CPU one after the other (Pixel 10 Pro XL, 44.8 ms a frame). DM_VK_OQ_CONST_NOW (live): 1 on PowerVR's driver, 0 elsewhere; 0 / 1 to choose.
+// The time is written last, as the game may take it for "the result is there"
+static int oq_const_now(uint64_t ad) {
+    if (g_oq != 0 || !ad || !VKA_ENV("DM_VK_OQ_CONST_NOW", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY)) return 0;
+    uint64_t g = guest_ns(); if (!g) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+    uint64_t *r = (uint64_t *)(uintptr_t)ad;
+    __atomic_store_n(&r[0], 1, __ATOMIC_RELAXED); __atomic_store_n(&r[1], nvn_timestamp_from_ns(g), __ATOMIC_RELEASE);
+    vka_cpool_range(r, 16, 0); g_oqs_now++;
+    return 1;
+}
 static void oq_lost(uint64_t skipped0) {   // after a draw while counting: one the replay skipped counts 1
     if (!g_oq_count) return;
     uint64_t sk = 0; vka_draw_stats(NULL, &sk, NULL, NULL);
@@ -355,19 +369,19 @@ static void oq_flush(void) {
     }
 }
 static void oq_stats(char *b, size_t n, double frames) {   // every 300 frames with the replay statistics (no line while the game resets and reports none)
-    static uint64_t r0, p0, c0, q0, f0, s0, u0, z0, y0;
+    static uint64_t r0, p0, c0, q0, f0, s0, u0, z0, y0, n0;
     uint64_t un = atomic_load(&g_oqs_unav), ze = atomic_load(&g_oqs_zero);
     b[0] = 0;
     if (frames > 0 && (g_oqs_reset != r0 || g_oqs_rep != p0)) {
-        if (g_oq != 1) snprintf(b, n, "occlusion queries per frame (not counted: %s): %.1f samples-passed resets, %.1f reports, each written 1", g_oq < 0 ? "not decided yet" : "DM_VK_OCCLUSION=0 or no query pool",
-                                (g_oqs_reset - r0) / frames, (g_oqs_rep - p0) / frames);
+        if (g_oq != 1) snprintf(b, n, "occlusion queries per frame (not counted: %s): %.1f samples-passed resets, %.1f reports, each written 1, %.1f of them at the replay (DM_VK_OQ_CONST_NOW)", g_oq < 0 ? "not decided yet" : "DM_VK_OCCLUSION=0 or no query pool",
+                                (g_oqs_reset - r0) / frames, (g_oqs_rep - p0) / frames, (g_oqs_now - n0) / frames);
         else snprintf(b, n, "occlusion queries per frame (counted, %s): %.1f samples-passed resets, %.1f reports (%.1f written 1: before any reset or without the GPU; %.1f counted read 0 samples), "
                       "%.1f queries begun, %.1f draws counted 1 without a query (%.1f with the ring full, %.1f skipped by the replay), %.1f results not available after their fence (counted 1); "
                       "queries in flight up to %llu of %d; %.1f passes out of tile memory for a query (DM_VK_OQ_SYSMEM)",
                       OQ.precise ? "precise" : "not precise", (g_oqs_reset - r0) / frames, (g_oqs_rep - p0) / frames, (g_oqs_const - c0) / frames, (ze - z0) / frames, (g_oqs_q - q0) / frames,
                       (g_oqs_full - f0 + g_oqs_skip - s0) / frames, (g_oqs_full - f0) / frames, (g_oqs_skip - s0) / frames, (un - u0) / frames, (unsigned long long)g_oqs_fly, OQ_N, (g_oqs_sys - y0) / frames);
     }
-    r0 = g_oqs_reset; p0 = g_oqs_rep; c0 = g_oqs_const; q0 = g_oqs_q; f0 = g_oqs_full; s0 = g_oqs_skip; u0 = un; z0 = ze; y0 = g_oqs_sys; g_oqs_fly = 0;
+    r0 = g_oqs_reset; p0 = g_oqs_rep; c0 = g_oqs_const; q0 = g_oqs_q; f0 = g_oqs_full; s0 = g_oqs_skip; u0 = un; z0 = ze; y0 = g_oqs_sys; n0 = g_oqs_now; g_oqs_fly = 0;
 }
 uint64_t guest_ns(void);
 // Counter timestamps by segment (the default for every game, nvn_gpu_ts.h; the profile's gpu_timestamps forces either way, DM_NVN_GPU_TS=segment / submission wins), as nvn_mtl.m's: a timestamp report also writes a GPU
@@ -2330,7 +2344,8 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                 else counted = oq_report(ad, (uint32_t)t);   // (Occlusion queries: its record is written by oq_done)
             }
             if (q) g_slot_nq[g_sq_base / SEGQ] = g_sq_n;
-            if (!counted) post((pop){2, 0, q, (uint32_t)t, ad, q ? atomic_load(&g_slot_use[g_sq_base / SEGQ]) : 0});
+            if (counted || (t == NVN_COUNTER_TYPE_SAMPLES_PASSED && oq_const_now(ad))) {}   // PEANUTS: oq_const_now
+            else post((pop){2, 0, q, (uint32_t)t, ad, q ? atomic_load(&g_slot_use[g_sq_base / SEGQ]) : 0});
             if (DM_GAME_RENDER_COND) rc_note(ad, t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? RCK_TS : counted ? RCK_OQ : RCK_CONST);
             if (atomic_load_explicit(&g_synclog, memory_order_relaxed) > 0) VLOG("sync report: frame %llu type %llu at draw %llu of the submission, part %d, recording at %.2f ms", (unsigned long long)g_frame,
                                                                            (unsigned long long)t, (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, ms_now());

@@ -101,6 +101,7 @@ int main(void) {
       CHECK((v = val(p, n, "DM_VK_CHUNK_DRY")) && !strcmp(v, "150"), "PowerVR: long passes split while the GPU is dry");
       CHECK((v = val(p, n, "DM_VK_TBDR_BARRIER")) && !strcmp(v, "1"), "PowerVR: pass-end barriers scoped");
       CHECK((v = val(p, n, "DM_VK_PVR_ONE_LANE")) && !strcmp(v, "1"), "PowerVR: Unreal's tiled light shader as one lane");
+      CHECK((v = val(p, n, "DM_VK_OQ_CONST_NOW")) && !strcmp(v, "1"), "PowerVR: uncounted occlusion reports written at the replay");
       CHECK(n < 24, "PowerVR: %d rules fill the array", n); }
     // PEANUTS end
 
