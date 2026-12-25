@@ -41,11 +41,11 @@ Bring-up. The opening plays to the Behemoth fight at 60 fps on Turnip.
 ## Builds
 
 - v0 (1.0.0).
-- v262144 (1.0.4), 2026-12-24: its Unreal archives hold 22,108 shaders, 294 of them new and 290 of 1.0.0's gone (`shader_optional.tsv`). With the 1.0.0-only profile the pack lacked the 294 and the draws that use them were skipped (`is not in the shader library` in the log, ten pixel shaders in one session). A pack built before this needs a rebuild. Not yet run on a phone with the new keys.
+- v262144 (1.0.4), 2026-12-24: its Unreal archives hold 22,108 shaders, 294 of them new and 290 of 1.0.0's gone (`shader_optional.tsv`). With the 1.0.0-only profile the pack lacked the 294 and the draws that use them were skipped (`is not in the shader library` in the log, ten pixel shaders in one session). A pack built before this needs a rebuild. Rebuilt on a Pixel 10 Pro XL (2026-12-24): 22,108 shaders in the pack, no missing one from the title through two cutscenes into the briefing room.
 
 ## PowerVR: the tiled light shader (2026-12-24)
 
-Free movement in the briefing room ran at 22 fps on the Pixel 10 Pro XL while its cutscenes and dialogues ran at 32. Unreal's tiled light shader (compute `994e7a7f675cd091`, four dispatches a frame) took 22.3 of the GPU's 45 ms, and the game had lowered its own resolution to 1024x576. With that shader's subgroup operations as one-invocation subgroups, same save and spot: 32 fps, 31 ms, the shader 2.4 ms, and the game back at 1280x720. The picture is the same (average colours of three still areas equal). On by default on PowerVR's driver (`DM_VK_PVR_ONE_LANE`).
+Free movement in the briefing room ran at 22 fps on the Pixel 10 Pro XL while its cutscenes and dialogues ran at 32. Unreal's tiled light shader (compute `994e7a7f675cd091`, four dispatches a frame) took 22.3 of the GPU's 45 ms, and the game had lowered its own resolution to 1024x576. With that shader's subgroup operations as one-invocation subgroups, same save and spot: 32 fps, 31 ms, the shader 2.4 ms, and the game back at 1280x720. The picture is the same (average colours of three still areas equal). On by default on PowerVR's driver (`DM_VK_PVR_ONE_LANE`). Checked with the default against `0`, one run each, console mode with `DM_FPS_TARGET=60` at one spot: 31 against 20 fps, both at 1280x720. In handheld mode the game draws the scene at 960x540: 40 fps with the fix. `DM_VK_OQ_CONST_NOW` changes nothing here.
 
 ## Open
 
