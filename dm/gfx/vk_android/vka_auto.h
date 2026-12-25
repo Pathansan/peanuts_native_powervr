@@ -70,6 +70,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(p, "DM_VK_PVR_BC_FIX", 1, NULL);                                                            // vka_shader.c pvr_bitcast_roundtrip (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_UNORM_TRUNC", 1, NULL);                                                       // vka_shader.c pvr_unorm_trunc (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_LEAN", 1, NULL);                                                              // vka_shader.c pvr_lean (PEANUTS)
+    VKA_AUTO_ADD(p, "DM_VK_PVR_ONE_LANE", 1, NULL);                                                          // vka_shader.c pvr_one_lane (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_PVR_VEC4", 1, NULL);                                                              // vka_shader.c pvr_ubo_vec4 (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_UBWC", 0, NULL);                                                                  // vka_tex.c, vka_tbuf.c disable PowerVR FBCDC tile pops under GENERAL layout (PEANUTS)
     VKA_AUTO_ADD(p, "DM_VK_TBDR_LOAD_DC", 2, NULL);                                                          // vka_draw.c, vka_shader.c mathematically proven fullscreen LOAD_OP_DONT_CARE (PEANUTS)

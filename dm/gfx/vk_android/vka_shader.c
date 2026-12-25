@@ -448,7 +448,20 @@ static void one_lane_env(void) {
                                          g_one_nenv ? ", plus DM_VK_ONE_LANE's keys" : "");
     else if (g_one_nenv) VLOG("subgroup_one_lane: %d shader key%s from DM_VK_ONE_LANE", g_one_nenv, g_one_nenv == 1 ? "" : "s");
 }
+// PEANUTS: a compute shader whose warp operations are slow on PowerVR's driver. Unreal Engine 4's tiled light shader (global shader 994e7a7f675cd091, 8x8 tiles, the same key
+// in several games) builds each tile's depth bounds and light lists with ballots and shuffles, then adds the warp's share with one atomic: 22.3 ms a frame at 1024x576 on the
+// Tensor G5 (Crisis Core -Reunion-), 2.4 ms at 1280x720 as one-invocation subgroups. The result is the same: a lane alone takes the shader's own path for a partly
+// filled warp (its min / max goes to the shared word itself), and a list append is one atomic add per lane, so the lists hold the same lights (their order was never fixed).
+// Only keys checked that way belong here. DM_VK_PVR_ONE_LANE (restart; read once): 1 on PowerVR's driver, 0 elsewhere; 0 / 1 to choose. DM_VK_ONE_LANE=0 leaves these on
+static int pvr_one_lane(uint64_t key) {
+    static const uint64_t k[] = {0x994e7a7f675cd091ull};
+    static _Atomic int on = -1; int v = atomic_load(&on);
+    if (v < 0) atomic_store(&on, v = VKA_ENV("DM_VK_PVR_ONE_LANE", V.driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY) != 0);
+    for (unsigned i = 0; v && i < sizeof k / sizeof *k; i++) if (k[i] == key) return 1;
+    return 0;
+}
 static int one_lane_forced(uint64_t key) {
+    if (pvr_one_lane(key)) return 1;   // PEANUTS
 #ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host reads the profile's own key list instead of a static const initialized from the macro
     const uint64_t *prof = g_profile.subgroup_one_lane;
 #else
@@ -464,7 +477,7 @@ static int one_lane_forced(uint64_t key) {
 static void single_lane(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     if (!runs_one_lane(key, stage)) return;   // sg_plan, or the profile's subgroup_one_lane
     int forced = one_lane_forced(key);
-    if (forced) VLOG("shader %016llx: subgroup operations as one-invocation subgroups (profile subgroup_one_lane / DM_VK_ONE_LANE)", (unsigned long long)key);
+    if (forced) VLOG("shader %016llx: subgroup operations as one-invocation subgroups (%s)", (unsigned long long)key, pvr_one_lane(key) ? "DM_VK_PVR_ONE_LANE" : "profile subgroup_one_lane / DM_VK_ONE_LANE");   // PEANUTS
     // A module that addresses whole subgroups (SubgroupId, NumSubgroups: the shuffle-through-memory modules' rows) is wrong as one-invocation subgroups, which leave those
     // built-ins as the device has them: used as built, with a red line (cs_variant keeps one-lane compute shaders off those modules)
     if (one_lane_base() && vka_spv_subgroup_rows(*w, *nb / 4)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx: subgroup operations not rewritten as one-invocation subgroups: it addresses whole subgroups (SubgroupId / NumSubgroups); used as built", (unsigned long long)key); return; }
@@ -474,7 +487,7 @@ static void single_lane(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     size_t on = 0; int ch = 0; char e[256] = ""; uint32_t *o = vka_spv_subgroup_single(*w, *nb / 4, &on, &ch, e, sizeof e);
     if (!o) { if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx: subgroup operations in a stage without them not rewritten: %s", (unsigned long long)key, e); } return; }
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("shader %016llx: subgroup operations rewritten as one-invocation subgroups (%s)", (unsigned long long)key,
-                                                            forced ? "profile subgroup_one_lane / DM_VK_ONE_LANE" : stage == DMSH_VK_STAGE_GS && V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? "Turnip's geometry stage (DM_VK_SUBGROUP_GS)" : V.subgroup_stages & g_stage_bit[stage] ? "the device's subgroup size in this stage is not the library's and cannot be pinned" : "the device has none in this stage");
+                                                            forced ? pvr_one_lane(key) ? "DM_VK_PVR_ONE_LANE" : "profile subgroup_one_lane / DM_VK_ONE_LANE" : stage == DMSH_VK_STAGE_GS && V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? "Turnip's geometry stage (DM_VK_SUBGROUP_GS)" : V.subgroup_stages & g_stage_bit[stage] ? "the device's subgroup size in this stage is not the library's and cannot be pinned" : "the device has none in this stage");
     free(*w); *w = o; *nb = on * 4;
 }
 // A geometry shader that may emit nothing for a primitive emits a degenerate one instead (vka_spv_gs_fill: Qualcomm's driver stops the GPU when the binning and rendering

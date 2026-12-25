@@ -554,6 +554,7 @@ DM_VK_PVR_BC_FIX	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere
 DM_VK_PVR_FF_FIX	developer	Graphics			text		2 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_PVR_FP16	advanced	Performance	PowerVR FP16 precision	fragment ALU is bottlenecked on PowerVR GPUs	choice	Off=0;All fragment shaders=1;Deferred lighting only=2;Safe taint-verified FP16=3	Off	both	Modes 1-3 may cause precision artifacts (e.g. mode 3 speeds up Arceus sky clouds).					
 DM_VK_PVR_LEAN	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere	both						
+DM_VK_PVR_ONE_LANE	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_PVR_VEC4	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_PVR_UNORM_TRUNC	developer	Graphics			text		1 with PowerVR's driver, 0 elsewhere	both						
 DM_VK_QS_TRACE	developer	Diagnostics			text			both						

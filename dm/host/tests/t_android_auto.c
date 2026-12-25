@@ -100,6 +100,7 @@ int main(void) {
     { vka_auto_rule p[24]; n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_PVR}, p, 24);
       CHECK((v = val(p, n, "DM_VK_CHUNK_DRY")) && !strcmp(v, "150"), "PowerVR: long passes split while the GPU is dry");
       CHECK((v = val(p, n, "DM_VK_TBDR_BARRIER")) && !strcmp(v, "1"), "PowerVR: pass-end barriers scoped");
+      CHECK((v = val(p, n, "DM_VK_PVR_ONE_LANE")) && !strcmp(v, "1"), "PowerVR: Unreal's tiled light shader as one lane");
       CHECK(n < 24, "PowerVR: %d rules fill the array", n); }
     // PEANUTS end
 
