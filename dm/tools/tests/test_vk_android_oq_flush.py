@@ -22,6 +22,7 @@ PRELUDE = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define VLOG(...) ((void)0)
 #define VRED(...) ((void)0)
@@ -34,7 +35,8 @@ enum { VK_QUERY_RESULT_64_BIT = 1, VK_QUERY_RESULT_WITH_AVAILABILITY_BIT = 4, VK
 enum { OQ_N = 16384, OQ_RB = 256 };
 typedef struct { int kind; uint32_t mode, v, type; uint64_t addr, q0, q1; } pop;
 
-static struct { VkDevice dev; } V;
+enum { VK_DRIVER_ID_IMAGINATION_PROPRIETARY = 7 };
+static struct { VkDevice dev; int driver_id; } V;
 static VkCommandBuffer g_cb = (VkCommandBuffer)1;
 static int g_began, g_ended;
 static void cmd_begin(VkCommandBuffer cb, VkQueryPool p, uint32_t q, uint32_t f) { (void)cb; (void)p; (void)q; (void)f; g_began++; }
@@ -59,7 +61,7 @@ static uint64_t g_oq_head, g_oq_seg0;
 static _Atomic uint64_t g_oq_ready = OQ_N;
 static uint64_t g_oq_acc; static pthread_mutex_t g_oq_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_oqs_reset, g_oqs_rep, g_oqs_const, g_oqs_q, g_oqs_full, g_oqs_skip, g_oqs_fly; static _Atomic uint64_t g_oqs_unav, g_oqs_zero;
-static uint64_t g_oqs_sys;
+static uint64_t g_oqs_sys, g_oqs_now;
 static int oq_on(void) { return g_oq; }
 
 static pop g_post[64]; static int g_npost;
@@ -68,6 +70,9 @@ static void vka_draw_run_break(void) {}
 static int vka_rp_depth(uint32_t *w, uint32_t *h) { (void)w; (void)h; return 0; }
 static void vka_rp_end(void) {}
 static void dm_guest_write_prepare(void *p, size_t n) { (void)p; (void)n; }   // the host announces its own guest writes (dm_guest_write_prepare): nothing to release here
+static int g_flushed; static void vka_cpool_range(void *p, size_t n, int read) { (void)p; (void)read; assert(n == 16); g_flushed++; }   // memory the CPU caches: the write reaches the GPU
+static uint64_t guest_ns(void) { return 1000; }
+static uint64_t nvn_timestamp_from_ns(uint64_t ns) { return ns * 2; }
 static void vka_draw_stats(uint64_t *a, uint64_t *b, uint64_t *c, uint64_t *d) { (void)a; if (b) *b = 0; (void)c; (void)d; }
 '''
 
@@ -122,6 +127,18 @@ int main(void) {
     assert(g_npost == 1 && g_post[0].v == 3 && g_post[0].q0 == g_post[0].q1);
     complete(1);
     assert(g_oq_acc == 12 + OQ_N + 100 + 3);
+
+    // Queries not counted (oq_const_now): on PowerVR the constant 1 and the time are written at once, elsewhere the report waits for its submission.
+    uint64_t now[2] = {0, 0};
+    int flushed = g_flushed;
+    V.driver_id = 7;
+    assert(!oq_const_now((uint64_t)(uintptr_t)now) && now[0] == 0);   // counted: never
+    g_oq = 0; V.driver_id = 8;
+    assert(!oq_const_now((uint64_t)(uintptr_t)now) && now[0] == 0);
+    V.driver_id = 7;
+    assert(!oq_const_now(0));
+    assert(oq_const_now((uint64_t)(uintptr_t)now) == 1);
+    assert(now[0] == 1 && now[1] == 2000 && g_flushed == flushed + 1 && g_oqs_now == 1 && g_npost == 0);
     return 0;
 }
 '''
