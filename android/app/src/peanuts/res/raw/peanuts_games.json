@@ -2138,9 +2138,14 @@
           "version": "v1441792",
           "number": 1441792,
           "display": "4.0.0"
+        },
+        {
+          "version": "v1376256",
+          "number": 1376256,
+          "display": "3.0.5"
         }
       ],
-      "readme_update": "4.0.0, 4.0.1",
+      "readme_update": "3.0.5, 4.0.0, 4.0.1",
       "package": "v1507328",
       "companion": true,
       "since": null,

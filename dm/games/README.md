@@ -187,7 +187,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [One Piece Odyssey Deluxe Edition](0100D9601A994000/README.md) | `0100D9601A994000` | 1.0.0 | 15.3.0 | Unreal Engine 4.25, CRIWARE | NVN <!-- PEANUTS: Peanuts-only profile --> |
 | [LEGO MARVEL Super Heroes](01006F600FFC8000/README.md) | `01006F600FFC8000` | 1.0.1 | 9.3.1 | TT Games' engine (Nu2), Havok | NVN <!-- PEANUTS: Peanuts-only profile --> |
 | [Luigi's Mansion 3](0100DCA0064A6000/README.md) | `0100DCA0064A6000` | 1.4.0 | 7.3.2 | Next Level Games' engine | NVN |
-| [Mario Kart 8 Deluxe](0100152000022000/README.md) | `0100152000022000` | 4.0.0, 4.0.1 | 4.4.0 | Nintendo (sead / agl / gsys, NintendoWare, Pia) | NVN |
+| [Mario Kart 8 Deluxe](0100152000022000/README.md) | `0100152000022000` | 3.0.5, 4.0.0, 4.0.1 | 4.4.0 | Nintendo (sead / agl / gsys, NintendoWare, Pia) | NVN |
 | [Mario & Luigi: Brothership](01006D0017F7A000/README.md) | `01006D0017F7A000` | 1.0.1 (Android unverified) | 12.3.2 | Unreal Engine 4.27 | NVN <!-- PEANUTS: Android profile --> |
 | [Mario + Rabbids Kingdom Battle](010067300059A000/README.md) | `010067300059A000` | 1.9.589692 | 4.4.0 | Ubisoft Snowdrop | NVN |
 | [Mario + Rabbids Sparks of Hope](0100317013770000/README.md) | `0100317013770000` | 1.6.2225577 | 13.3.5 | Ubisoft Snowdrop | NVN |

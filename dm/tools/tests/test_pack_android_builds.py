@@ -155,15 +155,18 @@ class SplitAbsent(unittest.TestCase):
         g2, _ = self.union('v100 v2000')   # v200 is not v2000
         self.assertEqual(pa.other_version_keys(g2, 100), set())
 
-    def test_mario_kart_8_deluxe_is_two_versions(self):   # the profile as it is: 135 of 29,785 rows are 4.0.1's own
+    def test_mario_kart_8_deluxe_is_three_versions(self):   # the profile as it is: 135 of its 36,358 rows are 4.0.1's own, 6,573 are 3.0.5's
         g = pa.game.load('0100152000022000')
-        self.assertEqual(pa.shader_versions(g), ['v1441792', 'v1507328'])
-        self.assertEqual(len(pa.other_version_keys(g, 1441792)), 135)
-        self.assertEqual(len(pa.map_keys(g.dir / 'shader_map.tsv')), 29785)
-        self.assertEqual(pa.other_version_keys(g, 1507328), set(), 'what 4.0.1 dropped of 4.0.0 is not in the tags')
-        # ... so shader_optional.tsv names it: 134 effect shaders of 4.0.0's common.ptcl that 4.0.1's rebuilt file no longer has (a 4.0.1 dump packs)
+        self.assertEqual(pa.shader_versions(g), ['v1441792', 'v1507328', 'v1376256'])
+        self.assertEqual(len(pa.other_version_keys(g, 1441792)), 135 + 6573)
+        self.assertEqual(len(pa.map_keys(g.dir / 'shader_map.tsv')), 36358)
+        self.assertEqual(len(pa.other_version_keys(g, 1507328)), 6573, 'what 4.0.1 dropped of 4.0.0 is not in the tags')
+        self.assertEqual(len(pa.other_version_keys(g, 1376256)), 135)
+        # ... so shader_optional.tsv names it: 134 effect shaders of 4.0.0's common.ptcl that 4.0.1's rebuilt file no longer has (a 4.0.1 dump packs), and the
+        # 6,265 that 4.0.0 and 4.0.1 have and 3.0.5 does not
         named = {l.split('\t')[0] for l in (g.dir / 'shader_optional.tsv').read_text().splitlines() if l and not l.startswith('#')}
-        self.assertEqual(len(named), 134)
+        self.assertEqual(len(named), 134 + 6265)
+        self.assertEqual(len(pa.map_keys(g.dir / 'shader_map.tsv') - pa.may_lack(g, 1376256)), 29824, 'what the scan of 3.0.5 finds')
         self.assertTrue(named <= pa.map_keys(g.dir / 'shader_map.tsv'))
         self.assertFalse(named & pa.other_version_keys(g, 1441792), 'none of them is one of 4.0.1\'s own')
 

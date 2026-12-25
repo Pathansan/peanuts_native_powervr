@@ -328,10 +328,13 @@ class KeyList(unittest.TestCase):
                 rows = (profile / 'shader_map.tsv').read_text().splitlines()
                 locations = {c[3]: c[4] for c in (r.split('\t') for r in rows) if c[0].endswith('.bin')}
                 if version == 'v1441792':
-                    absent = {k for k, src in locations.items() if src.startswith('/v1507328/')}
+                    absent = {k for k, src in locations.items() if src.startswith(('/v1507328/', '/v1376256/'))}
                 else:
                     optional = (profile / 'shader_optional.tsv').read_text().splitlines()
-                    absent = {r.split('\t')[0] for r in optional if r and not r.startswith('#') and version not in r}
+                    # a row names the versions that have its key, by number or by name (Mario Kart 8 Deluxe: "4.0.0 and 4.0.1 only")
+                    name = dict(v1507328='4.0.1').get(version, version)
+                    absent = {r.split('\t')[0] for r in optional if r and not r.startswith('#') and version not in r and name not in r}
+                    absent |= {k for k, src in locations.items() if re.match(r'/v[0-9]+/', src) and not src.startswith(f'/{version}/')} if title == '0100152000022000' else set()
                 game = type('Game', (), {'table': lambda self, t: profile / t})()
                 pairs = load_pairs(game, str(profile / 'shader_map.tsv'))
                 wanted = locations.keys() - absent
@@ -607,15 +610,15 @@ class Launcher(unittest.TestCase):
         (d / 'game.tsv').write_text('shader_versions\tv100 v2000\n')   # v200 is not v2000
         self.assertEqual(self.java('versions', d, split, 100), 'none | v2000 |  | none')
 
-    def test_mario_kart_8_deluxe_is_two_versions(self):   # PEANUTS: the profile as it is: 135 rows are 4.0.1's own, which a dump of 4.0.0 alone may lack
+    def test_mario_kart_8_deluxe_is_three_versions(self):   # PEANUTS: the profile as it is: 135 rows are 4.0.1's own and 6,573 are 3.0.5's, which a dump of 4.0.0 alone may lack
         prof = REPO / 'dm/games/0100152000022000'
         split = self.tmp / 'mk8_split.tsv'
-        split.write_text(''.join(l + '\n' for l in (prof / 'shader_map.tsv').read_text().splitlines() if '\t/v1507328/' not in l and '@v1507328' not in l))
+        split.write_text(''.join(l + '\n' for l in (prof / 'shader_map.tsv').read_text().splitlines() if not re.search(r'\t/v(1507328|1376256)/', l)))
         out = self.java('versions', prof, split, 1441792).split(' | ')
-        self.assertEqual(len(out[0].split(',')), 135)
-        self.assertEqual(out[1], 'v1507328')
+        self.assertEqual(len(out[0].split(',')), 135 + 6573)
+        self.assertEqual(out[1].replace(',', ' ').split(), ['v1507328', 'v1376256'])
         self.assertEqual(out[0], out[2], 'the dump lacks exactly the other version\'s rows')
-        self.assertEqual(out[3], '135 of 29,785 shaders in this app\'s table belong to other versions of the game (v1507328): not needed for v1441792')
+        self.assertEqual(out[3], '6,708 of 36,358 shaders in this app\'s table belong to other versions of the game (v1507328, v1376256): not needed for v1441792')
 
     def test_missing_sources(self):   # PEANUTS: the keys a split lacks, each with the RomFS file its row names (the DLC-not-imported message's evidence)
         head = '# kind: evidence\npackage\tindex\tstage\tdm_ctl_sha16\tsource\n'
