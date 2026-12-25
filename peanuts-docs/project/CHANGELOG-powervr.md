@@ -3,6 +3,34 @@
 What each `vX.Y.Z.W-powervr` release changed. CI takes a new release's notes from its section here (`.github/workflows/build-apk.yml`), so add one
 whenever `peanuts/VERSION` changes. Earlier releases: [GitHub releases](https://github.com/Pathansan/peanuts_native_powervr/releases).
 
+## v0.2.2.5-powervr
+
+Faster Crisis Core and DRAGON QUEST VII, and complete pictures in more games. Measured on the Pixel 10 Pro XL (Tensor G5, PowerVR DXT-48-1536), with
+no change to resolution, effects or shader precision.
+
+### Performance
+
+- **CRISIS CORE –FINAL FANTASY VII– REUNION went from 20 to 31 fps** in the briefing room, docked at 1280x720. One Unreal Engine light shader took half of
+  the GPU's time (`DM_VK_PVR_ONE_LANE`).
+- **DRAGON QUEST VII Reimagined went from 22 to 42 fps** at Pilchard Bay, docked. The game waited for the GPU to report results that are already known
+  (`DM_VK_OQ_CONST_NOW`). Its cap is 30 fps by default: raise it in the game's settings to see more.
+- Both are on by default with PowerVR's driver.
+
+### Fixes
+
+- **DRAGON QUEST VII's scenery is no longer black** on a first start, before the phone has kept the game's compiled shaders.
+- **Crisis Core 1.0.4 has all its shaders.** Some things were not drawn with this update.
+- **Mario Kart 8 Deluxe 3.0.5 draws its picture.** It was a black screen: the app knew only 4.0.0's and 4.0.1's shaders. A race at Mario Kart Stadium runs at
+  36 to 41 fps, docked.
+
+### Good to know
+
+- **Build Crisis Core and Mario Kart 8 Deluxe 3.0.5 again after this update**, so the missing shaders are added.
+- Mario Kart 8 Deluxe shows a small dark square in the top left corner during a race. Its cause is not known yet.
+- Crisis Core and DRAGON QUEST VII were measured standing still in one spot, Mario Kart 8 Deluxe in one race. Long sessions are not tested.
+- To compare or go back, set `DM_VK_PVR_ONE_LANE=0` and `DM_VK_OQ_CONST_NOW=0` in the advanced settings.
+- The app's own update check follows upstream, so install this APK by hand.
+
 ## v0.2.2.4-powervr
 
 Faster heavy scenes, fixed textures and builds that no longer get stuck. Measured on the Pixel 10 Pro XL (Tensor G5, PowerVR DXT-48-1536), with
