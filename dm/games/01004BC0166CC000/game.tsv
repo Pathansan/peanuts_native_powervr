@@ -12,7 +12,7 @@ app_category	public.app-category.games
 # ---- Versions ----
 build	v0	1.0.0	main=c1389ee7fd1f1ae5049a9aa11780f61b	subsdk0=7e9f31f59e001cf5d9b546ffb233f480	sdk=2bf3519216f5b9d3e8ce26863c2e98b6
 build	v262144	1.0.4	main=44d207ea6428e3f1e5e54dc8320b98da	subsdk0=7e9f31f59e001cf5d9b546ffb233f480	sdk=2bf3519216f5b9d3e8ce26863c2e98b6
-package	v0
+package	v262144
 shader_versions	v0 v262144
 
 # ---- Files ----
