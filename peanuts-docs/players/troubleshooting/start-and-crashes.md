@@ -14,7 +14,7 @@ When you tap a game to play, the app checks a few things first. When one of them
 | **Turnip recommended**: "You're about to play with the system GPU driver. We recommend Turnip for better game compatibility and stability." | The game would start on the phone's own GPU driver, on a GPU where a custom driver can load. | **Choose driver** opens this game's GPU driver page ([GPU drivers](../faq/gpu-drivers.md)). **Play anyway** starts with the phone's own driver. |
 | **GPU driver problem**: "This GPU driver draws broken on this phone: the picture and the app's own screens can be striped or blink." | The picked driver is a build known to draw wrongly on this GPU. | **Change driver** and pick another one ([the picture](graphics.md#the-picture-is-striped-or-the-apps-own-screens-blink)). **Play anyway** starts with it. |
 | **The build with mods is not ready** | Code mods are on for this game, and their build is not finished. | Tap **OK** and wait for the build, or **Play without mods**, which asks again with a warning ([Mods and cheats](../faq/mods-and-cheats.md)). |
-| **… needs a signed kit**: "It was built with an unsigned build kit, and Allow unsigned build kits is off." | The game's build came from a build kit the app no longer allows. | Tap **Rebuild**, or turn unsigned kits on again in Settings › App › **Build kits**. Nothing was deleted. |
+| **… needs a signed kit**: "It was built with an unsigned build kit, which the app no longer uses." | The game's build came from a build kit the app no longer allows. | Tap **Rebuild**. Nothing was deleted. |
 | **Untested game version**: "The pack is for …, a version this app has not been tested with" | The game's build is of a version this app was not tested with. | Use a version the app supports ([Library and files](library-and-files.md)). **Play anyway** starts it: "The game may not start, may crash, or may draw parts wrongly or not at all." |
 | **The pack cannot start this game**, **Shaders missing** | The game's build does not fit its files, or has no shaders for this app. | See [Builds](builds.md). |
 | **Game file gone**, **Save folder gone** | A file or folder the game used is no longer where it was. | See [Library and files](library-and-files.md) and [Saves and users](../faq/saves-and-users.md). |
@@ -159,7 +159,7 @@ When the app has no log of the run, or Android ended the game without a reason t
 
 For some ends a setting is known to help. The notice and its **What it means** page then show a line "A setting may help: …" with a button **Try:** and the setting's name. A tap sets that setting for this game only: the line then says it "Applies at the next start", and the button becomes **Undo**, which puts it back to **Auto**. The offer shows only while the setting is still **Auto** for the game, and once for each setting and game. You can set the same rows yourself: hold the game's cover › **Advanced** › **Advanced switches**, and search for the row's name ([Settings: Advanced](../Settings-Advanced.md)).
 
-<!-- fix-table:begin (dm/tools/advanced_fix.py) -->
+<!-- fix-table:begin (packer/advanced_fix.py) -->
 | What you see | Settings > Advanced > row | What it does |
 |---|---|---|
 | "The game stopped unexpectedly", likely cause: Android's low-memory killer ended the game: the phone ran out of memory | the game's ... button > Game settings > Advanced switches > Memory > **Soft textures**: On | Keeps large textures without their finest level: less memory, textures look a little softer. |

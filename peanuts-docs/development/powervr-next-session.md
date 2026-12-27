@@ -66,6 +66,6 @@ From `01001F5010DFA000-20261208-150133.log` (frame `2687`, `DM_VK_CHUNK=150`, `D
 
 ## 4. Rules & Guardrails
 - Push **only** to `dev` (never `main`); CI signs `dev-latest` via GitHub Secrets.
-- Run `python -m unittest dm/tools/tests/test_auto_defaults.py dm/tools/tests/test_docs.py` after changes.
+- Run `python -m unittest packer/tests/test_auto_defaults.py packer/tests/test_docs.py` after changes.
 - Never touch `/sdcard/Android/data/dev.nxnative.android.dev/files/saves/`.
 - Always remove temporary `env.txt` and run `adb shell am force-stop dev.nxnative.android.dev` after tests.

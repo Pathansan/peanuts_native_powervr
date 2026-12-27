@@ -71,7 +71,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/app/build.gradle*', 'android/app/gradle/**', 'android/gradle/**') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/build.gradle*', 'app/gradle/**') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
@@ -88,16 +88,25 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ondevice-stage
-          key: ondevice-stage-${{ hashFiles('peanuts/scripts/ondevice-stage.sh', 'android/ondevice/**', 'dm/peanuts/pack_worker/**', 'dm/gfx/tools/dmsh_xlate_android/**', 'dm/third_party/zstd-zbic/**') }}
+          key: ondevice-stage-${{ hashFiles('scripts/ondevice-stage.sh', 'packer/android/**', 'engine/peanuts/pack_worker/**', 'packer/dmsh_xlate/**', 'packer/dmsh_xlate_android/**', 'packer/**/*.c', 'third_party/zstd-zbic/**', 'third_party/ooz/**') }}
 
       - name: Install Python packages
         run: python -m pip install -r .github/requirements/lint.txt
+
+      # libpeanuts_pack.so is Rust (peanuts-docs/development/rust.md); crates/rust-toolchain.toml names the toolchain
+      - name: Install Rust's Android target
+        working-directory: crates
+        run: rustup target add aarch64-linux-android
+
+      # the large tables of the games that kits/tables names (peanuts-docs/development/tables.md): the APK build stops without them
+      - name: Fetch the large tables
+        run: python3 scripts/tables.py get
 
       - name: Build ondevice stage
         if: steps.cache-ondevice.outputs.cache-hit != 'true'
         run: |
           rm -rf ~/.ondevice-work && mkdir -p ~/.ondevice-work
-          zsh peanuts/scripts/ondevice-stage.sh ~/.ondevice-work
+          zsh scripts/ondevice-stage.sh ~/.ondevice-work
           rm -rf ~/.ondevice-stage && mv ~/.ondevice-work/stage ~/.ondevice-stage && rm -rf ~/.ondevice-work
 
       - name: Decode signing keystore
@@ -122,10 +131,10 @@ jobs:
           CCACHE_SLOPPINESS: time_macros
         run: |
           ccache -z
-          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/app/local.properties
-          cd android/app
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > app/local.properties
+          cd app
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            VER="$(cat ../../peanuts/VERSION | tr -d '[:space:]')-powervr"
+            VER="$(cat ../VERSION | tr -d '[:space:]')-powervr"
             ./gradlew -PnxApp=peanuts -PnxLabel="Peanuts Native" -PnxVersion="$VER" -PnxNoDevSuffix=true -PnxPackStage="$HOME/.ondevice-stage" apk
           else
             ./gradlew -PnxApp=peanuts -PnxAppId=dev -PnxLabel="Peanuts Dev" -PnxPackStage="$HOME/.ondevice-stage" apk
@@ -136,7 +145,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.ref == 'refs/heads/main' && 'peanuts-native-release-apk' || 'peanuts-native-dev-apk' }}
-          path: android/app/out/*.apk
+          path: app/out/*.apk
           if-no-files-found: error
 
       - name: Publish dev-latest release
@@ -145,16 +154,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view dev-latest >/dev/null 2>&1 || gh release create dev-latest --prerelease --title "Dev Latest" --notes "Automated dev APK build"
-          gh release upload dev-latest android/app/out/*.apk --clobber
+          gh release upload dev-latest app/out/*.apk --clobber
 
       - name: Publish main release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v$(cat peanuts/VERSION | tr -d '[:space:]')-powervr"
+          TAG="v$(cat VERSION | tr -d '[:space:]')-powervr"
           # The release's notes: its section of the PowerVR changelog
           awk -v h="## $TAG" '$0 == h { on = 1; next } /^## / { on = 0 } on' peanuts-docs/project/CHANGELOG-powervr.md > "$RUNNER_TEMP/notes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "peanuts-docs/project/CHANGELOG-powervr.md has no section $TAG" >&2; exit 1; }
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest --title "Peanuts Native $TAG" --notes-file "$RUNNER_TEMP/notes.md"
-          gh release upload "$TAG" android/app/out/*.apk --clobber
+          gh release upload "$TAG" app/out/*.apk --clobber

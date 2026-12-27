@@ -1,7 +1,7 @@
 # Changelog of the PowerVR edition
 
 What each `vX.Y.Z.W-powervr` release changed. CI takes a new release's notes from its section here (`.github/workflows/build-apk.yml`), so add one
-whenever `peanuts/VERSION` changes. Earlier releases: [GitHub releases](https://github.com/Pathansan/peanuts_native_powervr/releases).
+whenever `VERSION` changes. Earlier releases: [GitHub releases](https://github.com/Pathansan/peanuts_native_powervr/releases).
 
 ## v0.2.2.5-powervr
 

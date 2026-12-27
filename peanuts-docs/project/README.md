@@ -6,5 +6,6 @@
 | [RELEASING.md](RELEASING.md) | Version numbers, tags, version codes, hotfix branches and the beta channel |
 | [CHANGELOG-powervr.md](CHANGELOG-powervr.md) | What each release of the PowerVR edition changed |
 | [CONTRIBUTORS.md](CONTRIBUTORS.md) | Everyone who brought code, games and tools, with what they made |
-| [README.github.md](README.github.md) | The front page as GitHub shows it |
+| [status-log.md](status-log.md) | The status log: what was built and checked on the Thor, by date |
+| [README.github.md](README.github.md) | One line that links the front page, [README.md](../../README.md): this was a copy of it |
 | [credits/](credits/README.md) | The projects Peanuts Native is based on: Banana Native's README pages, kept as they were |

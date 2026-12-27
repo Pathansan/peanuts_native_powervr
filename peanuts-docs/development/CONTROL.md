@@ -17,7 +17,7 @@ its refusals), `play`, `game` (`ctl`, `stop`), and the refusals of `build` (a ga
 while a game runs, and an unknown command. `build` and `job` pause and resume were run on an earlier
 version. Not run on a device: `prepare`, a `reimport` that goes through, `screens_off` during a build,
 `job` `retry` and `try_anyway`. Which commands and arguments are taken or refused, and the JSON that is
-written, are covered by PC tests (`peanuts/tests/test_ctl.py`).
+written, are covered by PC tests (`tests/test_ctl.py`).
 
 ```
 adb shell am start -n <package>/dev.peanuts.ctl.Command -e cmd <name> [-e <argument> <value> ...] [-e id <token>]
@@ -78,7 +78,7 @@ rest of the file.
 | `job` | `-e cmd job -e do pause` (or `stop`) | The button of the card that shows: Stop on the build card, Pause on the Prepare card. For the build queue `stop` stops the game that builds and the queue goes on with the next; `pause` pauses the queue (the game goes on first at `resume`) |
 | | `-e cmd job -e do resume` (or `retry`) | Resume or Retry: a paused build queue goes on, a stopped build builds on; a Prepare job's own button is pressed |
 | | `-e cmd job -e do try_anyway -e title_id 0100F2C0115B6000` | The answer "yes" to "Build anyway?" or to the Prepare card's "Try anyway": the game may not start or may draw wrongly |
-| `play` | `-e cmd play -e title_id 0100F2C0115B6000` | Home's Play: the same checks, the build with mods when one is ready (while code mods are on and their build is not, Play's message that it is not ready is the refusal). A dialog Play would show is the refusal: its text comes back and the dialog is closed |
+| `play` | `-e cmd play -e title_id 0100F2C0115B6000` | Home's Play: the same checks, the build with mods when one is ready (while code mods are on and their build is not, Play's message that it is not ready is the refusal). While Play updates shaders or translates mod shaders, the same request stays pending. A dialog asking for a decision is the refusal: its text comes back and the dialog is closed |
 | | `-e cmd play -e title_id 0100152000022000 -e local host` | Peanuts Local: starts the game as Play together › Host a room does (the same start lines, Wi-Fi lock and room beacon). Refused (`local_refused`, the sheet's sentence) where the sheet would refuse |
 | | `-e cmd play -e title_id 0100152000022000 -e local join -e room C008M` | Peanuts Local: as Play together › Join a room with that room code or `a.b.c.d[:port]`. A `play` without `local` clears a Local start armed before; a game with local play then starts ready for it, as Home's Play (the game's own local play makes or finds rooms) |
 | `rooms` | `-e cmd rooms -e title_id 0100152000022000 -e secs 5` | Peanuts Local: what Rooms nearby lists for the game, browsed for `secs` (1 to 60, default 5) without the screen. `data.rooms`: one map a room with `name` (the host's), `host`, `port`, `count`, `max`, `compat`, `found_ms`, `resolve_ms`. Pending until the browse ends |
@@ -142,7 +142,7 @@ keeps no choice of its own. For a game that started Game owned before 0.1.8 (opt
 `running`, `running_label`, `caps` (every cap of the menu: `value`, `label`, `offered`) and
 `second_screen` (`on`, `off`, or null when there is no second display or the game is not in front).
 
-`amiibo` works the game's amiibo stand (dm/peanuts/peanuts_amiibo.c), in a game started with amiibo on (`peanuts-docs/players/AMIIBO.md`; in any other the
+`amiibo` works the game's amiibo stand (engine/peanuts/peanuts_amiibo.c), in a game started with amiibo on (`peanuts-docs/players/AMIIBO.md`; in any other the
 answer is `not_for_this_game`): `status` answers it, `off` takes the amiibo off, an ID of
 16 hex digits places that amiibo of the app's list (the player's own copy of it, made the first time) and `own:<key>` one of the player's
 own (`<ID>-<UID>`, the folder's name under `files/amiibo/own`). `data.placed` is `found` when the game was searching and took it at once,

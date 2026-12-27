@@ -1,9 +1,9 @@
 # Home: how Peanuts' library looks, moves and answers
 
-The rules of Home in one place, as the code has them (`android/app/src/main/java/dev/peanuts/ui`). A change to Home changes this page with it. Plain rules
+The rules of Home in one place, as the code has them (`app/src/main/java/dev/peanuts/ui`). A change to Home changes this page with it. Plain rules
 that can be checked live in plain Java with JVM tests (`HomeViews`, `HomeOrder`, `HomeFilters`, `LibrarySort`, `PadGlyphs`); what must stay wired is
-checked by reading the sources (`peanuts/tests/test_home_views.py`, `test_home_filters.py`, `test_home_more.py`); the layout on a device by
-`peanuts/scripts/home_layout.py`.
+checked by reading the sources (`tests/test_home_views.py`, `test_home_filters.py`, `test_home_more.py`); the layout on a device by
+`scripts/home_layout.py`.
 
 ## Views
 
@@ -60,7 +60,7 @@ checked by reading the sources (`peanuts/tests/test_home_views.py`, `test_home_f
 
 ## Colour
 
-- The `bn_*` colours only; banana for focus, marks and the accent; leaf for Ready; danger for what stopped.
+- The `pn_*` colours only; banana for focus, marks and the accent; leaf for Ready; danger for what stopped.
 
 ## Keys and touch
 
