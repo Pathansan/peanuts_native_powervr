@@ -18,12 +18,12 @@ changes of the earlier releases are all still in.
 
 ### Fixes
 
-- **Turning on frame generation (ZeroFG) should no longer close the game on PowerVR.** The GPU could be told to wait for a game frame that had not been
-  sent to it yet, and it then waited for good. The cause was found in the logs of Crisis Core and Mario Kart 8 Deluxe.
+- **Turning on frame generation (ZeroFG) no longer closes the game on PowerVR.** The GPU could be told to wait for a game frame that had not been
+  sent to it yet, and it then waited for good. The cause was found in the logs of Crisis Core and Mario Kart 8 Deluxe, and the fix is
+  confirmed on a Pixel 10 Pro XL.
 
 ### Good to know
 
-- **The ZeroFG fix has not been confirmed on a phone yet.** If a game still closes with frame generation on, turn it off and send the game's log.
 - The games measured for the earlier releases have not been measured again with 0.2.3.
 - Install it over your current app. Do not uninstall first: that deletes your saves and built games.
 - Mario Kart 8 Deluxe's small dark square in the top left corner during a race is still open.
