@@ -3,6 +3,32 @@
 What each `vX.Y.Z.W-powervr` release changed. CI takes a new release's notes from its section here (`.github/workflows/build-apk.yml`), so add one
 whenever `VERSION` changes. Earlier releases: [GitHub releases](https://github.com/Pathansan/peanuts_native_powervr/releases).
 
+## v0.2.3-powervr
+
+Everything from [Peanuts Native 0.2.3](https://github.com/igawa6/peanuts-native/releases/tag/v0.2.3-1), and a fix for ZeroFG on PowerVR. The PowerVR
+changes of the earlier releases are all still in.
+
+### New from Peanuts Native 0.2.3
+
+- **Peanuts Native Kits (`.pnk`):** games get fixes and support without a new app version.
+- **A new in-game menu,** with a frame rate slider, a save timeline and a page that shows what holds the game back.
+- **Frame generation without an extra file:** choose Off, ZeroFG or LSFG, also while you play.
+- Many fixes for crashes, saves, controllers and builds. The full list and everyone who made it are in the
+  [0.2.3 release notes](https://github.com/igawa6/peanuts-native/releases/tag/v0.2.3-1).
+
+### Fixes
+
+- **Turning on frame generation (ZeroFG) should no longer close the game on PowerVR.** The GPU could be told to wait for a game frame that had not been
+  sent to it yet, and it then waited for good. The cause was found in the logs of Crisis Core and Mario Kart 8 Deluxe.
+
+### Good to know
+
+- **The ZeroFG fix has not been confirmed on a phone yet.** If a game still closes with frame generation on, turn it off and send the game's log.
+- The games measured for the earlier releases have not been measured again with 0.2.3.
+- Install it over your current app. Do not uninstall first: that deletes your saves and built games.
+- Mario Kart 8 Deluxe's small dark square in the top left corner during a race is still open.
+- The app's own update check follows upstream, so install this APK by hand.
+
 ## v0.2.2.5-powervr
 
 Faster Crisis Core and DRAGON QUEST VII, and complete pictures in more games. Measured on the Pixel 10 Pro XL (Tensor G5, PowerVR DXT-48-1536), with
