@@ -228,6 +228,7 @@ final class GameSettings {
 
         // ---- Speed ----
         Ui.Setting cap = speed.add(track(recRows, Recommend.FPS_CAP, new Ui.Setting(a, "⏱️", "Frame rate cap", v -> cap(a, g, again)).value(capLabel(a, id)).chevron(a)));
+        if (Prefs.ownRate(a, id)) cap.note(Prefs.OWN_RATE_NOTE);   // the last run found nothing a cap could hold: say so, whatever Settings' cap is
         if (Prefs.limited(id) && Prefs.presentOnly(id)) { cap.badge("Experimental"); speed.info += " " + Prefs.PRESENT_ONLY_NOTE; }
         if (Prefs.limited(id) && Prefs.fpsVariant(id)) speed.info += " " + Prefs.FPS_VARIANT_NOTE;   // the cap starts another version of the game (Profile.fpsVariant)
         if (Prefs.steps(id)) {   // a framework of whole steps a frame (fps_steps): Hold 60 fps keeps one step at the cap of 60. The in-game panel changes it live
@@ -537,7 +538,8 @@ final class GameSettings {
     static void decorate(MainActivity a, String id, Ui.Setting row, Recommend.State st) {
         String t = Recommend.tag(st);
         row.tag(a, t, "Changed".equals(t));
-        row.note(st.changed() ? "Recommended: " + Prefs.recName(a, id, st.setting, st.recommended) : null);
+        if (st.setting.equals(Recommend.FPS_CAP) && Prefs.ownRate(a, id)) row.note(Prefs.OWN_RATE_NOTE);   // no cap works in this game: a recommended one is no news
+        else row.note(st.changed() ? "Recommended: " + Prefs.recName(a, id, st.setting, st.recommended) : null);
     }
 
     static final String[] GPU_TS = {"segment", "submission"};
