@@ -1546,7 +1546,7 @@ static void copy_t2t(const p_copy_t2t *c) {
         int resolve = (c->flags & DM_COPY_RESOLVE) && s->samples > 1 && d->samples == 1;
         if (s->rsc != d->rsc) {
             vka_img *lo = s->rsc ? d : s, *hi = s->rsc ? s : d;
-            if (resolve || vka_tex_rs_up(lo, g_cb) <= 0) {
+            if (resolve || vka_tex_rs_up(lo, g_cb, 0) <= 0) {
                 int conv = !resolve && s->aspect == VK_IMAGE_ASPECT_COLOR_BIT && d->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !s->f.kind && !d->f.kind && s->f.bw == 1 && d->f.bw == 1 && s->samples == 1 && d->samples == 1
                            && !(s->depth > 1) && !(d->depth > 1);
                 if (conv) { same = 0; lin = 1; vka_rs_st.conv++; }

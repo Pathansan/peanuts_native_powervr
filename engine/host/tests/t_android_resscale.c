@@ -97,6 +97,17 @@ static void t_deny(void) {
     free(t);
 }
 
+// one scale per pass, and the power-of-two squares beside a target that scales
+static void t_pass(void) {
+    CHECK(vkrs_square(32, 32) && vkrs_square(1, 1) && !vkrs_square(1280, 720) && !vkrs_square(48, 48), "power-of-two squares");
+    CHECK(vkrs_pass(0, 0, 0, 0) == VKRS_PASS_1X && vkrs_pass(0, 0, 0, 2) == VKRS_PASS_1X, "nothing that scales");
+    CHECK(vkrs_pass(0, 0, 2, 0) == VKRS_PASS_1X, "a shadow map with its own colour target stays at 1x");
+    CHECK(vkrs_pass(0, 2, 0, 0) == VKRS_PASS_UP && vkrs_pass(1, 1, 0, 0) == VKRS_PASS_UP, "all can be scaled");
+    CHECK(vkrs_pass(2, 0, 0, 0) == VKRS_PASS_SCALED, "all scaled already");
+    CHECK(vkrs_pass(0, 1, 1, 0) == VKRS_PASS_UP && vkrs_pass(1, 0, 1, 0) == VKRS_PASS_UP, "a square goes with the depth buffer beside it");
+    CHECK(vkrs_pass(1, 0, 0, 1) == VKRS_PASS_MIX && vkrs_pass(0, 1, 1, 1) == VKRS_PASS_MIX, "a target that cannot be scaled holds the pass at 1x");
+}
+
 // ---- The module scan: SPIR-V by hand ----
 static unsigned SCAN(const uint32_t *w, size_t n, uint32_t b) { return vkrs_spv_scan(w, n, b, NULL); }   // #734
 typedef struct { uint32_t w[1024]; size_t n; } mod;
@@ -188,7 +199,7 @@ static void t_fetch_bindings(void) {
 }
 
 int main(void) {
-    t_parse(); t_dim(); t_px(); t_tile(); t_region(); t_deny(); t_scan(); t_fetch_bindings();   // #734
+    t_parse(); t_dim(); t_px(); t_tile(); t_region(); t_deny(); t_pass(); t_scan(); t_fetch_bindings();   // #734
     if (fails) { printf("t_android_resscale: %d FAILED\n", fails); return 1; }
     printf("t_android_resscale: ok\n");
     return 0;

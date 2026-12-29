@@ -8,8 +8,9 @@
 // render_scale[1 + i] scales the integer coordinates of a fetch from a plain 2D texture and unscales its size query), which the replay only had filled with 1.0.
 //
 // Which images: only one the GPU fills (content ST_ZERO, never uploaded from the storage), a plain 2D texture with one level, one layer and one sample, of a colour   // #734
-// format the device can blit (float, normalized or integer: an integer one is blitted nearest, #703) or a depth format, not a GL texture's image (GL draws its memory), with none of the linear, image (shader storage), sparse or video flags, and not a power-of-two
-// square (shadow maps, cube faces, bakes: scaling those costs memory for nothing on screen; DM_RES_SCALE_POT=1 takes them too). It is scaled at its first use as a
+// format the device can blit (float, normalized or integer: an integer one is blitted nearest, #703) or a depth format, not a GL texture's image (GL draws its memory), with none of the linear, sparse or video flags, and not a power-of-two
+// square (shadow maps, cube faces, bakes: scaling those costs memory for nothing on screen; DM_RES_SCALE_POT=1 takes them too, and one drawn in a pass beside a
+// target that scales goes with it: vkrs_pass). A texture with NVN's IMAGE flag scales until a shader binds it as an image, which makes it 1x for good (RS_WHY_STORAGE). It is scaled at its first use as a
 // render target (or as the other side of a copy with a scaled image), never when it is made: a texture that is only ever sampled or uploaded stays as it is.
 //
 // One scale per pass: the targets of a pass are all scaled or all not (vka_draw.c vka_rp_rs). A scaled image that meets a use this slice has no scaled form of is
@@ -56,7 +57,7 @@ void vka_rs_init(void) {
     VLOG("res scale: x%.2f (DM_RES_SCALE=%s): render targets are made at %u/4 of the size the game asks for (a 1920x1080 target: %ux%u), from their first use as a target; restart only",
          q / 4.0, e, q, vkrs_dim(1920, q), vkrs_dim(1080, q));
 }
-// im may be scaled: what it is and how it is filled, and its shape is not denied. Caller holds g_tmu
+// im may be scaled: what it is and how it is filled, and its shape is not denied. 2: a power-of-two square, only beside a target that scales (vkrs_pass). Caller holds g_tmu
 static int rs_can_locked(vka_img *im) {
     if (im->rs_no || !im->inited) return 0;
     const nvn_texdesc *d = &im->d; int no = 0;
@@ -66,12 +67,12 @@ static int rs_can_locked(vka_img *im) {
     else if (im->gl_ahb) no = 1;   // a GL texture's image (img_create_gl): its memory is GL's AHardwareBuffer, which GL keeps drawing into; a scaled image made again by img_create would hold one copy of it and never see GL's later frames (NARUTO X BORUTO's menus and text gone at any scale but 1x, #1596 #3364)
     else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f)) no = 1;   // #734
     else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) no = 1;
-    else if (!pot && d->width == d->height && !(d->width & (d->width - 1))) no = 1;                      // a power-of-two square
     else if (vkrs_dim((uint32_t)d->width, vka_rs_q) > lim || vkrs_dim((uint32_t)d->height, vka_rs_q) > lim) no = 1;
     else if (im->f.kind <= 2 && !rs_blit_ok(im->f.vk)) no = 1;                                           // a colour format without blits: no scaled copy into or out of it (an integer one blits nearest, #703)   // #734
     else if (vkrs_deny_find(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags) >= 0) no = 1;
+    if (!no && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !(d->flags & NVN_TEXTURE_FLAGS_IMAGE)) no = 1;   // (remade with storage use since: a shader writes it in the texture's pixels. With the texture's IMAGE flag every image has that use, bound as a shader image or not: rs_no says when it was, vka_tex_desc.c)
     if (no) { im->rs_no = 1; return 0; }   // (none of these changes for an image; a shape denied later is found at the next question)
-    return 1;
+    return !pot && vkrs_square((uint32_t)d->width, (uint32_t)d->height) ? 2 : 1;
 }
 static void rs_event(const vka_img *im, int up, int why, uint32_t ow, uint32_t oh, const char *content) {
     uint64_t *n = up ? &vka_rs_st.up : &vka_rs_st.down[why];
@@ -88,7 +89,7 @@ static void rs_event(const vka_img *im, int up, int why, uint32_t ow, uint32_t o
 int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
     if (!!im->rsc == !!up) return 1;
     if (!cb) return 0;
-    if (up && !rs_can_locked(im)) return 0;
+    if (up) { int can = rs_can_locked(im); if (!can || (can == 2 && up != 2)) return 0; }   // (up 2: beside a target that scales)
     uint64_t now = im->m.z ? im->m.size : im->bytes;
     if (up && g_img_lim && vkrs_bytes(now, vka_rs_q) > g_img_lim / 4) {   // one image of a quarter of all the cache may hold: not worth what it would push out
         if (vka_rs_st.up_no_mem++ < 16) VLOG("res scale: texture serial %llu %ux%u format %#x stays at 1x: scaled it would take %.0f MiB of the image cache's %llu MiB", (unsigned long long)im->serial,
@@ -144,10 +145,10 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
 }
 int vka_tex_rs_can(vka_img *im) { if (!im || im->rs_no) return 0;   // (rs_no is set on the recording thread only, which is the one asking, as rsc in vka_tex_rs_up: a target that cannot be scaled costs a pass no lock)
     pthread_mutex_lock(&g_tmu); int r = rs_can_locked(im); pthread_mutex_unlock(&g_tmu); return r; }
-int vka_tex_rs_up(vka_img *im, VkCommandBuffer cb) {
+int vka_tex_rs_up(vka_img *im, VkCommandBuffer cb, int beside) {
     if (!im || !vka_rs_on()) return 0;
     if (im->rsc) return 1;   // (changes on the recording thread only, which is the one asking)
-    pthread_mutex_lock(&g_tmu); int r = rs_set_locked(im, cb, 1, 0, 0); pthread_mutex_unlock(&g_tmu); return r;
+    pthread_mutex_lock(&g_tmu); int r = rs_set_locked(im, cb, beside ? 2 : 1, 0, 0); pthread_mutex_unlock(&g_tmu); return r;
 }
 int vka_tex_rs_down(vka_img *im, VkCommandBuffer cb, int why) {
     if (!im || !im->rsc) return 1;

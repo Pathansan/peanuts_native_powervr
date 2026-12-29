@@ -63,6 +63,18 @@ static inline int vkrs_deny_add(vkrs_deny *t, uint32_t w, uint32_t h, uint32_t f
     return 1;
 }
 
+// A power-of-two square (shadow maps, bakes, small effect targets): not scaled on its own, only beside a target that is (vkrs_pass)
+static inline int vkrs_square(uint32_t w, uint32_t h) { return w == h && !(w & (w - 1)); }
+// What a pass does with its targets, by how many are scaled already, can be scaled, are power-of-two squares not scaled yet, and cannot be scaled. All of a pass's
+// targets have one scale. A square beside a target that scales goes with it: Bayonetta 2 opens every frame with passes over 32x32 and 256x256 colour targets beside its
+// 1280x720 depth buffer, and the depth buffer held at 1x by them took every pass of the scene back to 1x with it
+enum { VKRS_PASS_1X, VKRS_PASS_SCALED, VKRS_PASS_UP, VKRS_PASS_MIX };   // nothing here scales; all are scaled; bring the rest up; a mix: all at 1x
+static inline int vkrs_pass(int scaled, int can, int square, int cannot) {
+    if (!scaled && !can) return VKRS_PASS_1X;
+    if (cannot) return VKRS_PASS_MIX;
+    return can || square ? VKRS_PASS_UP : VKRS_PASS_SCALED;
+}
+
 // What a translated module does with the resolution scale (the Ryujinx translator's own scale code, read from its support buffer: SupportBuffer.cs, member 5
 // render_scale; InstEmitAttribute.cs, TexturePass.cs, HelperFunctionManager.cs): VKRS_SPV_RT: it divides gl_FragCoord by render_scale[0]; VKRS_SPV_TEX: it reads
 // render_scale[1 + i] (the helpers of a fetch by integer coordinates from, or a size query of, a plain 2D texture); VKRS_SPV_PIXEL: it has a fetch, an image read or

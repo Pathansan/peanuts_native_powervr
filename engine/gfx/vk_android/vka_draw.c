@@ -836,18 +836,19 @@ int vka_rp_rs(const p_set_rt *rt, int has_rt) {
     g_rs_forced = 0;
     if (!vka_rs_on() || !has_rt || !rt || !g_cb) return 0;
     if (R.on) return R.rsc;   // (the callers end a pass over other targets first)
-    vka_img *im[9]; int n = 0, all = 1, any = 0, could = 0, nc = rt->n < 8 ? rt->n : 8;
+    vka_img *im[9]; int n = 0, c[4] = {0}, nc = rt->n < 8 ? rt->n : 8;
     for (int i = 0; i <= nc; i++) {
         const tex_t *t = i < nc ? rt->color[i] : rt->depth; vka_img *x = t ? vka_tex_get(t, g_cb) : NULL;
         if (!x) continue;
         im[n++] = x;
-        if (x->rsc) any = 1; else if (vka_tex_rs_can(x)) could = 1; else all = 0;
+        c[x->rsc ? 3 : vka_tex_rs_can(x)]++;   // cannot, can, a power-of-two square, scaled
     }
-    if (!n || (!any && !could)) return 0;      // nothing here is or can be scaled
-    if (all && !could) return 1;               // all scaled already
-    if (!all && !any) { g_rs_forced = 1; return 0; }
+    int what = vkrs_pass(c[3], c[1], c[2], c[0]), all = what == VKRS_PASS_UP;
+    if (what == VKRS_PASS_1X) return 0;        // nothing here is or can be scaled
+    if (what == VKRS_PASS_SCALED) return 1;    // all scaled already
+    if (!all && !c[3]) { g_rs_forced = 1; return 0; }
     if (PC.n) pc_flush();                      // clears waiting for these targets measured their rectangles at the scale the targets had
-    if (all) for (int i = 0; i < n; i++) if (!im[i]->rsc) { int r = vka_tex_rs_up(im[i], g_cb); if (r < 0) return -1; if (!r) { all = 0; break; } }
+    if (all) for (int i = 0; i < n; i++) if (!im[i]->rsc) { int r = vka_tex_rs_up(im[i], g_cb, 1); if (r < 0) return -1; if (!r) { all = 0; break; } }
     if (!all) { g_rs_forced = 1; for (int i = 0; i < n; i++) if (im[i]->rsc && !vka_tex_rs_down(im[i], g_cb, RS_WHY_PASS_MIX)) return -1; }
     return all;
 }
