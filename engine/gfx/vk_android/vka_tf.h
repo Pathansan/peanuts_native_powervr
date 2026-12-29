@@ -9,6 +9,12 @@
 enum { VKA_TF_OUTS = 32 };
 typedef struct { uint16_t stride[4]; uint8_t n[4], loc[4][VKA_TF_OUTS], comp[4][VKA_TF_OUTS]; } vka_tf_layout;
 // A Maxwell control section's layout: 1 = it captures and out says what, 0 = it captures nothing (or the section is an NVN2 one), -1 = a form this does not know
+// The next run of neighbouring buffers in mask from *b on: its length, *b its first (0: none left). One vkCmdBindTransformFeedbackBuffersEXT binds a run
+static inline uint32_t vka_tf_run(uint32_t mask, uint32_t *b) {
+    while (*b < 4 && !(mask >> *b & 1)) ++*b;
+    uint32_t n = 0; while (*b + n < 4 && (mask >> (*b + n) & 1)) n++;
+    return n;
+}
 int vka_tf_layout_read(const uint8_t *ctl, size_t n, vka_tf_layout *out);
 // The vertex module w (nw words) made to capture L with VK_EXT_transform_feedback: for each captured output a new Output variable of exactly the captured components
 // (a float or a vector, at a Location below max_loc the module does not use, decorated XfbBuffer / XfbStride / Offset), stored from the module's vec4 output before each

@@ -30,6 +30,14 @@ static void ctl_buf(uint8_t *c, int b, uint16_t stride, int n, const uint8_t *lo
     memcpy(c + 0x6dc + 2 * b, &stride, 2); c[0x6e8 + b] = (uint8_t)n;
     for (int i = 0; i < n; i++) { c[0xdc + 0x80 * b + i] = (uint8_t)(0x20 + loc[i]); c[0x4dc + 0x80 * b + i] = comp[i]; }
 }
+static void t_runs(void) {   // the binds of a capture: every buffer of the mask once, neighbours in one call
+    for (uint32_t m = 0; m < 16; m++) {
+        uint32_t got = 0, calls = 0, want = 0;
+        for (uint32_t b = 0, n; (n = vka_tf_run(m, &b)); b += n) { calls++; for (uint32_t i = 0; i < n; i++) { CHECK(!(got >> (b + i) & 1), "mask %#x: twice", m); got |= 1u << (b + i); } }
+        for (uint32_t b = 0; b < 4; b++) want += (m >> b & 1) && !(b && (m >> (b - 1) & 1));
+        CHECK(got == m && calls == want, "mask %#x: bound %#x in %u calls, not %u", m, got, calls, want);
+    }
+}
 static void t_layout(void) {
     static uint8_t c[0x880]; vka_tf_layout L; uint32_t magic = 0x98761234u;
     memset(c, 0, sizeof c); memcpy(c, &magic, 4);
@@ -121,7 +129,7 @@ static void t_dir(const char *dir, int val) {
 int main(void) {
     int val = have_val();
     if (!val) printf("spirv-val not on the PATH: structure checks only\n");
-    t_layout(); t_rewrite(val);
+    t_runs(); t_layout(); t_rewrite(val);
     const char *dir = getenv("DM_VK_SPV_DIR"); if (dir && *dir) t_dir(dir, val);
     if (g_fail) { printf("t_android_tf: %d FAILED\n", g_fail); return 1; }
     printf("t_android_tf: ok\n");

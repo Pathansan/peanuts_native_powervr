@@ -753,7 +753,7 @@ static void chunk(void) {
     vka_tex_gw_part();   // the part's GPU writes are on the queue from here (vka_tex_gw.c gw_src_overwritten)
     vka_scratch_flush();   // here, on the thread that fills the scratch spans (vka_dev.c)
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
-    if (vka_enc_call(part_submit, &pe, sizeof pe)) { vka_enc_call(part_begin, &pb, sizeof pb); vka_enc_switch(next); }
+    if (vka_enc_call(VKA_EC_PART, part_submit, &pe, sizeof pe)) { vka_enc_call(VKA_EC_PART, part_begin, &pb, sizeof pb); vka_enc_switch(next); }
     else { part_submit(&pe); part_begin(&pb); }
     vka_qtrace(QT_PART, S.serial, g_cur_fence, 0, part, 0, 0, 0, NULL);
     g_cb = next; vka_gbar_cb(g_cb);
@@ -2345,7 +2345,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (g_sqp && g_cb && g_sq_n < SEGQ && (t == NVN_COUNTER_TYPE_TIMESTAMP || t == NVN_COUNTER_TYPE_TIMESTAMP_TOP)) {
                 q = (uint32_t)(g_sq_base + g_sq_n++) + 1;
                 struct { VkCommandBuffer cb; VkPipelineStageFlagBits st; uint32_t q; } w = {g_cb, t == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, q - 1};
-                if (!vka_enc_call(seg_write, &w, sizeof w)) seg_write(&w);
+                if (!vka_enc_call(VKA_EC_OTHER, seg_write, &w, sizeof w)) seg_write(&w);
                 vka_rp_note_ts();
             }
             int counted = 0;
@@ -2412,7 +2412,7 @@ void vka_rp_gate(uint64_t g, VkEvent ev) {
     if (g_cb && ev) {   // (outside a pass: a wait with the host stage may not be in one)
         vka_rp_end();
         gate_ev_arg ga = {g_cb, ev};
-        if (!vka_enc_call(gate_ev_wait, &ga, sizeof ga)) gate_ev_wait(&ga);
+        if (!vka_enc_call(VKA_EC_OTHER, gate_ev_wait, &ga, sizeof ga)) gate_ev_wait(&ga);
     }
 }
 void vka_rp_exec(const uint8_t *handle, uint64_t fence) {

@@ -30,7 +30,7 @@ From `01001F5010DFA000-20261208-150133.log` (frame `2687`, `DM_VK_CHUNK=150`, `D
 - **CPU / Replay (`39.9 ms` / frame):**
   - Replay thread on-core: `13.7 ms`; encoder thread on-core: `15.0 ms`.
   - **`commit = 30.4 ms`** (`encoder drain = 14.5 ms` + `queue submit = 15.8 ms`; `all queue submits = 3.5 / frame`, `driver = 30.0 ms`).
-  - **Note on `vka_enc.c` `"part submits"`:** In `vka_enc_pace()`, `"part submits"` is the `G_OWN` (`E_CALL`) bucket counting **every** `vka_enc_call()` (mostly `seg_write` timestamps for `182` queries/frame, plus `part_submit`/`part_begin`), **not** 137 `vkQueueSubmit` calls. Actual submits are `3.5 / frame`.
+  - **Note on `vka_enc.c` `"part submits"`:** that figure counted **every** `vka_enc_call()`, not `vkQueueSubmit` calls (`3.5 / frame` here). In this game nearly all are transform feedback captures: a Moto G56 log of 2026-12-27 has 3,190,288 calls for 1,507,328 captures, a begin and an end each and some 12 others a frame. The pace line now names them apart: `part ends and begins`, `capture binds`, `capture begins`, `capture ends`, `other host calls`.
 - **TBDR stats (60 frames):**
   ```
   passes=3979 color(L=4999 C=840 DC=360 storeDC=360) depth(L=1260 C=240 DC=0 storeDC=0) chunk_splits=0 rej(prim=360 ez=3199 at=0 vpsc=0 blend=0 mask=0 df=0)

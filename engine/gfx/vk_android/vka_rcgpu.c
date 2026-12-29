@@ -80,5 +80,5 @@ static void rcg_cmd_fn(const void *p) {
 }
 void vka_rcg_cmd(VkCommandBuffer cb, uint32_t off, int end) {   // in order with the encoder's calls
     rcg_cmd c = {cb, off, end};
-    if (!vka_enc_call(rcg_cmd_fn, &c, sizeof c)) rcg_cmd_fn(&c);
+    if (!vka_enc_call(VKA_EC_OTHER, rcg_cmd_fn, &c, sizeof c)) rcg_cmd_fn(&c);
 }

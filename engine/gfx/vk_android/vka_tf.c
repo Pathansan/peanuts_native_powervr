@@ -235,22 +235,23 @@ vka_shader *vka_tf_capture(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d
     return v;
 }
 typedef struct { VkCommandBuffer cb; VkBuffer buf[4]; uint32_t mask; VkDeviceSize off[4], len[4]; } begin_arg;
-static void begin_run(const void *a) {   // (on the encoder thread when it is on: in order with the calls before)
+static void bind_run(const void *a) {   // (on the encoder thread when it is on: in order with the calls before)
     begin_arg g; memcpy(&g, a, sizeof g);
     for (uint32_t b = 0; b < 4; b++) if (g.mask >> b & 1) vka_cpool_gpu_writes_buf(g.buf[b]);
-    for (uint32_t b = 0; b < 4; b++) if (g.mask >> b & 1) vk.vkCmdBindTransformFeedbackBuffersEXT(g.cb, b, 1, &g.buf[b], &g.off[b], &g.len[b]);
-    vk.vkCmdBeginTransformFeedbackEXT(g.cb, 0, 0, NULL, NULL);
+    for (uint32_t b = 0, n; (n = vka_tf_run(g.mask, &b)); b += n) vk.vkCmdBindTransformFeedbackBuffersEXT(g.cb, b, n, &g.buf[b], &g.off[b], &g.len[b]);   // (one call for a capture's streams: Arceus has three, some 170 captures a frame)
 }
+static void begin_run(const void *a) { VkCommandBuffer cb; memcpy(&cb, a, sizeof cb); vk.vkCmdBeginTransformFeedbackEXT(cb, 0, 0, NULL, NULL); }
 static void end_run(const void *a) { VkCommandBuffer cb; memcpy(&cb, a, sizeof cb); vk.vkCmdEndTransformFeedbackEXT(cb, 0, 0, NULL, NULL); }
 void vka_tf_begin(VkCommandBuffer cb) {
     if (!A.on) return;
     begin_arg g = {cb, {0}, A.mask}; memcpy(g.buf, A.bufs, sizeof g.buf); memcpy(g.off, A.off, sizeof g.off); memcpy(g.len, A.len, sizeof g.len);
-    if (!vka_enc_call(begin_run, &g, sizeof g)) begin_run(&g);
+    if (!vka_enc_call(VKA_EC_TF_BIND, bind_run, &g, sizeof g)) bind_run(&g);   // (bind, begin and end are calls of their own: the pace line times each)
+    if (!vka_enc_call(VKA_EC_TF_BEGIN, begin_run, &cb, sizeof cb)) begin_run(&cb);
     A.on = 2;
 }
 void vka_tf_end(VkCommandBuffer cb) {
     if (A.on != 2) return;
-    if (!vka_enc_call(end_run, &cb, sizeof cb)) end_run(&cb);
+    if (!vka_enc_call(VKA_EC_TF_END, end_run, &cb, sizeof cb)) end_run(&cb);
     if (A.direct) {
         g_direct_pend = 1;
         for (int b = 0; b < 4; b++) if (A.mask >> b & 1) g_off[b] += A.len[b];
