@@ -16,11 +16,11 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 
 ### One scrambled archive indexed by the NRO
 
-- **Symptom:** the split finds no shaders (on macOS also `OSError: [Errno 22]`, a single read of the whole file over 2 GiB), and the RomFS is one huge file with a short name (`42`) whose bytes look random past a table at its start (magic `CRA.`).
+- **Symptom:** the split finds no shaders (on macOS also `OSError: [Errno 22]`, a single read of the whole file over 2 GiB), and the RomFS is one huge file with a short name (`42`) whose bytes look random past a table at its start (magic `CRA.`); the split log ends with `[RED] /42: a CRA archive, and none of the game's 1 NROs (DM_NRO_DIR None, else those a boot stub packs into main) holds its file table`.
 - **Cause:** [Mario Tennis Fever](../../games/0400D4201C6EA000/README.md)'s engine keeps its 8,671 files in that archive, listed only in the game's code: a file table in read-only data of an NRO that `main` decodes at run time. Each file is scrambled in 16-byte blocks with a key from its name, and most are NARC containers (the DS's format) whose members are packed by their first byte (LZ4, zstd, deflate, an LZ of the game's own, or chunks of these). The shaders are BNSH in the FSHA, VFXB and SARC members, one FSHA per model, and 40 more in the NRO's own data.
-- **Fix:** `packer/cra.py` (from nxnative `b6dbb851`) finds the table from the code that reads it and reads a file as the game does; the game's checksum of each file catches a wrong key. `shader_split.py` (`cra_jobs`) reads the NRO from `DM_NRO_DIR`, else from `main` ([Prepare stops at the split of a game whose code a boot stub packs into `main`](packing.md#prepare-stops-at-the-split-of-a-game-whose-code-a-boot-stub-packs-into-main)), scans each file but sound and movies (by their magics) in ranges by its own offsets, and expands NARC members in `scan_blob`. `DM_NRO_DIR` is part of the resume cache's key. The NRO is decoded from `main` by `nro_collect.py` ([The game's code packed into `main` by a boot stub](services.md#the-games-code-packed-into-main-by-a-boot-stub)); its output folder is a `DM_NRO_DIR`.
-- **Check:** `packer/tests/test_split_cra.py`. On 1.1.1 the split makes the profile's four tables byte for byte (35,045 shaders).
-- **Found on:** [Mario Tennis Fever](../../games/0400D4201C6EA000/README.md).
+- **Fix:** `packer/cra.py` (from nxnative `b6dbb851`) finds the table from the code that reads it and reads a file as the game does; the game's checksum of each file catches a wrong key. `shader_split.py` (`cra_jobs`) reads the NRO from `DM_NRO_DIR`, else from `main` ([Prepare stops at the split of a game whose code a boot stub packs into `main`](packing.md#prepare-stops-at-the-split-of-a-game-whose-code-a-boot-stub-packs-into-main)), reads the table through `cra.index` (today's layout, else the 2021 one), scans each file but sound and movies (by their magics) in ranges by its own offsets, and expands NARC members in `scan_blob`. `DM_NRO_DIR` is part of the resume cache's key. The NRO is decoded from `main` by `nro_collect.py` ([The game's code packed into `main` by a boot stub](services.md#the-games-code-packed-into-main-by-a-boot-stub)); its output folder is a `DM_NRO_DIR`.
+- **Check:** `packer/tests/test_split_cra.py`; the split's 2021-layout table is in `packer/tests/test_split_boot_nro.py`. On 1.1.1 the split makes the profile's four tables byte for byte (35,045 shaders).
+- **Found on:** [Mario Tennis Fever](../../games/0400D4201C6EA000/README.md); Mario Golf: Super Rush (`0100C9C00E25C000`).
 
 ### Sumo Ninty_NX shaders and MuxFDMR streams
 
@@ -2371,6 +2371,13 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Fix:** `games/game.py` distinguishes an explicit `depth_mode` (`gl` = 1, `zero` = 2) from unset (0) as `DM_GAME_DEPTH_MODE` in the runtime profile (`profile_rt.h`, `gen_runtime_profile.py`), and `pcl_open()` uses `DM_GAME_DEPTH_MODE` when neither `DM_VK_PSO_PREP_DEPTH0`, a prewarm list, nor a seed overrides it.
 - **Found on:** [Xenoblade Chronicles 2](../../games/0100E95004038000/README.md) (12,028/12,028 built in 26.9 s, 0 discarded), [Xenoblade Chronicles: Definitive Edition](../../games/0100FF500E34A000/README.md) (10,681/10,681 in 29.7 s, 0 discarded), and [Xenoblade Chronicles 3](../../games/010074F013262000/README.md) (17,648/17,648 in 154.3 s, 0 discarded) on AYN Thor and Odin 2 (Turnip 27.0.0-R2).
 - **Check:** `python engine/peanuts/profile/gen_runtime_profile.py check-all` and `c-regions --check` (the field, its define and the dumps generated from `SCALAR`/`LAYOUT`). A profile without the row keeps the old guess (`near = 0`), so a `depth_mode gl` game needs the row stated.
+
+### Empty SARC member beyond the end of the shader archive
+
+- **Symptom:** The shader scan stops with `SARC member ... lies outside its ... bytes` for a member whose start and end are equal.
+- **Cause:** A zero-length member can point into alignment padding omitted from the end of the file.
+- **Fix:** Skip empty members pointing up to 256 bytes past the data. Keep empty members at EOF and reject out-of-range payloads.
+- **Found on:** Pikmin 3 Deluxe 1.2.0 during ARM32 bring-up (#3332). The regression fixture is `packer/tests/test_sarc_empty.py`.
 
 ### Scrambled ZIP shader archive (Data/Shaders/Shader.dat)
 

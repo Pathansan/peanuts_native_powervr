@@ -2,6 +2,8 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+// Remove the translator's unused trailing CullDistance from per-vertex blocks in place. Returns the new word count, unchanged if it may be read or written.
+size_t vka_spv_trim_cull(uint32_t *w, size_t nw);
 // The vertex module w (nw words) with the vec4 float Input variables at the locations of umask retyped as uvec4 and those of smask as ivec4, every load of them bit-cast back
 // to float: the shader then sees the integer register bits Maxwell's fetch gives an integer format. A malloc'd copy (*out_nw words), or NULL with the reason in err.
 // bit VKA_VIN_CVT + n of either mask: location n (also in the low bits) is converted to float instead (an integer read as float, fetched as integers)

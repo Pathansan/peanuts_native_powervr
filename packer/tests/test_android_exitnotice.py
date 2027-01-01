@@ -94,6 +94,9 @@ class ExitNotice(unittest.TestCase):
         self.assertEqual(self.cause(RUN, SIGNALED, 11), native)
         self.assertEqual(self.cause(RUN + 'state=native\nsig=6\n', CRASH_NATIVE, 6, log='[dm] FATAL too many page fault hooks\n[dm] CRASH sig=6\n'),
                          'The game reached something the app cannot handle yet, so it was stopped.')
+        # the game's own words in the crash report (crash_text.h) decide nothing: its memory is not the phone's
+        for said in ('Ran out of memory allocating 65536 bytes', 'FATAL ERROR: no asset', 'GPU hang or device lost'):
+            self.assertEqual(self.cause(RUN + 'state=native\nsig=6\n', CRASH_NATIVE, 6, log=f'[dm] CRASH sig=6\n[dm] crash text: x27+0x20: {said}\n[dm] bt: main+0x1\n'), native, said)
         self.assertEqual(self.cause(RUN + 'state=host_exit\nrc=3\n', EXIT_SELF, 3), 'The game ended with an error.')
 
     def test_gpu(self):

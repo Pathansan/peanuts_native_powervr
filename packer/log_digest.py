@@ -35,6 +35,7 @@ ERRORS_TSV = REPO / 'packer/errors.tsv'
 SYMPTOMS_MD = REPO / 'peanuts-docs/agents/symptoms.md'
 CUT = 200                 # printed line length
 MAX_GROUPS = 15           # [RED] / error groups shown
+MAX_GAME_TEXT = 10        # texts of a crashed game shown
 HEADER_LINES = 20000      # the header lines come in the first lines of a run
 TRACK_GROUPS = 4000       # distinct groups kept in memory; later new ones are only counted
 KINDS = ('crash', 'fatal', 'red', 'driver', 'oom', 'hang', 'perf', 'info')
@@ -569,12 +570,16 @@ DRIVER_ID_RX = re.compile(r'driver ID (\d+)')
 APP_ID_RX = re.compile(r'/Android/data/([\w.]+)/files')
 CRASH_RX = re.compile(r'^\[dm\] CRASH sig=(\d+)(.*)$')
 GAME_MOD = re.compile(r'^(main|sdk|subsdk\d*|rtld)\+0x[0-9a-f]+$')
+CRASH_TEXT = '[dm] crash text: '   # the host's lines with the text a stopped game left in its memory (crash_text.h)
 JAVA_CRASH_RX = re.compile(r'\[RED\] crash: uncaught exception on thread (.+?), the game process ends')
 
 # ---------------------------------------------------------------- the error catalogue (packer/errors.tsv; LogDigest.java does the same, test_android_logdigest.py compares)
 # A crash's facts: the CRASH line's addresses with the library a stripped one is in, the fault line, the guest address space, the modules the log names
 ADDR_FIELD = re.compile(r'\b(addr|pc|lr|sp)=(\S+)(?: \(([^()\s+]+\+0x[0-9a-f]+)\))?')
 FAULT_RX = re.compile(r'^\[dm\] fault: code -?\d+ \((?:SEGV_|BUS_)?(\w+)[:)].*?, (read|write),')
+# the host's crash instruction line (crash_insn.h): the word at pc of a SIGILL or SIGTRAP; what it says of it (trap, nocode) is the fact's fault
+CRASH_INSN = '[dm] crash instruction: '
+INSN_RX = re.compile(r'^0x[0-9a-f]{8} \((\w+):')
 # the host's crash thread line (crash.c): the guest thread that crashed, its last SVC and the guest code that made it (the game code nearest a pc in the host or a driver)
 CRASH_THREAD = '[dm] crash thread: '
 GUEST_RX = re.compile(r"^thread \S+ '(.*)', last svc (\S+) from (\S+), last svcs")
@@ -634,8 +639,14 @@ def exit_info(rec):
     return reason, status, bg
 
 
-def end_fact(kind, rule, reason, status, bg):
-    return f"end kind={kind} rule={rule or '-'} android={REASON_NAMES.get(reason, str(reason))} status={status} bg={1 if bg else 0}"
+def ram_saver(env):
+    """True when the run's env lines say that RAM saver is on: the launcher sets DM_MEM_FILEBACK=1 and DM_MEM_FILEBACK_KINDS=shader,texture for it (GameActivity), and the last line of a
+    key counts, as in the host. The shader kind alone is the host's default on a phone with little RAM (vka_mem.c fb_kinds), not RAM saver. False: off, or the log does not say"""
+    return bool(re.match(r'0*[1-9]', env.get('DM_MEM_FILEBACK', ''))) and 'texture' in env.get('DM_MEM_FILEBACK_KINDS', '')
+
+
+def end_fact(kind, rule, reason, status, bg, saver=False):
+    return f"end kind={kind} rule={rule or '-'} android={REASON_NAMES.get(reason, str(reason))} status={status}{' ramsaver=on' if saver else ''} bg={1 if bg else 0}"
 
 
 def match_error(errors, fact):
@@ -691,6 +702,7 @@ class Digest:
         self.rule_hits = {}   # rule index -> [count, first line, last line, example, source]
         self.crash, self.crash_n, self.crash_wait = None, 0, 0
         self.java = None
+        self.game_text = []   # what the crashed game left as text, each with where it was
         self.dropped_keys = 0
         self.flags = collections.Counter()
         self.perf = Perf()
@@ -706,6 +718,9 @@ class Digest:
         if key_like(line): self.dropped_keys += 1; return
         self.tail.append((n, line))
         if self.crash_wait: self._crash_more(n, line)
+        if line.startswith(CRASH_TEXT):   # the game's words, not the host's: "FATAL" or "out of memory" in them is no line of this log's rules
+            if len(self.game_text) < MAX_GAME_TEXT: self.game_text.append(redact(line[len(CRASH_TEXT):]))
+            return
         if line.startswith('[nxlaunch] env '):
             m = ENV_RX.match(line)
             if m:
@@ -785,7 +800,7 @@ class Digest:
         f = dict(re.findall(r'\b(addr|pc|lr|sp)=(\S+)', rest))
         self.crash = {'line': n, 'text': line, 'sig': int(m.group(1)) if m else None, 'pc': f.get('pc'), 'lr': f.get('lr'), 'addr': f.get('addr'),
                       'before': [(bn, bl) for bn, bl in self.before if self.noise_rx.search(bl) < 0], 'bt': [], 'stack_scan': [],
-                      'fields': {k: (v, lib) for k, v, lib in ADDR_FIELD.findall(rest)}, 'fault': '-', 'access': '-', 'guest': None}
+                      'fields': {k: (v, lib) for k, v, lib in ADDR_FIELD.findall(rest)}, 'fault': '-', 'access': '-', 'insn': None, 'guest': None}
         self.crash_wait = 80
 
     def _crash_more(self, n, line):
@@ -795,6 +810,10 @@ class Digest:
         if line.startswith('[dm] fault: ') and c['fault'] == '-':
             m = FAULT_RX.match(line)
             if m: c['fault'], c['access'] = (m.group(1).lower() if m.group(1) != 'other' else '-'), m.group(2)
+        if line.startswith(CRASH_INSN) and c['insn'] is None:
+            c['insn'] = line[len(CRASH_INSN):]
+            m = INSN_RX.match(c['insn'])
+            if m: c['fault'] = m.group(1)
         if line.startswith(CRASH_THREAD) and c['guest'] is None: c['guest'] = line[len(CRASH_THREAD):]
         if line.startswith('[dm] bt:') and not c['bt']: c['bt'] = line[8:].split()[:8]
         elif line.startswith('[dm] stack scan') and not c['stack_scan']: c['stack_scan'] = re.findall(r'\[[+-]\d+\](\S+)', line)[:6]
@@ -889,7 +908,7 @@ class Digest:
         if v['kind'] in ('stopped', 'normal_exit'): return None
         reason, status, bg = exit_info(rec)
         c = self.crash
-        fact = crash_fact(c, self.ctx) if v['kind'] == 'crashed' else end_fact(v['kind'], v['rule'], reason, status, bg)
+        fact = crash_fact(c, self.ctx) if v['kind'] == 'crashed' else end_fact(v['kind'], v['rule'], reason, status, bg, ram_saver(self.env))
         e = match_error(self.errors, fact)
         if e is None: return None
         if v['kind'] == 'crashed':
@@ -943,7 +962,7 @@ class Digest:
             game = next((f for f in [c['pc'], c['lr']] + bt if f and GAME_MOD.match(f)), None)
             crash = {'line': c['line'], 'signal': c['sig'], 'pc': c['pc'], 'lr': c['lr'], 'addr': c['addr'], 'first_game_frame': game, 'backtrace': bt,
                      'stack_scan': c['stack_scan'], 'text': redact(c['text']), 'before': [{'line': n, 'text': redact(t)} for n, t in c['before'][-3:]],
-                     'count': self.crash_n, 'thread': None, 'guest': redact(c['guest']) if c['guest'] else None}
+                     'count': self.crash_n, 'thread': None, 'instruction': redact(c['insn']) if c['insn'] else None, 'guest': redact(c['guest']) if c['guest'] else None}
         if self.tomb:
             t = self.tomb
             crash = crash or {}
@@ -953,6 +972,7 @@ class Digest:
         if self.java:
             crash = crash or {}
             crash['java'] = {'line': self.java['line'], 'thread': self.java['thread'], 'trace': self.java['trace']}
+        if self.crash and self.game_text: crash['game_text'] = self.game_text
         groups = [{'count': self.groups[k][0], 'first_line': self.groups[k][1], 'last_line': self.groups[k][2], 'example': redact(self.groups[k][3])}
                   for k in self.group_order]
         errors = {'groups': groups[:MAX_GROUPS], 'more_groups': max(0, len(groups) - MAX_GROUPS) + (1 if self.untracked else 0),
@@ -962,14 +982,17 @@ class Digest:
         v = self.verdict(rec)
         return {'file': name, 'bytes': size, 'lines': self.n, 'key_lines_dropped': self.dropped_keys, 'header': header, 'stage': stage,
                 'error': self.error(v, rec), 'verdict': v, 'crash': crash, 'errors': errors, 'symptoms': self.symptom_matches(), 'rules': rules,
-                'adv': self.adv if self.adv_seen else None, 'perf': self.perf.summary(), 'graphics': self.gfx.summary(), 'tail': [{'line': n, 'text': redact(t)} for n, t in self.tail]}
+                'adv': self.adv if self.adv_seen else None, 'ram_saver': ram_saver(self.env),
+                'perf': self.perf.summary(), 'graphics': self.gfx.summary(), 'tail': [{'line': n, 'text': redact(t)} for n, t in self.tail]}
 
 
 ADV_TITLE = 'Settings changed from the defaults'
 
 
-def adv_lines(adv):
-    """The block of the player's overrides ([adv] lines of the log); nothing for a log without them (an older build), "none" once for a run with none"""
+def adv_lines(adv, saver=False):
+    """The block of the player's overrides ([adv] lines of the log), RAM saver first when it is on (a game setting: it has no [adv] line); nothing for a log without them (an older
+    build), "none" once for a run with none"""
+    if saver: adv = ['RAM saver: on'] + (adv or [])
     if adv is None: return []
     if not adv: return [f'-- {ADV_TITLE}: none']
     return [f'-- {ADV_TITLE} ({len(adv)})'] + [f'  {x}' for x in adv]
@@ -992,7 +1015,7 @@ def render(d):
                          ('host_build', 'host'), ('sdk', 'SDK'), ('shader_library', 'shader library')):
             if k in h: o.append(f'  {label}: {h[k]}')
         if 'switches' in h: o.append('  switches: ' + ' '.join(h['switches']))
-    o += adv_lines(d.get('adv'))
+    o += adv_lines(d.get('adv'), d.get('ram_saver', False))
     s = d['stage']
     if s:
         o.append('-- stage')
@@ -1008,8 +1031,10 @@ def render(d):
         if 'line' in c:
             for b in c['before']: o.append(f"  L{b['line']}: {b['text']}")
             o.append(f"  L{c['line']}: {c['text']}" + (f'  (+{c["count"] - 1} more CRASH lines)' if c['count'] > 1 else ''))
+            if c.get('instruction'): o.append(f"  instruction: {c['instruction']}")
             if c['first_game_frame']: o.append(f"  first game frame: {c['first_game_frame']}")
             if c.get('guest'): o.append(f"  guest: {c['guest']}")
+            o += [f'  text: {t}' for t in c.get('game_text', ())]
             if c['backtrace']: o.append('  bt: ' + ' '.join(c['backtrace']))
             if c['stack_scan']: o.append('  stack scan: ' + ' '.join(c['stack_scan']))
             if c.get('thread'): o.append(f"  thread: {c['thread']} (logcat)")

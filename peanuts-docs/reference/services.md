@@ -453,6 +453,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [Super Mario Odyssey](../../games/0100000000010000/README.md): it reads all 16 history entries per sensor and ignores the count, like its npad history ([History reads fill every requested entry](#history-reads-fill-every-requested-entry)).
 - **Note:** find a game's swing detector by probing the accelerometer value it reads (`DM_PROBE=main:626248@x8+10` in Odyssey 1.4.1).
 
+### The triggers of a pad Android has no key layout for move the right stick (Android)
+
+- **Symptom:** (Android) with a wired controller the log names `Generic X-Box pad` (or another pad Android has no key layout for), the triggers turn the camera, which keeps turning; the controller set-up's steps go out of step and save a map with the wrong buttons (`device N's own setup: button map … BUTTON_THUMBL=ZR …`).
+- **Cause:** Android's key layouts put a pad's right stick on `AXIS_Z` / `AXIS_RZ` and its triggers on `AXIS_LTRIGGER` / `AXIS_RTRIGGER`. A pad without one gets `Generic.kl`: its triggers stay on `AXIS_Z` / `AXIS_RZ`, its right stick on `AXIS_RX` / `AXIS_RY`, and it has no trigger axis. Android centres Z / RZ, so such a trigger rests at -1. `nxin_pad_axes` took Z / RZ as the right stick whenever the pad had them and left RX / RY out; the launcher's Controllers page and set-up did the same.
+- **Fix:** `nxin_pad_axes` (`engine/host/android/input_map.c`): for a pad with Z, RZ, RX and RY and no trigger axis, where Z / RZ rest decides (`nxin_pad.z_kind`): both at -1 are two released triggers, both near 0 a resting stick; until one is seen they are the stick, as before. As triggers they are ZL / ZR (0..1), and RX / RY are the right stick. The launcher follows the same rule (`dev.peanuts.controllers.ZAxes`: the drawing, the stick test, and the set-up, where they count as `BUTTON_L2` / `BUTTON_R2`). A pad whose right stick is on Z / RZ with RX / RY as its triggers is as before.
+- **Check (open):** `engine/host/tests/t_android_input.c` and `ControllerPageJvmTest`. Not yet run with such a pad: that Z / RZ rest at -1 on it is from Android's axis scaling, not from a reading.
+- **Found on:** a player's Razer Wolverine V3 Tournament Edition over USB on a Samsung SM-S936B (Android 17), app 0.2.0, in [DRAGON BALL: Sparking! ZERO](../../games/010035F022078000/README.md) and other games.
+
 ### Live controller motion
 
 - **Symptom:** motion controls do nothing with a controller that has a gyroscope (Breath of the Wild: aiming with its Motion Controls option on); the six-axis sensor always lies flat.
@@ -569,6 +577,15 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** AYN's key mapping service (com.odin.mapping) hides the first external controller and sends its input on through a device of its own (2020:0111, the controller's name; see the entry above). That device has no force feedback (`getevent -p`: no `FF` on it; on the Thor only `qcom-hv-haptics` has one), so Android gives it no vibrator and nothing reaches the controller's motors. A controller connected after it comes directly, with its own force feedback.
 - **Fix:** none in Peanuts: the controller's own device is hidden by the service. The Controllers page says why: Rumble reads "Not while the AYN Thor's mapping service passes it on" and Rumble to find answers "No rumble: the AYN Thor's mapping service passes this controller on without it." (`ControllersActivity.sentOnByAyn`). Test: `tests/test_controllers_page.py`.
 - **Found on:** an AYN Thor (Android 13) with an Xbox Wireless Controller (045e:0b22) over Bluetooth, the only external controller (`dumpsys input`, `getevent -p`).
+
+<!-- rumble turned on while the game runs -->
+### Rumble turned on in the in-game panel did not reach a USB controller
+
+- **Symptom:** (Android) a game is started with **Rumble** off, and Rumble is turned on in the in-game panel (Controls): a wired controller that Peanuts reads over USB itself (`input: USB controller … read by Peanuts` in the log) stays still. Player 1's rumble is on the phone, and the log has no `rumble: player 1 on the USB controller's motors`. With Rumble on from the game's start the controller rumbles.
+- **Cause:** such a controller is no Android input device, so `Rumble.route` knows its motors only from the function `Rumble.own` gives it (`UsbPad.motor`). `GameActivity` made the `Rumble` in two places, and the one for the panel's switch left that call out.
+- **Fix:** `GameActivity.startRumble` makes it for both. Test: `packer/tests/test_android_usbpad.py`.
+- **Open:** a game that asks for its vibration handles once, while Rumble is off, gets none (`GetVibrationDeviceHandles`, `hle_hid.c`), so it stays without rumble until its next start, on the phone's motor too.
+- **Found on:** no game: found in the code while looking at [GitHub issue #1834](https://github.com/igawa6/peanuts-native/issues/1834). Not yet run on a device.
 
 ### The phone's motion in the picture's frame
 

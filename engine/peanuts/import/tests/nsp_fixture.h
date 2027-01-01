@@ -130,6 +130,7 @@ typedef struct FxSeg { uint64_t v, len, b; } FxSeg;
 // ---- a compressed data level: img cut into entries (LZ4 blocks of literals, stored, zeros), then the bucket-tree table (16 KiB nodes: the root, then sets of
 // 682 entries of 0x18: virtual offset, physical offset, type, physical size). A base run is one stored entry, so the patch can still map its bytes.
 static int fx_base_no_romfs;   // set: fx_game's base has no RomFS section (ExeFS only, like a 7 MB stub base) and its update's patch carries every byte itself
+static uint32_t fx_many;   // set: the data level's first fx_many entries are one byte each, for a table with more entry sets than its root node can name (L2 nodes)
 static int fx_bad_psize;   // set: the first LZ4 entry's table row claims one byte more than LZ4 can make of the entry (a damaged table)
 static void fx_compress(const FxBuf *img, const FxSeg *seg, int nseg, FxBuf *phys, FxSeg *pseg, int *npseg, uint64_t *toff, uint64_t *tsize, uint32_t *cnt) {
     typedef struct { uint64_t virt, phys; uint8_t type; uint32_t psize; } E;
@@ -145,6 +146,7 @@ static void fx_compress(const FxBuf *img, const FxSeg *seg, int nseg, FxBuf *phy
         }
         uint64_t len = (fx_rand() % 64 ? 256 + fx_rand() % 1500 : 20000 + fx_rand() % 45000), end = si < nseg ? seg[si].v : img->n;
         if (end > img->n) end = img->n;
+        if (n <= fx_many) len = 1;
         if (len > end - v) len = end - v;
         int zeros = 1; for (uint64_t i = 0; i < len && zeros; i++) zeros = !img->p[v + i];
         if (zeros) x->type = 1;
@@ -158,12 +160,25 @@ static void fx_compress(const FxBuf *img, const FxSeg *seg, int nseg, FxBuf *phy
     }
     fx_align(phys, 16);
     const uint32_t per = (0x4000 - 0x10) / 0x18, sets = (n + per - 1) / per;
-    *toff = phys->n - org; *tsize = (uint64_t)0x4000 * (1 + sets); *cnt = n;
+    // more sets than a node's 2046 offsets: L2 nodes come between the root and the sets. The root names the L2 nodes (its count) and, in its free slots, the
+    // first sets; the L2 nodes name the rest (Atmosphère's BucketTree)
+    const uint32_t fan = (0x4000 - 0x10) / 8; uint32_t l2 = 0;
+    while (sets > fan && (fan - l2) + (uint64_t)l2 * fan < sets) l2++;
+    *toff = phys->n - org; *tsize = (uint64_t)0x4000 * (1 + l2 + sets); *cnt = n;
     size_t t0 = fx_put(phys, NULL, (size_t)*tsize);
-    fx_w32(phys->p + t0 + 4, sets); fx_w64(phys->p + t0 + 8, img->n);
+    fx_w32(phys->p + t0 + 4, l2 ? l2 : sets); fx_w64(phys->p + t0 + 8, img->n);
+    #define FX_SET_V(s) ((s) < sets ? e[per * (size_t)(s)].virt : img->n)
+    for (uint32_t i = 0; i < l2; i++) {
+        uint8_t *nd = phys->p + t0 + 0x4000 * (size_t)(1 + i); uint32_t s0 = fan - l2 + i * fan, ns = sets - s0 < fan ? sets - s0 : fan;
+        fx_w64(phys->p + t0 + 0x10 + 8 * i, FX_SET_V(s0));
+        fx_w32(nd, i); fx_w32(nd + 4, ns); fx_w64(nd + 8, FX_SET_V(s0 + ns));
+        for (uint32_t j = 0; j < ns; j++) fx_w64(nd + 0x10 + 8 * j, FX_SET_V(s0 + j));
+    }
+    for (uint32_t j = 0; j < sets && l2 + j < fan; j++) fx_w64(phys->p + t0 + 0x10 + 8 * (l2 + j), FX_SET_V(j));
+    #undef FX_SET_V
     for (uint32_t i = 0; fx_bad_psize && i < n; i++) if (e[i].type == 3) { uint64_t vs = (i + 1 < n ? e[i + 1].virt : img->n) - e[i].virt; e[i].psize = (uint32_t)(vs + vs / 255 + 17); break; }
     for (uint32_t s = 0; s < sets; s++) {
-        uint8_t *bk = phys->p + t0 + 0x4000 * (size_t)(s + 1); uint32_t ne = s + 1 < sets ? per : n - per * s;
+        uint8_t *bk = phys->p + t0 + 0x4000 * (size_t)(1 + l2 + s); uint32_t ne = s + 1 < sets ? per : n - per * s;
         fx_w32(bk, s); fx_w32(bk + 4, ne); fx_w64(bk + 8, s + 1 < sets ? e[per * (s + 1)].virt : img->n);
         for (uint32_t j = 0; j < ne; j++) { const E *x = &e[per * s + j]; uint8_t *r = bk + 0x10 + 0x18 * j; fx_w64(r, x->virt); fx_w64(r + 8, x->phys); r[0x10] = x->type; fx_w32(r + 0x14, x->psize); }
     }

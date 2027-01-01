@@ -414,6 +414,27 @@ static uint32_t *insert_body(const uint32_t *w, size_t n, const uint32_t *ins, s
 int main(void) {
     int val = have_val();
     size_t n = sizeof SPV_TRI_VERT / 4, on = 0; char err[200] = "";
+    {   // SPV_TRI_VERT has a one-element array for both distances. Give its clip member the translator's eight.
+        uint32_t w[sizeof SPV_TRI_VERT / 4 + 8], id = SPV_TRI_VERT[3];
+        size_t at = 5;
+        while (at < n && SPV_TRI_VERT[at] != 0x6001e) at += SPV_TRI_VERT[at] >> 16;   // OpTypeStruct, four members
+        CHECK(at < n, "per-vertex block in the test shader");
+        if (at < n) {
+            uint32_t array[] = {0x4002b, 13, id, 8, 0x4001c, id + 1, 6, id};   // %13 = uint, %6 = float
+            memcpy(w, SPV_TRI_VERT, at * 4); memcpy(w + at, array, sizeof array);
+            memcpy(w + at + 8, SPV_TRI_VERT + at, (n - at) * 4);
+            w[3] += 2; w[at + 8 + 4] = id + 1;
+            // %55 is the output block, %73 the constant 3. A reference to member 3 must keep the block intact.
+            const uint32_t access[] = {0x60041, 69, id + 2, 55, 73, 22};   // &gl_CullDistance[0]
+            uint32_t *used = insert_body(w, n + 8, access, 6); used[3]++;
+            CHECK(vka_spv_trim_cull(used, n + 14) == n + 14, "cull distance in use");
+            free(used);
+            size_t nw = vka_spv_trim_cull(w, n + 8);
+            CHECK(nw == n + 2 && w[at + 8 - 5] == 0x5001e && w[at + 8 - 5 + 4] == id + 1, "only CullDistance and its decoration removed");
+            CHECK(vka_spv_trim_cull(w, nw) == nw, "already trimmed");
+            if (val) CHECK(validate(w, nw, "clip distances"), "valid without the unused cull member");
+        }
+    }
     {   // depth = fma(product, k, product) + k, with a precise product and a separate colour add.
         static const uint32_t shader[] = {
             0x07230203, 0x00010000, 0x00070000, 0x00000010, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,

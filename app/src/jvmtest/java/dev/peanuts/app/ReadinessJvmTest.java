@@ -91,6 +91,16 @@ public final class ReadinessJvmTest {
         l = Readiness.evaluate(Readiness.merge(all, 8.0, 36), Readiness.parseReqs("required|ram_gib|10|Memory: a;degraded|ram_gib|14|Memory: b"));
         check(find(l, "Memory").status == Readiness.Status.FAIL && Readiness.of(l, Readiness.Status.WARNING).isEmpty(), "the degraded row of a failed fact is left out");
 
+        // No Vulkan device at all (nothing is drawn, for certain): exactly the host's rows that vka_dev.c's init_once stops on (#3203, #486), and an error line
+        List<String> none = new java.util.ArrayList<>();
+        for (Readiness.Req r : Readiness.HOST) {
+            Map<String, String> without = Readiness.merge(all, 14.66, 36);
+            without.remove(r.fact);
+            if (Readiness.noDevice(without, Readiness.of(Readiness.evaluate(without, game), Readiness.Status.FAIL))) none.add(r.fact);
+        }
+        check(none.equals(List.of("vk.instance", "vk.api", "queue.graphicsCompute", "feature.timelineSemaphore", "feature.dynamicRendering")), "noDevice: " + none);
+        check(Readiness.noDevice(Map.of("error", "no Vulkan physical device"), List.of()) && !Readiness.noDevice(Map.of("unchecked", "no answer"), List.of()), "noDevice: the driver's error, not a check without an answer");
+
         // No Vulkan facts (no answer, or a host that cannot report): one warning, nothing called missing; the launcher's own facts still checked
         l = Readiness.evaluate(Readiness.merge(null, 15, 32), game);
         check(Readiness.of(l, Readiness.Status.FAIL).size() == 1 && find(l, "Android 13 or newer").status == Readiness.Status.FAIL && find(l, "GPU features").status == Readiness.Status.WARNING, "no facts: " + l);

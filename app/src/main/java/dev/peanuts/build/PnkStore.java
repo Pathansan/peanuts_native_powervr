@@ -749,8 +749,8 @@ public final class PnkStore {
     /** The tables a kit's shader set may place (shaders/<set>/, at its top), the names shader_split.py and the shader tools write; anything else is not placed */
     static final Set<String> SHADER_TABLES = new HashSet<>(Arrays.asList(
             "shader_map.tsv", "shader_map.tsv.conflicts.tsv", "shader_facts.tsv", "shader_facts_manual.tsv", "shader_pairs.tsv", "shader_pairs_optional.tsv",
-            "shader_files.tsv", "shader_optional.tsv", "pso_manifest.tsv", "pso_pairs.tsv", "pso_pairs_optional.tsv", "bf_want.tsv", "dual_want.tsv",
-            "gl_capture.tsv", "vk_capture.tsv", "vk_delta.tsv", "geo_mesh.tsv"));
+            "shader_files.tsv", "shader_optional.tsv", "shader_edits.bin", "shader_edits_optional.bin", "shader_first.tsv", "pso_manifest.tsv", "pso_pairs.tsv",
+            "pso_pairs_optional.tsv", "bf_want.tsv", "dual_want.tsv", "gl_capture.tsv", "vk_capture.tsv", "vk_delta.tsv", "geo_mesh.tsv"));
     /** The seeds a kit may place (seeds/, at its top): the Vulkan replay's prewarm seed */
     static final Set<String> SEEDS = new HashSet<>(Arrays.asList("vk_prewarm.bin"));
 
@@ -1089,7 +1089,7 @@ public final class PnkStore {
             row[6] = "playable".equalsIgnoreCase(kit.compatStatus) ? "playable" : "bring-up";
         }
         // Safe metadata columns matching app/build.gradle nxProfiles wire formats verbatim.
-        // Complex derived columns (scenes, presets, preset_from, aspect_untested, fps_rates)
+        // Complex derived columns (scenes, presets, preset_from, aspect_untested)
         // preserve the existing APK column value on supersede rather than risking corruption.
         String gpuTs = firstColVal(rows, "gpu_timestamps");
         if ("segment".equals(gpuTs) || "submission".equals(gpuTs)) row[11] = gpuTs;
@@ -1122,6 +1122,8 @@ public final class PnkStore {
         // Strictly gate code-writing and address-bearing columns (and derived flags from CODE_KEYS) to verified Tier 0/1 kits.
         boolean trusted = "verified".equals(kit.signatureState) && kit.tierLevel <= 1;
         if (trusted) {
+            String guestVk = formatGuestVulkan(rows.get("guest_spirv"), rows.get("guest_vulkan"));
+            if (guestVk != null) row[3] = guestVk;
             if (rows.containsKey("window_fn")) {
                 row[9] = "window";
             } else {
@@ -1149,7 +1151,10 @@ public final class PnkStore {
             String ueMalloc = formatUeMalloc(rows.get("ue_malloc"));
             if (ueMalloc != null) row[49] = ueMalloc;
             String fpsLock = formatFpsLock(rows.get("fps_lock"));
-            if (fpsLock != null) row[54] = fpsLock;
+            if (fpsLock != null) {
+                row[54] = fpsLock;
+                row[42] = formatFpsRates(rows.get("build"), rows.get("android_builds"), rows.get("fps_lock"));
+            }
             String drsFloor = formatDrsFloor(rows.get("drs_floor"));
             if (drsFloor != null) row[55] = drsFloor;
             // a switch sets the game's environment and may write code words, which no unsigned kit may (CODE_KEYS: game_env, option_patch)
@@ -1243,6 +1248,32 @@ public final class PnkStore {
         if ("always".equals(hh) || "low_ram".equals(hh)) row[51] = hh;
         String note = joinTailSpace(rows.get("screen_mode_note"));
         if (note != null) row[52] = note;
+    }
+
+    private static String formatGuestVulkan(List<String[]> spirvRows, List<String[]> vulkanRows) {
+        if (spirvRows != null && !spirvRows.isEmpty()) {
+            if (spirvRows.size() != 1) return null;
+            String[] c = spirvRows.get(0);
+            int len = c.length;
+            while (len > 1 && c[len - 1].isEmpty()) len--;
+            if (len != 5
+                    || !c[1].matches("[0-9a-f]{32}")
+                    || !c[2].matches("[0-9a-f]{1,8}")
+                    || !c[3].matches("[1-9a-f][0-9a-f]{0,7}")
+                    || !c[4].matches("[0-9a-f]{64}")) {
+                return null;
+            }
+            return "spirv:" + c[1] + ":" + c[2] + ":" + c[3] + ":" + c[4];
+        }
+        if (vulkanRows != null && !vulkanRows.isEmpty()) {
+            if (vulkanRows.size() != 1) return null;
+            String[] c = vulkanRows.get(0);
+            int len = c.length;
+            while (len > 1 && c[len - 1].isEmpty()) len--;
+            if (len != 2 || !c[1].matches("[0-9a-f]{32}")) return null;
+            return "vulkan:" + c[1];
+        }
+        return null;
     }
 
     private static String formatGraphicsScale(List<String[]> list) {
@@ -1522,6 +1553,57 @@ public final class PnkStore {
             out.add(c[1] + "," + c[2] + "," + c[3] + "," + c[4]);
         }
         return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static final Set<String> FPS_LOCK_VSYNC_KINDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "vsyncs_i32", "min_vsyncs_i32", "extra_vsyncs_u8", "mode_u32", "ticks_u32",
+            "interval_i32", "interval_mode_u32")));
+
+    /**
+     * Matches app/build.gradle fpsRatesOf: "40,45" when every Android build's main has at least one
+     * non-vsync rate-kind fps_lock row (hle_fpslock.c rate_ok), empty otherwise.
+     */
+    private static String formatFpsRates(
+            List<String[]> buildRows,
+            List<String[]> androidBuildRows,
+            List<String[]> lockRows) {
+        if (buildRows == null || buildRows.isEmpty() || lockRows == null || lockRows.isEmpty()) return "";
+        Set<String> only = new HashSet<>();
+        if (androidBuildRows != null) {
+            for (String[] c : androidBuildRows) {
+                for (int i = 1; i < c.length; i++) {
+                    for (String tok : c[i].split("\\s+")) {
+                        if (!tok.isEmpty()) only.add(tok);
+                    }
+                }
+            }
+        }
+        Set<String> rateBuilds = new HashSet<>();
+        for (String[] c : lockRows) {
+            if (c.length > 2 && !FPS_LOCK_VSYNC_KINDS.contains(c[2])) {
+                rateBuilds.add(c[1]);
+            }
+        }
+        if (rateBuilds.isEmpty()) return "";
+        int mains = 0;
+        for (String[] c : buildRows) {
+            if (c.length < 4) continue;
+            if (!only.isEmpty() && !only.contains(c[1])) continue;
+            String mainId = null;
+            for (int i = 3; i < c.length; i++) {
+                for (String tok : c[i].split("\\s+")) {
+                    if (tok.startsWith("main=") && tok.length() > 5) {
+                        mainId = tok.substring(5);
+                        break;
+                    }
+                }
+                if (mainId != null) break;
+            }
+            if (mainId == null) continue;
+            mains++;
+            if (!rateBuilds.contains(mainId)) return "";
+        }
+        return mains > 0 ? "40,45" : "";
     }
 
     private static String formatFpsLock(List<String[]> list) {

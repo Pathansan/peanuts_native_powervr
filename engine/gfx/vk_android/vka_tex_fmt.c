@@ -1,5 +1,6 @@
 // NVN texture formats as Vulkan formats, their feature cache and the learned view formats (the texture cache's: vka_tex.c)
 #include "vka_tex_int.h"
+#include "vka_rbswap.h"
 
 // ---------- Formats ----------
 typedef struct { VkFormat vk; uint8_t kind, srgb; } fmt_ent;
@@ -48,7 +49,10 @@ static fmt_ent fmt_ent_of(int f) {
 #undef SRGB
     return (fmt_ent){VK_FORMAT_UNDEFINED, 0, 0};
 }
+// Without a device (vka_init made none: no Vulkan 1.3) there are no features to ask for, and with an instance older than 1.3 not even the function that answers: the game
+// runs on without a picture, and its present asked for the window texture's format through a null pointer (#3203)
 VkFormatFeatureFlags feats(VkFormat f) {
+    if (!V.dev) return 0;   // (V.dev is there once init_once made the device, vka_ok() only when it is done)
     static struct { VkFormat f; VkFormatFeatureFlags ff; } cache[128]; static int n; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&mu);
     for (int i = 0; i < n; i++) if (cache[i].f == f) { VkFormatFeatureFlags ff = cache[i].ff; pthread_mutex_unlock(&mu); return ff; }
@@ -60,6 +64,7 @@ VkFormatFeatureFlags feats(VkFormat f) {
 static int fmt_of_slow(int nf, vka_fmt *o);
 // By NVN format, answered once (the draws ask for every target and texture view: ~3% of the replay thread in format lookups and the feature cache's lock)
 int vka_fmt_of(int nf, vka_fmt *o) {
+    if (!V.dev) return 0;   // no device (feats above): no format, and neither remembered nor logged as one the device lacks
     static _Atomic uint8_t st[512]; static vka_fmt memo[512];   // st: 0 unknown, 1 has a format (memo), 2 none
     if (nf >= 0 && nf < 512) {
         int k = atomic_load_explicit(&st[nf], memory_order_acquire);
@@ -72,19 +77,25 @@ int vka_fmt_of(int nf, vka_fmt *o) {
     }
     return fmt_of_slow(nf, o);
 }
+static int fmt_usable(VkFormat f) { return (feats(f) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) != 0; }
 static int fmt_of_slow(int nf, vka_fmt *o) {
-    fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh); uint8_t dec = VKA_DEC_NONE;
+    fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh); uint8_t dec = VKA_DEC_NONE, rb = 0;
+    // A1B5G5R5 came with VK_KHR_maintenance5: without it (Qualcomm 512.676) an RGB5A1 texture had no image and read as unbound. A1R5G5B5 is core, with red and blue exchanged
+    if (e.vk == VK_FORMAT_A1B5G5R5_UNORM_PACK16 && vkrb_fallback(fmt_usable(e.vk), fmt_usable(VK_FORMAT_A1R5G5B5_UNORM_PACK16))) {
+        e.vk = VK_FORMAT_A1R5G5B5_UNORM_PACK16; rb = 1;
+        VLOG("NVN format %#x: this device has no A1B5G5R5, its textures are A1R5G5B5 images sampled with red and blue exchanged", nf);
+    }
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
-    int sw_miss = !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT));
+    int sw_miss = !fmt_usable(e.vk);
     if (e.vk != VK_FORMAT_UNDEFINED && bpb && (sw_miss || (nf >= 0x41 && nf <= 0x4c && getenv("PN_PVRC_SW_BC"))))
         pn_bc_fmt_fallback(nf, (feats(VK_FORMAT_ASTC_4x4_UNORM_BLOCK) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) == (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT), sw_miss, &e.vk, &bpb, &bw, &bh, &dec);   // software BCn fallback
-    if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
+    if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !fmt_usable(e.vk)) {
         static uint64_t logged[4]; unsigned b = (unsigned)nf & 255;
         if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan format on this device (VkFormat %d)", nf, e.vk);
         return 0;
     }
-    *o = (vka_fmt){e.vk, e.srgb ? srgb_twin(e.vk) : e.vk, e.kind, e.srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh, dec};
+    *o = (vka_fmt){e.vk, e.srgb ? srgb_twin(e.vk) : e.vk, e.kind, e.srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh, dec, rb};
     return 1;
 }
 

@@ -109,7 +109,7 @@ public final class SiteUpload extends JobService {
                 }
                 if (a == SiteRules.Act.RELINK) {
                     SiteLink.forget(c, uid);
-                    tell(c, "Link again to send reports", "peanuts-native.dev no longer accepts this phone's link. Link again in Settings, App, Account; the report waits.");
+                    tell(c, "Link again to send reports", "peanuts-native.dev no longer accepts this phone's link. Link again in Settings, Help, Account; the report waits.");
                 }
                 long wait = a == SiteRules.Act.RELINK ? 0 : SiteRules.waitMs(a, tries, r == null ? 0 : r.retryAfterS);
                 job.put("tries", tries).put("after", now + wait);

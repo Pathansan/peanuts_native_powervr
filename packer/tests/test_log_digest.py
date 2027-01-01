@@ -190,6 +190,29 @@ class Verdicts(Base):
         d = self.digest(start())   # an older log has no [adv] lines: no block
         self.assertIsNone(d['adv']); self.assertNotIn('Settings changed', L.render(d))
 
+    def test_ram_saver_from_the_env_lines(self):
+        """RAM saver is a game setting, so no [adv] line names it: its two env lines do (GameActivity). On only when the last of each says so; the host's own default (the shader kind
+        alone, on a phone with little RAM) and its line that names RAM saver as advice are not it"""
+        none = '[nxlaunch] [adv] none: no Advanced row is set and no DM_ line of env.txt or Extra environment'
+        advice = '[dm] [vk] file-backed pools: off by default, 15.2 GiB of RAM (DM_MEM_FILEBACK=1 or the RAM saver turns them on; DM_MEM_FILEBACK_RAM_GB=9)'
+        both = ['DM_MEM_FILEBACK=1', 'DM_MEM_FILEBACK_KINDS=shader,texture']
+        rec = self.root / 'last-exit.txt'; rec.write_text('v=1\nstate=running\nstate=native\nsig=6\n')
+        end = 'libc++abi: terminating due to uncaught exception of type St9bad_alloc: std::bad_alloc'
+        for env, on in ((both, True), ([], False), (both[:1], False), (both[1:], False), (both + ['DM_MEM_FILEBACK=0'], False), (['DM_MEM_FILEBACK=0'] + both, True),
+                        (['DM_MEM_FILEBACK=1', 'DM_MEM_FILEBACK_KINDS=shader'], False), (both + ['DM_MEM_FILEBACK_KINDS=shader'], False), (['DM_MEM_FILEBACK_RAM_GB=16'], False)):
+            with self.subTest(env=env):
+                d = self.digest(start(env) + [none, advice, end], exit_file=rec)
+                t = L.render(d)
+                self.assertIn('-- Settings changed from the defaults (1)\n  RAM saver: on\n--' if on else '-- Settings changed from the defaults: none\n', t)
+                self.assertEqual(t.count('RAM saver: on'), int(on))
+                self.assertEqual(d['error']['id'], 'oom-alloc-saver' if on else 'oom-alloc')
+                self.assertEqual('RAM saver' in d['error']['do'], not on)   # not advised when it is on already
+                self.assertEqual(' ramsaver=on bg=0' in d['error']['fact'], on)
+        self.assertEqual(L.match_error(L.load_errors(), L.end_fact('out_of_memory', None, L.R_LOW_MEMORY, 0, True, True))['id'], 'oom-background')   # its own advice stays
+        # the lines are the launcher's
+        java = (REPO / 'app/src/main/java/dev/peanuts/app/GameActivity.java').read_text()
+        self.assertRegex(java, r'if \(Prefs\.ramSaver\(this, id\)\) \{ env\.add\("' + both[0] + r'"\); env\.add\("' + both[1] + r'"\);')
+
     def test_graphics_section(self):
         g = ['[dm] [vk] mesh draws through compute: 10 draws in 5 batches (2.0 a batch), 3 render passes split for one, 0 not prepared',
              '[dm] [vk] lower vegetation detail: 1 mesh draws omitted',
@@ -434,10 +457,12 @@ class ErrorCatalogue(unittest.TestCase):
             'crash-host-guest': 'crash sig=11 fault=accerr access=read pc=host:libnxhost.so lr=host:libnxhost.so addr=guest ready=pass',
             'crash-host': 'crash sig=11 fault=- access=- pc=system:memcpy lr=host:libnxhost.so addr=null ready=pass',
             'crash-stack': 'crash sig=11 fault=accerr access=write pc=game:main lr=game:main addr=stack ready=pass',
+            'crash-game-trap': 'crash sig=4 fault=trap access=- pc=game:main lr=game:main addr=code:main ready=pass',
             'crash-cpu': 'crash sig=4 fault=- access=- pc=game:main lr=game:main addr=code:main ready=pass',
             'crash-storage': 'crash sig=7 fault=adrerr access=read pc=game:main lr=game:main addr=wild ready=pass',
             'crash-abort': 'crash sig=6 fault=- access=- pc=system:abort lr=system:abort addr=wild ready=pass',
             'crash-game-jump': 'crash sig=11 fault=maperr access=read pc=zero lr=game:main addr=null ready=pass',
+            'crash-game-pointer': 'crash sig=11 fault=accerr access=read pc=wild lr=game:main addr=guest ready=pass',
             'crash-game-null': 'crash sig=11 fault=maperr access=read pc=game:sdk lr=game:main addr=null ready=pass',
             'crash-game-unmapped': 'crash sig=11 fault=maperr access=write pc=game:main lr=game:main addr=guest-unmapped ready=pass',
             'crash-game': 'crash sig=11 fault=accerr access=write pc=game:main lr=game:main addr=code:main ready=warn',
@@ -448,6 +473,9 @@ class ErrorCatalogue(unittest.TestCase):
             'app-crash': 'end kind=java_crash rule=java-crash android=crash status=0 bg=0',
             'hang': 'end kind=hang rule=watchdog android=exit_self status=142 bg=0',
             'oom-background': 'end kind=out_of_memory rule=- android=low_memory status=0 bg=1',
+            'oom-android-saver': 'end kind=out_of_memory rule=lmk-kill android=low_memory status=0 ramsaver=on bg=0',
+            'oom-alloc-saver': 'end kind=out_of_memory rule=scudo-oom android=crash_native status=6 ramsaver=on bg=0',
+            'oom-android-log-saver': 'end kind=out_of_memory rule=lmk-kill android=signaled status=9 ramsaver=on bg=0',
             'oom-android': 'end kind=out_of_memory rule=- android=low_memory status=0 bg=0',
             'oom-alloc': 'end kind=out_of_memory rule=scudo-oom android=crash_native status=6 bg=0',
             'oom-android-log': 'end kind=out_of_memory rule=lmk-kill android=signaled status=9 bg=0',
@@ -468,6 +496,11 @@ class ErrorCatalogue(unittest.TestCase):
             with self.subTest(want=want):
                 self.assertEqual(L.match_error(self.rows, fact)['id'], want)
         self.assertEqual(L.match_error(self.rows, facts['crash-mod'])['player'], "A mod's code (subsdk9) crashed the game.")
+        for want, fact in (('crash-game-trap', 'crash sig=5 fault=trap access=- pc=game:sdk lr=game:sdk addr=code:sdk ready=pass'),      # brk
+                           ('crash-game', 'crash sig=4 fault=nocode access=- pc=game:main lr=game:main addr=code:main ready=pass'),      # a zero word: no CPU runs it
+                           ('crash-mod', 'crash sig=5 fault=trap access=- pc=mod:subsdk9 lr=mod:subsdk9 addr=code:subsdk9 ready=pass'),
+                           ('crash-host', 'crash sig=5 fault=trap access=- pc=host:libnxhost.so lr=host:libnxhost.so addr=lib:libnxhost.so ready=pass')):
+            with self.subTest(fact=fact): self.assertEqual(L.match_error(self.rows, fact)['id'], want)
 
     def test_where(self):
         ctx = {'mods': {'subsdk9'}, 'game': {'nro59'}, 'guest': (0x4000000000, 0x270000000), 'ready': 'pass'}

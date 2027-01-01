@@ -79,6 +79,12 @@ public final class GenericProfile {
         try (InputStream app = c.getAssets().open("profiles/" + any); InputStream in = new FileInputStream(profile)) { return java.util.Arrays.equals(form(app), form(in)); }
     }
 
+    /** Whether the pack has a profile.bin of its own that this app's host reads (one of another app version is made again by the build: PackService) */
+    public static boolean usable(Context c, String titleId, File packDir) throws IOException {
+        File own = new File(packDir, "profile.bin");
+        return own.isFile() && reads(c, titleId, own);
+    }
+
     /** Whether mods, not a .pnk kit, gave the pack its own profile: it names the modules they add, so the app's own cannot stand in for it */
     private static boolean mods(File packDir) { return ModdedBuild.isVariantPack(packDir) || "none".equals(PnkStore.builtWith(packDir)); }
 

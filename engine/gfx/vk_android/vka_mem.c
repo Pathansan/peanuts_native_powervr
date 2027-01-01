@@ -219,6 +219,9 @@ static long sw_mprotect(uintptr_t a, size_t n, int prot) { long r = syscall(__NR
 // Anonymous pages over [a, a + n) of the guest block with the block's flags and name (plat_guestmap.h): they merge with their neighbours. Without MAP_NORESERVE the map had
 // VM_ACCOUNT and no VM_NORESERVE, so every give-back left a mapping of its own for the process's life
 static void *sw_mmap_fixed(uintptr_t a, size_t n) { long r = syscall(__NR_mmap, a, n, PROT_READ | PROT_WRITE, PLAT_GUEST_MAP | MAP_FIXED, -1, 0); if (r == -1 || r != (long)a) { g_sw_fail = 1; return MAP_FAILED; } plat_mem_name_guest((void *)r, n); return (void *)r; }
+// Staging anonymous buffer for atomic mremap into the guest block: uses the same flags and VMA name so the moved mapping merges with its neighbours
+static void *sw_mmap_anon(size_t n) { long r = syscall(__NR_mmap, 0, n, PROT_READ | PROT_WRITE, PLAT_GUEST_MAP, -1, 0); if (r == -1) return MAP_FAILED; plat_mem_name_guest((void *)r, n); return (void *)r; }
+static void *sw_mremap_fixed(void *from, size_t n, uintptr_t to) { long r = syscall(__NR_mremap, from, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, to); if (r == -1 || r != (long)to) { g_sw_fail = 1; return MAP_FAILED; } return (void *)r; }
 static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max);
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -903,7 +906,7 @@ static void unplace(const seg_t *sp) {
 
     swap_begin(s.lo, s.hi);
     prot_readonly(pr, npr);
-    uint8_t *t = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    uint8_t *t = sw_mmap_anon(n);
     if (t != MAP_FAILED)
         for (int k = 0; k < npr; k++) {
             if (pr[k].prot < 0 || !(pr[k].prot & PROT_READ)) continue;
@@ -944,21 +947,26 @@ static void unplace(const seg_t *sp) {
         VRED_ONCE("giving back pool memory %#lx+%#zx: no anonymous pages with its bytes: they are lost", (unsigned long)s.lo, n);
         sw_mmap_fixed(s.lo, n);
     } else {
-        void *dst = sw_mmap_fixed(s.lo, n);
-        if (dst == MAP_FAILED) {
-            VRED_ONCE("giving back pool memory %#lx+%#zx: fixed map failed (errno %d)", (unsigned long)s.lo, n, errno);
-        } else if (nz_cnt) {   // copy only non-zero pages back into fresh anonymous memory
-            if (!nz || nz_cnt == npages) memcpy(dst, t, n);
-            else for (size_t w = 0; w < nbm; w++) {
-                uint64_t bits = nz[w];
-                while (bits) {
-                    int b = __builtin_ctzll(bits); bits &= bits - 1;
-                    size_t off = ((w << 6) + (size_t)b) << 12;
-                    memcpy((uint8_t *)dst + off, t + off, 4096);
+        // Move the staging VMA atomically over s.lo so concurrent guest threads never see a half-copied PROT_READ | PROT_WRITE window (#3985)
+        if (sw_mremap_fixed(t, n, s.lo) == MAP_FAILED) {
+            int me = errno;
+            VRED_ONCE("giving back pool memory %#lx+%#zx: mremap failed (errno %d)", (unsigned long)s.lo, n, me);
+            void *dst = sw_mmap_fixed(s.lo, n);
+            if (dst == MAP_FAILED) {
+                VRED_ONCE("giving back pool memory %#lx+%#zx: fixed map failed (errno %d)", (unsigned long)s.lo, n, errno);
+            } else if (nz_cnt) {   // copy only non-zero pages back into fresh anonymous memory
+                if (!nz || nz_cnt == npages) memcpy(dst, t, n);
+                else for (size_t w = 0; w < nbm; w++) {
+                    uint64_t bits = nz[w];
+                    while (bits) {
+                        int b = __builtin_ctzll(bits); bits &= bits - 1;
+                        size_t off = ((w << 6) + (size_t)b) << 12;
+                        memcpy((uint8_t *)dst + off, t + off, 4096);
+                    }
                 }
             }
+            syscall(__NR_munmap, t, n);
         }
-        munmap(t, n);
     }
     if (s.fd_alias) seg_free(&s, waited, fence);
     if (elsewhere) {

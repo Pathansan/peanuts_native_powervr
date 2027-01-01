@@ -108,6 +108,45 @@ int main(void) {
     assert(backoffs() == b0 + 1);
     poll_step(500, 0, 0); assert(backoffs() == b0 + 1);
     puts("PASS: a lengthened wait returns at the signal and the next poll starts a new run");
+
+    // Zero-timeout WaitForAddress polls (#4001): isolated TryWait stays immediate; a tight 2 ms run backs off in poll_wait_end.
+    static _Atomic uint32_t addr_word = 1;
+    atomic_fetch_add(&poll_clock, 30000);
+    b0 = backoffs();
+    r[0] = (uint64_t)&addr_word; r[1] = 2; r[2] = 1; r[3] = 0; svc_thread(0x34, r); assert(r[0] == R_TIMEOUT);
+    assert(backoffs() == b0);
+    puts("PASS: an isolated zero-timeout WaitForAddress does not back off");
+
+    atomic_fetch_add(&poll_clock, 30000);
+    b0 = backoffs();
+    for (int i = 0; i < 200; i++) {
+        r[0] = (uint64_t)&addr_word; r[1] = 2; r[2] = 1; r[3] = 0; svc_thread(0x34, r); assert(r[0] == R_TIMEOUT);
+        assert(backoffs() == b0);
+        atomic_fetch_add(&poll_clock, 10000);
+    }
+    r[0] = (uint64_t)&addr_word; r[1] = 2; r[2] = 1; r[3] = 0; svc_thread(0x34, r); assert(r[0] == R_TIMEOUT);
+    assert(backoffs() == b0 + 1);
+    puts("PASS: zero-timeout WaitForAddress polls back off at 2 ms, not before");
+
+    b0 = backoffs();
+    r[0] = 0; r[1] = me_handle; svc_thread(0x0C, r); assert(r[0] == 0);
+    r[0] = (uint64_t)&addr_word; r[1] = 2; r[2] = 1; r[3] = 0; svc_thread(0x34, r); assert(r[0] == R_TIMEOUT);
+    assert(backoffs() == b0);
+    puts("PASS: an intervening non-poll SVC resets a zero-timeout poll run");
+
+    atomic_fetch_add(&poll_clock, 30000);
+    b0 = backoffs();
+    for (int i = 0; i < 201; i++) {
+        r[0] = (uint64_t)&addr_word; r[1] = 2; r[2] = 1; r[3] = 0; svc_thread(0x34, r); assert(r[0] == R_TIMEOUT);
+        atomic_fetch_add(&poll_clock, 10000);
+    }
+    assert(backoffs() == b0 + 1);
+    b0 = backoffs();
+    r[0] = (uint64_t)&addr_word; r[1] = 2; r[2] = 2; r[3] = 0; svc_thread(0x34, r); assert(r[0] == R_BAD_STATE);
+    r[0] = (uint64_t)&addr_word; r[1] = 2; r[2] = 1; r[3] = 0; svc_thread(0x34, r); assert(r[0] == R_TIMEOUT);
+    assert(backoffs() == b0);
+    puts("PASS: a non-matching zero-timeout WaitForAddress resets the run");
+
     r[0] = ev_w; svc_thread(0x16, r); r[0] = ev_r; svc_thread(0x16, r);
     return 0;
 }

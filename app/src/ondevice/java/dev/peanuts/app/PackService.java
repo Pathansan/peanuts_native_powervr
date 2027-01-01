@@ -1014,6 +1014,7 @@ public final class PackService extends Service {
                 File dir = log.getParentFile();
                 if (dir != null) dir.mkdirs();
                 Files.write(log.toPath(), new byte[0]);   // a new log for each upgrade; the tool appends to it
+                engine.clearenv();
                 // the build's settings that make its bytes (the zstd level of a rewritten module: the result must be a full build's byte for byte) and its threads
                 PackEngine.setenv("DMSH_VK_ZSTD_LEVEL", "3");   // as the shaders step (step below)
                 PackEngine.setenv("J", String.valueOf(Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors()))));
@@ -1138,6 +1139,7 @@ public final class PackService extends Service {
                         {"DM_NUP_FD", ""}, {"DM_SPLIT_RESUME", ""}, {"PN_HOLD_FILE", ""}, {"TMPDIR", getCacheDir().getPath()}, {"PN_MOD_SHADERS_WORK", new File(getCacheDir(), "mod_shaders").getPath()},
                         {"XLATE", "libdmsh_xlate.so"}, {"SPIRV_VAL", "libSPIRV-Tools-shared.so"}, {"DMSH_VK_ZSTD_LEVEL", "3"}, {"DMSH_VK_XLATE_J", String.valueOf(Math.min(mem.xlate, 4))},
                         {"DMSH_VK_PROCS", String.valueOf(mem.workers)}, {"DMSH_VK_WORKER", w}, {"DMSH_VK_WORKERS", workers}};
+                engine.clearenv();
                 for (String[] kv : env) PackEngine.setenv(kv[0], kv[1]);
                 int ok = 0;
                 for (String md : mods) {
@@ -1430,6 +1432,7 @@ public final class PackService extends Service {
         workers = Math.min(workers, Math.max(1, mem.workers * 2));
         stepLog(j, s + ": " + mem.why);
         if (j.memLevel() > 0 && (s.equals("split") || s.equals("shaders"))) j.stepNote(s, "slower this time, to use less memory");
+        engine.clearenv();   // nothing another job's step or a short tool set (its env.txt lines): only what follows, for each step again
         PackEngine.setenv("DM_GAME", j.titleId());
         PackEngine.setenv("DM_REWRITE_J", "1");
         PackEngine.setenv("NX_PACK_JOBS", String.valueOf(workers));
@@ -1456,13 +1459,14 @@ public final class PackService extends Service {
         // -PnxGenericHost=true ships one libnxhost.so for every title, not libnxhost_<title ID>.so; the worker process
         // (DM_UE_HOST) goes through the same host_preload() that loads the profile, so it needs DM_PROFILE_PATH/DM_PROFILE_SEED too, inherited from this process' env
         PackEngine.setenv("DM_UE_HOST_LIB", BuildConfig.NX_GENERIC_HOST ? "libnxhost.so" : "libnxhost_" + j.titleId() + ".so");
-        // Clear prior queued job's profile vars before populating (a brand-new .pnk-only game before --own-profile has none yet).
+        // Clear prior queued job's profile vars before populating (a brand-new .pnk-only game before --own-profile has none yet, nor has one whose
+        // pack was built by an app version with another profile form: envLines cannot use that profile, and --own-profile writes a new one)
         for (String key : new String[] {"DM_PROFILE_PATH", "DM_PROFILE_SEED", "DM_PROFILE_PAIRS", "DM_PROFILE_PROGRAMS", "DM_PROFILE_MANIFEST"}) {
             PackEngine.setenv(key, "");
         }
         boolean hasPnkOnlyProfile = false;
         if (dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null
-                && !new File(pack, "profile.bin").isFile()) {
+                && !dev.peanuts.build.GenericProfile.usable(this, j.titleId(), pack)) {
             try (java.io.InputStream assetIn = getAssets().open("profiles/" + j.titleId() + ".profile.bin")) {
                 hasPnkOnlyProfile = false;
             } catch (java.io.FileNotFoundException missingAsset) {

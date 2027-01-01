@@ -33,7 +33,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * My reports (Settings › App › Account, BuildConfig.NX_SITE_LINK): the linked user's reports on peanuts-native.dev with their review, case and replies,
+ * My reports (Settings › Help › Account, BuildConfig.NX_SITE_LINK): the linked user's reports on peanuts-native.dev with their review, case and replies,
  * and the retests this app version may answer ("Try again in a game": Fixed or Still broken, kept in a retest box of their own beside the outbox so they survive being offline). The
  * answers of GET /api/v1/me/reports and /me/retests are kept in the site folder (files/site/&lt;uid&gt;.reports.json, .retests.json), asked again when the
  * app opens, when the screen opens and on a pull. Report updates (off by default) is a daily job (own id, any network) that shows one notice when a report
@@ -257,7 +257,7 @@ public final class SiteReports extends JobService {
 
     /** My reports: what the app kept at once, then the site's lists again (pull down, or Refresh) */
     static void show(Activity a, String uid) {
-        if (!SiteLink.linked(a, uid)) { new dev.peanuts.ui.Sheet(a).setMessage("Link this user to peanuts-native.dev first: Settings, App, Account.").setPositiveButton("OK", null).show(); return; }
+        if (!SiteLink.linked(a, uid)) { new dev.peanuts.ui.Sheet(a).setMessage("Link this user to peanuts-native.dev first: Settings, Help, Account.").setPositiveButton("OK", null).show(); return; }
         dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(a);
         boolean[] busy = {false};
         Runnable[] refresh = new Runnable[1];

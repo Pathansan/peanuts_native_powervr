@@ -106,7 +106,8 @@ building tree's: a kit fix built on a 0.2.3 tree that holds nothing new still sa
   (`nso_match.read_patch_table`: its format, row kinds, binding keys and rules), or names something it does not. A new row kind, binding key, rule or table
   format, or a new profile schema, so gets its row with the first app version that reads it before the line's kits are next built and published
   (`kits.py build`, a remote APK's build, `release-kits.sh`); the pull request that adds it is not held to that. Until a line's first release, a new profile
-  schema replaces the line's row, as no app of the line reads the old one. `kits.py merge` refuses rows with and without the column.
+  schema replaces the line's row, as no app of the line reads the old one. A whole release (`--complete`) also
+  fails when a kit's `min_app` is above the release's own version: its app would leave that kit out. `kits.py merge` refuses rows with and without the column.
 - **0.1.x** is not touched: its manifests keep seven columns on the `kits` release, which no 0.2 file reaches ([One release a line](#one-release-a-line)).
 - `release-kits.sh` already refuses a fix whose tree differs from the release's outside `games` and `kits`; with `--allow`, `min_app` is what keeps
   such a kit from an app that cannot read it.
@@ -456,7 +457,8 @@ there: in a zip by its entries, before anything is extracted, in a folder by its
    **Allow downloads** for the newest or **Use 1.0.0**. Nothing is fetched before the yes.
 3. The download fails: **Try again**, **Use a kit file…** or **Cancel**, with the reason. A kit that is on the phone is used instead.
 
-Without a kit the mod is not installed, and nothing is left of the try.
+Without a kit the mod is not installed, and nothing is left of the try. A page that goes away while it asks (closed, or made again by Android) is a
+Cancel. The file picker's result comes to the page that asked, or to the launcher's page made again since; **Add mod**'s page made again starts over.
 
 ### A mod that was added before
 

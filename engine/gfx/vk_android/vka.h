@@ -322,6 +322,7 @@ typedef struct {
     uint8_t srgb;          // stored as UNORM, cleared with an sRGB-encoded colour
     uint8_t bpb, bw, bh;
     uint8_t dec;           // 0 none, 1 BC7 -> RGBA8, 2 BC6H_S -> RGBA16F, 3 BC6H_U -> RGBA16F
+    uint8_t rb;            // the image holds the NVN format's bits in a Vulkan format with red and blue the other way round (vka_rbswap.h)
 } vka_fmt;
 enum {
     VKA_DEC_NONE = 0,

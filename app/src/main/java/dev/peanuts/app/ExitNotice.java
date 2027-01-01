@@ -3,6 +3,7 @@ package dev.peanuts.app;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Why the game's process (":game") ended, in one plain sentence for the launcher's notice (ExitWatch; pure Java: packer/tests/test_android_exitnotice.py runs it on
@@ -80,6 +81,9 @@ final class ExitNotice {
         return d.contains("lmk") || d.contains("low memory") || d.contains("lowmemory") || d.contains("oom");
     }
 
+    /** What a crashed game left as text (crash_text.h): its words, for example "Ran out of memory", are no line of the host's */
+    private static final Pattern CRASH_TEXT = Pattern.compile("(?m)^\\[dm\\] crash text: .*$");
+
     /**
      * The sentence for a run's end, or null when there is nothing to tell (the player stopped it, swiped it away, the app was updated, the game ended by itself).
      * reason / status / desc: the process's ApplicationExitInfo (reason NONE without one); background: Android's importance for it was below visible; logTail: the
@@ -87,7 +91,7 @@ final class ExitNotice {
      */
     static String cause(Map<String, String> rec, int reason, int status, String desc, boolean background, String logTail) {
         if (!pending(rec)) return null;
-        String st = rec.get("state"), log = logTail == null ? "" : logTail;
+        String st = rec.get("state"), log = logTail == null ? "" : CRASH_TEXT.matcher(logTail).replaceAll("");
         boolean gpu = log.contains("GPU hang") || log.contains("VK_ERROR_DEVICE_LOST") || log.contains("device lost");
         boolean crashLine = log.contains("CRASH sig="), fatal = log.contains("FATAL ");
         boolean oomLine = log.toLowerCase(Locale.ROOT).contains("out of memory");

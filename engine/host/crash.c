@@ -1,12 +1,14 @@
 // Crash state: prints the faulting address, pc, lr (converted to module-relative offsets) and the registers; dispatches page fault hooks.
 // Only signal handling itself lives here: diagnostic features (probes / UI messages / sampling) are in diag.c, and this file does not depend on them (the graphics unit tests link only this file).
 #include "dm.h"
+#include "crash_insn.h"
 #include <signal.h>
 #include <dlfcn.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <stdatomic.h>
 #include <time.h>
+#include "crash_text.h"
 
 static _Atomic uint64_t g_watch_last_ns;
 static _Atomic uint64_t g_watch_count;
@@ -159,6 +161,17 @@ static struct sigaction crash_prev[NSIG];   // the handlers before ours (crash_i
 #include <sys/auxv.h>
 int dm_host_has_pac(void) { static int v = -1; if (v < 0) v = (getauxval(AT_HWCAP) & (1ul << 30)) != 0; return v; }   // HWCAP_PACA
 
+// The game's memory, for the texts in the crash report (crash_text.h)
+__attribute__((weak)) int dm_guest_as_contains(uintptr_t a);   // hle_svc.c (a unit that links this file without it has no guest block)
+static int crash_in_module(uint64_t a) { return module_of((void *)a) != NULL; }
+static int crash_in_block(uint64_t a) { return dm_guest_as_contains && dm_guest_as_contains((uintptr_t)a); }
+static void crash_texts(ucontext_t *uc) {
+    char t[8]; if (!g_thread_line || !g_thread_line(t, sizeof t)) return;   // only a guest thread's registers and stack are the game's
+    static const crash_text_mem mem = {plat_mem_read, crash_in_module, crash_in_block};
+    uint64_t x[29]; for (int i = 0; i < 29; i++) x[i] = PLAT_UC_X(uc, i);
+    crash_text_print(stderr, &mem, x, PLAT_UC_PC(uc), PLAT_UC_FP(uc), PLAT_UC_SP(uc));
+}
+
 // What the faulting address was, for SIGSEGV / SIGBUS: the kernel's code (unmapped or no permission), whether the access was a write, and the mappings of
 // /proc/self/maps around it. A write into a page that a fault hook should have released (the dirty tracker's write protection, a pool swap's read-only window) and
 // one into a range something unmapped look the same in pc and the registers; this tells them apart (a crash in Kirby's LZ4 decoder into a memory pool, 2026-11-13)
@@ -254,6 +267,10 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     fprintf(stderr, "[dm] CRASH sig=%d", sig);
     off("addr", (uint64_t)si->si_addr); off("pc", PLAT_UC_PC(uc)); off("lr", PLAT_UC_LR(uc));
     fprintf(stderr, " sp=%#llx\n", (unsigned long long)PLAT_UC_SP(uc));
+    if (sig == SIGILL || sig == SIGTRAP) {   // the word at pc: a trap in the game's own code is not an instruction this CPU lacks
+        uint64_t pc = PLAT_UC_PC(uc); uint32_t w, before;
+        if (!plat_mem_read(pc, &w, sizeof w)) crash_insn_print(stderr, w, plat_mem_read(pc - 4, &before, sizeof before) ? 0 : before, pc == PLAT_UC_LR(uc));
+    }
     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, (unsigned long long)PLAT_UC_X(uc, i), i % 6 == 5 ? "\n" : " ");
     fprintf(stderr, "\n");
     crash_fault_where(sig, si, (sig == SIGSEGV || sig == SIGBUS) ? (int)((PLAT_UC_ESR(uc) >> 6) & 1) : 0);
@@ -269,6 +286,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         for (int k = 0; k < 6; k++) off("", w[k]);
         fputc('\n', stderr);
     }
+    crash_texts(uc);   // the same as text, where there is some
     dm_backtrace(PLAT_UC_FP(uc));
     // Both read the stack through the kernel, a word at a time: a stack overflow's sp lies at the end of its mapping, and a fault here would end the report before the thread dump
     // Stack scan: when the frame chain is broken (a return address was overwritten, pc = lr lands on garbage) the backtrace prints nothing; scan 512 words up from sp and list everything that resolves to a module / host symbol (nearest callers first)

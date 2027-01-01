@@ -1,8 +1,8 @@
-"""The peanuts-native.dev device link and reports (BuildConfig.NX_SITE_LINK, off unless -PnxSiteLink=true).
+"""The peanuts-native.dev device link and reports (BuildConfig.NX_SITE_LINK, on in a release, off in any other build unless -PnxSiteLink=true).
 
 The pure half runs on the JVM (app/src/jvmtest/java/dev/peanuts/app/SiteJvmTest.java: the signed text and its header against a real EC P-256
 signature, the request target, the site's answers mapped to what the sender does, the device profile hash and RAM class, the report JSON, the log's
-privacy pass, the outbox's atomic write, claim and cap of three, My reports' badges, change detection and retest eligibility); skipped without a JDK. The source checks hold the switch off by default, keep the sender
+privacy pass, the outbox's atomic write, claim and cap of three, My reports' badges, change detection and retest eligibility); skipped without a JDK. The source checks hold the switch on in a release only, keep the sender
 unexported and the link's files out of backups, and make every entry point ask SiteSend.can first."""
 import shutil
 import subprocess
@@ -32,15 +32,22 @@ class SiteJvm(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_off_by_default(self):
+    def test_on_in_a_release_only(self):
         g = read(REPO / 'app/build.gradle')
-        self.assertIn("def nxSiteLink = providers.gradleProperty('nxSiteLink').getOrElse('false').toBoolean()", g)
+        self.assertIn("def nxSiteLink = providers.gradleProperty('nxSiteLink').getOrElse(nxRelease ? 'true' : 'false').toBoolean()", g)
+        self.assertLess(g.index('def nxRelease ='), g.index('def nxSiteLink ='))
         self.assertIn("buildConfigField 'boolean', 'NX_SITE_LINK', \"$nxSiteLink\"", g)
         self.assertIn('static boolean on() { return BuildConfig.NX_SITE_LINK; }', read(APP / 'SiteLink.java'))
         self.assertIn('if (!on() || !user(uid) ||', read(APP / 'SiteLink.java'), 'linked() is false when the build has no site link')
         self.assertIn('ks.containsAlias(alias(uid))', read(APP / 'SiteLink.java'), 'a token without its key is no link')
         self.assertIn('if (!SiteLink.on()) return;', read(APP / 'SiteUpload.java'))
         self.assertIn('if (SiteLink.on()) {', read(APP / 'MainActivity.java'))
+
+    def test_account_is_in_help(self):
+        s = read(REPO / 'app/src/main/java/dev/peanuts/ui/SettingsSections.java')
+        self.assertIn('new Group("Account", r("peanuts-native.dev", "user")', s[s.index('new Section("help"'):s.index('new Section("developer"')])
+        for f in ('SiteLink', 'SiteUpload', 'SiteReports'):
+            self.assertNotIn('App, Account', read(APP / f'{f}.java'), 'the notices name the place')
 
     def test_pure(self):
         for s in SRC[:2]:

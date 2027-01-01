@@ -108,6 +108,8 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_csalias
 # cube views' layers, NVN cubes as Vulkan faces
 	$(B)/t_android_cubeview
+# RGB5A1 on a device without A1B5G5R5
+	$(B)/t_android_rbswap
 # depth feedback loop keep-pass without fb_loop
 	$(B)/t_android_dloop
 # shader memory writes across game barriers (DM_VK_BAR_WRITES)
@@ -713,6 +715,10 @@ $(B)/t_android_csalias: t_android_csalias.c $(VKA)/vka_csalias.h | $(B)
 run: $(B)/t_android_cubeview
 $(B)/t_android_cubeview: t_android_cubeview.c $(VKA)/vka_cubeview.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_cubeview.c
+# RGB5A1 read through A1R5G5B5 with red and blue exchanged (vka_rbswap.h; vka_tex_fmt.c fmt_of_slow, vka_tex_desc.c view_of, vka_exec.c clears)
+run: $(B)/t_android_rbswap
+$(B)/t_android_rbswap: t_android_rbswap.c $(VKA)/vka_rbswap.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_rbswap.c
 # depth feedback loop keep-pass without fb_loop, and depth feedback splits (vka_dloop.h; vka_draw.c draw_body)
 run: $(B)/t_android_dloop
 $(B)/t_android_dloop: t_android_dloop.c $(VKA)/vka_dloop.h | $(B)

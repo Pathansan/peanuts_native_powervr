@@ -19,7 +19,7 @@
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("  FAIL "); } else printf("  ok   "); printf(__VA_ARGS__); printf("\n"); fflush(stdout); } while (0)
 
-static const uint64_t TID = 0x0100CCCC0000C000ull, TID_LZ4 = 0x0100CCCC0000D000ull, TID_SLACK = 0x0100CCCC0000E000ull, TID_STUB = 0x0100CCCC0000F000ull, TID_DEEP = 0x0100CCCC00010000ull;   // TID_STUB, TID_DEEP
+static const uint64_t TID = 0x0100CCCC0000C000ull, TID_LZ4 = 0x0100CCCC0000D000ull, TID_SLACK = 0x0100CCCC0000E000ull, TID_STUB = 0x0100CCCC0000F000ull, TID_DEEP = 0x0100CCCC00010000ull, TID_MANY = 0x0100CCCC00011000ull;   // TID_STUB, TID_DEEP
 static char dir[500];
 
 static uint8_t *slurp(const char *p, size_t *n) {
@@ -103,7 +103,7 @@ static int read_all(NxNode *d) {
 }
 
 int main(void) {
-    const char *td = getenv("TMPDIR"); char keys[600], p[700]; FxKeys k; FxGame g, gl, gs, gd; FxAddon a;
+    const char *td = getenv("TMPDIR"); char keys[600], p[700]; FxKeys k; FxGame g, gl, gs, gd, gm; FxAddon a;
     snprintf(dir, sizeof dir, "%s/verify_test-XXXXXX", td && *td ? td : "/tmp");
     if (!mkdtemp(dir)) { perror(dir); return 2; }
     snprintf(keys, sizeof keys, "%s/prod.keys", dir); fx_keys_make(&k, keys);
@@ -111,6 +111,8 @@ int main(void) {
     fx_game(&k, dir, "plain", TID, 0, 0, &g); fx_game(&k, dir, "lz4", TID_LZ4, 1, 0, &gl); fx_addon(&k, dir, "dlc", TID, 1, 0, 3, &a);
     fx_ivfc_slack = 3; fx_game(&k, dir, "slack", TID_SLACK, 1, 0, &gs); fx_ivfc_slack = 0;   // hash levels sized for the decompressed data (Echoes of Wisdom)
     fx_ivfc_slack = 3; fx_ivfc_order = 6; fx_game(&k, dir, "deep", TID_DEEP, 0, 0, &gd); fx_ivfc_slack = fx_ivfc_order = 0;   // the slack two levels deep (Hollow Knight: Silksong's base RomFS)
+
+    fx_many = 2046 * 682; fx_game(&k, dir, "many", TID_MANY, 1, 0, &gm); fx_many = 0;   // more entry sets than the compression table's root can name (The Witcher 3, Hong Kong)
 
     // ---- good dumps
     { const char *in[] = { g.base, g.upd, a.path }; good("a plain base, its update and an add-on", in, 3, TID); }
@@ -122,6 +124,13 @@ int main(void) {
       uint64_t used = ((s5 + (1ull << o5) - 1) >> o5) * 32; unlocate(&l);
       CHECK(s4 >= used + 2 * 512, "the slack fixture's level 5 has whole unused blocks (%llu bytes, %llu used)", (unsigned long long)s4, (unsigned long long)used); }
     { const char *in[] = { gs.base, gs.upd }; good("an LZ4 base and update with hash levels longer than their data needs", in, 2, TID_SLACK); }
+    // compression tables with an L2 node, the base's and the update's. Before this the import stopped with "compression entries (not supported)"
+    { Loc l; uint32_t n; locate(gm.base, &l); memcpy(&n, l.n.hdr + 0x400 + 0x200 * 1 + 0x178 + 0x18, 4);
+      CHECK(n > 2046 * 682, "the many fixture's base has more entries than a root names sets for (%u)", n);
+      uint8_t *b = malloc(gm.bimg.n); if (!b) abort();
+      int rc = nx_sec_read(&l.n, 1, l.n.sec[1].data_off, b, gm.bimg.n);
+      CHECK(!rc && !memcmp(b, gm.bimg.p, gm.bimg.n), "its RomFS reads as it was written (%zu bytes)%s%s", gm.bimg.n, rc ? ": " : "", rc ? nximport_last_error() : ""); free(b); unlocate(&l); }
+    { const char *in[] = { gm.base, gm.upd }; good("an LZ4 base and update whose compression tables have L2 nodes", in, 2, TID_MANY); }
     // a plain base whose level 5 has so many unused blocks that a whole block of level 4 holds only their (zero) hashes, with a zero hash for it in level 3:
     // what each level must hold is worked out from the data up. Before this the import called a good Hollow Knight: Silksong base damaged at level 4
     { Loc l; locate(gd.base, &l); const uint8_t *r = l.n.hdr + 0x400 + 0x200 * 1 + 8 + 0x10; uint64_t s3, s5; uint32_t o3, o4, o5;

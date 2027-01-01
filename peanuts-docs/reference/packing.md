@@ -135,6 +135,14 @@
 - **Fix:** `nx_nca_set_base` accepts the empty subsection table only when the relocation table starts at zero and all relocations refer to the base. Reads still go through the base section and its hash checks.
 - **Found on:** New Super Mario Bros. U Deluxe 1.0.2 (v131072), during import on Linux.
 
+### A game with a very large compression table stops the import: "compression entries (not supported)"
+
+- **Symptom:** the import of a compressed dump stops with `section 1: 2216718 compression entries (not supported)`; an NSZ is unpacked first.
+- **Cause:** a compressed section's table is a bucket tree. Its root node names up to 2,046 entry sets of 682 entries (1.39 million entries); a larger table has L2 nodes between the root and the sets, and `comp_load` (`engine/peanuts/import/nx_nca.c`) refused those.
+- **Fix:** the number of L2 nodes follows from the number of sets (Atmosphère's `BucketTree::GetNodeL2Count`), the root's count is checked against it, and the sets are read from after those nodes. A table the root can name whole is read as before.
+- **Check:** `verify_test` imports a base and an update of more than 1.39 million entries each and compares the base's RomFS with what was written.
+- **Found on:** The Witcher 3: Wild Hunt, Hong Kong / Asia (`010019C00E9CC000`, 4.04d): 3,251 sets, one L2 node.
+
 ### A file whose meta NCA does not read as an NCA stops the import with Tap Retry (Android)
 
 - **Symptom:** Build stops at once at "Reading the game files", every time: the build log has `import: the importer returned -1: <id>.cnmt.nca: not an NCA (wrong header key?)` and the card says only `The import stopped. Tap Retry. …`. The base file's `base:` line has no `holds …` (the library's probe failed the same way, logcat `probe <file>: <id>.cnmt.nca: not an NCA (wrong header key?)`), while the update file's `update:` line has `holds update <id> v<n>`: the probe read the update's meta NCA with the same keys. New keys change nothing.
@@ -402,6 +410,15 @@
 - **Fix:** Prepare scans the NUP or folder for the same add-on roots the packer uses. It rescans older completed splits when resuming those unfinished jobs. Direct NSP/XCI splits and finished packs stay usable. The app still checks the split against the profile.
 - **Found on:** [Final Fantasy X/X-2 HD Remaster](../../games/0100BC300CB48000/README.md#found-on-this-game).
 
+### A build takes the captured shaders of the game built before it: "not the ones this app knows" (Android)
+
+- **Symptom:** a game that is not changed and was built before stops at "Finding the shaders" with `The shaders in your game files are not the ones this app knows`, or at another error of the full scan. `split.log` has `targeted split: not taken, the targeted scan made a shader_map.tsv that differs from the profile's`, and its `shaders:` line counts a few more than the profile has. A game that compiles its shaders at run time was built or checked shortly before.
+- **Cause:** the packer's process outlives a job, and `PackEngine.setenv` only ever added variables. A game with GLSLC shaders gets `DM_GLSLC_CAPTURE=<its captures>` in its `ondevice/env.txt` (`RuntimeShaders.rerun`). `PackService.step` sets every line of that file, and no later step took it back. The next game's split read the first game's captures as its own shaders: 43 more in one build (20 vertex, 23 pixel, as many as The Binding of Isaac has), 28 in another (8 and 20, as ASTLIBRA's captures on a phone). Its tables could then never be the profile's, so the targeted split and the Oodle decoder's output were refused too. Any other line of an `env.txt` stayed the same way, and so did `DM_NVN_SHDUMP_DIR` and the variables of the shader upgrade and the mods' shaders.
+- **Fix:** general. `PackEngine.clearenv` runs before the first variable of each step, shader upgrade and mod shader run. It takes back everything set for the tools before (`ToolEnv`), so each tool gets what it would get in a new process. Python starts before that, because the copy of the environment it takes at its start stays for every run.
+- **Builds that already failed:** Retry is enough after the update. The failed split's tables and results are deleted or belong to other settings, and the note that refuses the Oodle decoder (`ooz.refused`) names the app's commit. In an app without the fix, Retry should work once the packer's process is gone (Force stop, or a restart of the phone), as long as no game with captures is built or checked before it.
+- **Check:** `tests/test_tool_env.py` (two jobs through `PackEngine` and `PackService.step`'s own lines), `packer/tests/test_android_packrunner.py` (a variable that is gone for a run is gone for the processes it starts). Not run on a phone.
+- **Found on:** [Borderlands 3](../../games/01009970122E4000/README.md) (#3928) and [Ghost Trick: Phantom Detective](../../games/010029B018432000/README.md) (#3927); applies to every game prepared on the phone.
+
 ### The shader split prints nothing for minutes, then scans every file
 
 - **Symptom:** the PC packer's window stays at "Splitting the shaders out of the dump (a few minutes)" with no new line after `shaders: splitting the shaders out of …` for a long time (a Windows PC with Mario Kart World 1.8.0 as update 917504). Then the log says `targeted split: not taken, the targeted scan made a shader_map.tsv that differs from the profile's: every file is scanned`, and the full scan reads all 206,326 RomFS files.
@@ -620,6 +637,14 @@
 - **Fix:** a `nsp:` RomFS is read through the importer's direct reader (`NspDirect.readRomfsFileOrFail`, over the reader `RomfsCheck` uses). The importer reads only with the player's keys, which the app's process may not have loaded yet (a fresh start whose library came from its cache), so `ModsSection` loads them first (`ImporterPort.ensureKeys`) and the install (or a mod's Convert, or What's new's Update, which read the same files) stops when they do not load. Only the importer's own whole `<spec>: <path> not found` for that file is a file the game does not have (`null`, as before); any other failed read stops the install with the importer's reason, since a port takes `null` as a file to leave unedited and would install without its edits. That read gives at most 16 MB (`nximport_jni.c`), so a file that large is refused with its name and what to do (turn off "Load NSP / XCI directly", build the game again) rather than edited cut short. Check: `tests/test_nsp_direct_java.py` (a direct game's file through the reader, a missing file, one the read may have cut short, a failed read, keys that do not load, and, through a stand-in for the importer, its "not found" against any other failure); on dev the check stops with the player's message.
 - **Found on:** [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md#found-on-this-game): CTGP Deluxe on 4.0.1 with its DLC, from a microSD card, on 0.1.10 (issue #1552, AYN Thor). Applies to every game with a mod port.
 
+### Adding a mod never ends once it asked for its mod kit, and no other mod can be added (Android)
+
+- **Symptom:** a mod that needs its mod kit (CTGP Deluxe on Mario Kart 8 Deluxe) is opened with **Add mod** from another app. After **Use a kit file…** and a picked file, the page stays at "Adding to <game>" for good. Every later mod answers "Another mod is being installed. Add this one when it is done.", and the game's mods cannot be switched, changed or deleted until the app is closed. The same happens when Android closes or makes the page again (dark mode, the font size, the language) while the question is open, from the game's Mods & Cheats too.
+- **Cause:** the install's thread waits in `ModKitGet` for the player's answer. The picker was opened from `ModShareActivity`, which had no `onActivityResult`, so its result went nowhere. A destroyed page's dialogs are taken away by Android (`WindowManagerGlobal.closeAll`) without their dismiss listener, so nothing answered for a question that went with its page.
+- **Fix:** general. `ModShareActivity` hands a picker's result to `LibrarySettings.result`, as the launcher does. `ModKitGet` watches the page that asks (its own `ActivityLifecycleCallbacks`): when it is destroyed under the question, that is a Cancel. Under the file picker the launcher's page made again still gets the file, so there only a page that is closed is a Cancel; **Add mod**'s page starts over when it is made again. An answer that was given before counts.
+- **Check:** `tests/test_mod_share.py` (`KitQuestion`): the real page, question, picker's end and install on the JVM, with stand-ins for Android. Not run on a device. Open: a `.pnk` file picked there that is then refused still leaves the install waiting (`KitFile` tells only of a kit it took).
+- **Found on:** reading the code; no player's report. Applies to every mod with a mod kit.
+
 ## In-app updates (Android)
 
 ### The app says up to date though a newer release is on git.eden-emu.dev
@@ -704,6 +729,14 @@
 - **Check:** on an emulator with the fake pack engine, Stop 1 to 3 s into a build: before, the two errors, `running` and the restart that built again; after, the queue `stopped`, the history "stopped, cancelled", and nothing builds after a restart. Pause and Resume and a build that ends ready write both files. `BuildQueueJvmTest`/`BuildHistoryJvmTest` `interrupted()`, `tests/test_build_queue.py` `test_written_after_a_stop`. Not run on a device.
 - **Found on:** the 0.1.11 test build on an AYN Thor (Tomodachi Life, Stop and Pause in the shader step); the same code is in 0.1.10. Applies to every game.
 
+### A cancelled build with mods runs on in the packer, or is not cancelled at all (Android)
+
+- **Symptom:** after **Cancel** in the notification of a build with mods, or **Stop** on its card, the app says "Build cancelled.", but the packer goes on with the job and its own notification goes on counting. The next build of any game waits with "Waiting for <game> to finish building" until the cancelled job has run to its end. A Cancel while the card says "Getting the build kit" does nothing when the kit is on the phone, and the build goes on; when the kit has to be downloaded, the build ends with "Building <game> needs its build kit (...) once. It could not be downloaded, so nothing was started.".
+- **Cause:** `ModBuildService`'s Cancel ended the launcher's side only. A normal build's Stop also sends the packer its pause (`BuildService.pausePacker`), a build with mods sent none, so the job in the `:pack` process ran to its end. And the Cancel reached the build through its `Prepare` alone, which is made after `Kits.fetch`: before that nothing read the flag, and the interrupt ended one of the kit's requests, which counts as a failed download.
+- **Fix:** `Prepare.runModded`, once it has started the packer on its job, sends the packer's pause when it is cancelled (`Prepare.pausePacker`), not while the packer runs another job, and waits up to 30 s until the packer has stopped. Without the wait, the same mods built again at once took that pause for their own ("You paused the build."), since the packer drops a start that comes while it stops. `ModBuildService.run` reads the Cancel when the kit's fetch fails and before it starts `Prepare`. The job is kept as paused, and the next build with the same mods goes on with it.
+- **Check:** `tests/test_mod_build_cancel.py` runs the app's own `ModBuildService`, `Prepare`, `Kits` and `Job` on the JVM with a stand-in packer: a Cancel in the packer's job, in the kit's check and in its download; the same and other mods built after it; another game's job, which goes on; a finished build. Not run on a device.
+- **Found on:** reading the code of 0.2.3. Applies to every game built with code mods.
+
 ### A finished build ends as failed because the list of companions could not be loaded (Android)
 
 - **Symptom:** a game's build ends with "Installing the dual-screen companion stopped. <game> is ready to play without it. Tap Retry to try the companion again.", and the build log with `[end] failed (other)` and `java.net.UnknownHostException: Unable to resolve host "api.github.com"`, although the pack is done and the companion is installed from an earlier build. A batch of builds that runs on without internet ends every game that has a companion this way (GitHub issue #2812).
@@ -782,3 +815,11 @@
 - **Fix:** `FrontendLaunch.ready` now accepts a pack when `Pack.playableLibrary(packDir, id)` is non-null (short-circuiting after `Pack.libraryProblem`, keeping modded variant packs strict as in `#514` and `guestVulkan` packs strict via `Pack.playableLibrary`), so frontends start the game directly with the `"frontend"` extra as Play on Home does.
 - **Check:** `packer/tests/test_android_frontend.py` (`FrontendPlayableShaders`), `tests/test_frontend_folder.py`, `tests/test_mod_play_gate.py`, `tests/test_swap_screens.py`, `packer/tests/test_android_adbcontrol.py`. Not run on a device.
 - **Found on:** Bayonetta 3 (`01004A4010FEA000`) launched from Cocoon 3.13 on Peanuts Native 0.2.0 with a pack built on 0.1.11 (GitHub issue #2695). Applies to every game launched from a frontend or home-screen shortcut.
+
+### A game only a .pnk kit adds could not be built again after an app update (Android)
+
+- **Symptom:** (Android) building an already built game again stops within seconds at "Converting the game's code" with "This app version is missing a file it needs for this game. Install the app again, then tap Retry." The build log ends with `No generic host profile at assets/profiles/<title ID>.profile.bin`. Retry and installing the app again do not help.
+- **Cause:** the app update changed the host profile's form (`profile_rt.h`, its schema). A game the APK has no profile of plays with the pack's own `profile.bin`, which the pack step writes from the kit's `game.tsv` (`--own-profile`). `PackService` started without a profile only when the pack had none. With one in the old form it asked `GenericProfile.envLines`, which cannot use it either and looks for the APK's, so the build ended before the step that would have made the new one.
+- **Fix:** `PackService` takes a profile in another form as none (`GenericProfile.usable`), so the build goes on and writes the new one.
+- **Check:** `tests/test_generic_profile_install.py`, `tests/test_pnk_importer.py`. On an AYN Thor both games below failed this way and built with the fix.
+- **Found on:** XCOM 2 (`0100D0B00FB74001`) and War of the Chosen (`0100D0B00FB74002`), from local kits. Applies to every game that only a .pnk kit adds.

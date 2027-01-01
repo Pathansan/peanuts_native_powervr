@@ -38,7 +38,7 @@ The game's page can say "These game files are not in your game folders, so the a
 
 This app version has no profile for the game, so it cannot build or play it. Its page says why, most often "This app version does not include …. Install an app version that includes it." Nothing in your files changes that.
 
-1. Settings › **About** › **Games** lists every game this version includes.
+1. Settings › **About** › **Games** lists every game with a build kit. **Check now** there gets the newest list.
 2. Look for a newer app version: Settings › App › **Check for updates** ([Updates](../faq/updates.md)).
 3. Some games come with the releases' build kits, without an app update, while build kit downloads are allowed ([Building games](../faq/building.md)). Such a game shows from the next start of the app.
 4. If no version includes the game: requests for new games are not taken as issues. The README's [Supported games](../../../README.md#supported-games) lists what the app builds.

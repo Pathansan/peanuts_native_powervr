@@ -47,6 +47,24 @@ static uint64_t *g_alias_exposed;   // one bit per host page ever opened; protec
 static uint8_t *g_stack; static size_t g_stack_cap;
 // The address lies in the guest address block (every guest thread stack is here: the game's own heap or the stack region); the big-stack entry (hle_bigstack.c) uses it to decide whether to switch stacks
 int dm_guest_as_contains(uintptr_t a) { uintptr_t b = (uintptr_t)g_as; return g_as && a >= b && a - b < g_reserve; }
+// Main guest thread's host stack range (recorded once in main.c guest_main via plat_thread_stack, the same range svcQueryMemory reports as state 0xB):
+// companions (read-only through rt_mem_allowed) may read guest objects allocated on nnMain's stack.
+static _Atomic uintptr_t g_main_stack_lo, g_main_stack_hi;
+void dm_guest_main_stack_record(void) {
+    uint64_t top = 0, ssz = 0;
+    plat_thread_stack(&top, &ssz);
+    if (ssz && top >= ssz) {
+        atomic_store_explicit(&g_main_stack_hi, (uintptr_t)top, memory_order_relaxed);
+        atomic_store_explicit(&g_main_stack_lo, (uintptr_t)(top - ssz), memory_order_release);
+    }
+}
+int dm_guest_main_stack_contains(uintptr_t addr, size_t len) {
+    if (!len || addr + (len - 1) < addr) return 0;
+    uintptr_t lo = atomic_load_explicit(&g_main_stack_lo, memory_order_acquire);
+    if (!lo) return 0;
+    uintptr_t hi = atomic_load_explicit(&g_main_stack_hi, memory_order_relaxed);
+    return addr >= lo && addr + (len - 1) < hi;
+}
 
 // Guest RAM the graphics layer may back with GPU memory (engine/gfx/vk_android, placed Vulkan memory at the guest addresses): the regions whose pages are opened and given back here,
 // each page range before it is opened, and the give-back (1 = done there). No-ops on the Apple builds

@@ -122,6 +122,17 @@ public class Check {
         List<String> other = GenericProfile.envLines(c, "other");
         assert other.get(2).equals("DM_PROFILE_PAIRS=") && other.get(4).equals("DM_PROFILE_MANIFEST=") : other;
 
+        // a pack's own profile.bin counts only in the form this app's host reads: none, or one another app version wrote, is made again by the build
+        Path kitPack = Files.createDirectories(Path.of("kit-pack"));
+        byte[] was = c.profile;
+        c.profile = new byte[] {'R', 'P', 'N', 'P', 2, 0, 0, 0, 9};
+        assert !GenericProfile.usable(c, "kitgame", kitPack.toFile());
+        Files.write(kitPack.resolve("profile.bin"), new byte[] {'R', 'P', 'N', 'P', 1, 0, 0, 0, 9});
+        assert !GenericProfile.usable(c, "kitgame", kitPack.toFile());
+        Files.write(kitPack.resolve("profile.bin"), new byte[] {'R', 'P', 'N', 'P', 2, 0, 0, 0, 5});
+        assert GenericProfile.usable(c, "kitgame", kitPack.toFile());
+        c.profile = was;
+
         c.pm.lastUpdateTime++;
         c.profile[0] = 3;
         c.seed = null;

@@ -26,6 +26,7 @@ static int tb_of(int id, tb_t *t) {
     if (!vka_tex_id_buffer(id, &t->addr, &t->elems, &t->format) || !t->elems) return 0;
     if (!vka_fmt_of(t->format, &t->f)) return 0;   // (logged by vka_fmt_of)
     if (t->f.bw != 1 || t->f.bh != 1 || t->f.kind >= 3 || !t->f.bpb) { VRED_ONCE("buffer texture of NVN format %#x: not a plain colour format, not bound", t->format); return 0; }
+    if (t->f.rb) { VRED_ONCE("buffer texture of NVN format %#x: a texel buffer cannot exchange red and blue (vka_rbswap.h), not bound", t->format); return 0; }
     t->id = id; t->bytes = (uint64_t)t->elems * t->f.bpb;
     return 1;
 }

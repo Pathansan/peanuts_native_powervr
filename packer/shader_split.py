@@ -195,7 +195,7 @@ def shader_sig(ctl, code):
 
 def package_record(ctl, code):
     """A shader's record in the package: 'BTCDBTCD', +0x28 control length, +0x2c code length, padded to 0x38, then the code area and the control section"""
-    rec = bytearray(b'BTCDBTCD' + bytes(0x30)); struct.pack_into('<2I', rec, 0x28, len(ctl), len(code)); rec += code + ctl
+    rec = bytearray(b'BTCDBTCD' + bytes(0x30)); struct.pack_into('<2I', rec, 0x28, len(ctl), len(code)); rec += code; rec += ctl   # one after the other: both may be views (ue_shaders)
     return rec
 
 EMPTY_RECORD = b'BTCDBTCD' + bytes(0x30)   # a shader whose code the package does not keep (DM_SPLIT_SELECTED): no code area, no control section; it keeps the map's numbering
@@ -245,6 +245,17 @@ class Shaders:
         for x in items: self.append(x)
     def __iadd__(self, items): self.extend(items); return self
     def __len__(self): return len(self.seen)
+
+class LastShaders(Shaders):
+    """Shaders whose last copy of a key counts, unchecked (main's and the host's saved shaders). A control section and a code area that come as views (ue_shaders: views of a mapped
+    archive) are kept as those views; what is computed from their bytes is computed from a copy that goes at once"""
+    def __init__(self, items=()): super().__init__(); self.extend(items)
+    def append(self, item):
+        where, st, ctl, code = item
+        c, k = bytes(ctl), bytes(code)
+        key = skey(c, k); self.seen.append((where, st, key))
+        v = entry(where, st, c, k, key)
+        self.uniq[key] = (where, st, ctl, code, v[4]) if isinstance(ctl, memoryview) and v[4][2] else v   # v[4][2]: kept whole (KEEP)
 
 def check(where, st, ctl, code):
     """control section and code area consistent; returns the reason if not"""
@@ -1517,7 +1528,7 @@ def cra_jobs(files, parts=64, nros=()):
         import cra
         idx = None
         for _, body in nros:
-            try: idx = cra.Index(body); break
+            try: idx = cra.index(body); break
             except cra.Error: continue
         if idx is None: red(f'/{r}: a CRA archive, and none of the game\'s {len(nros)} NROs (DM_NRO_DIR {os.environ.get("DM_NRO_DIR")}, else those a boot stub packs into main) holds its file table')
         es = idx.files()
@@ -3686,6 +3697,9 @@ def sarc_members(d, label='SARC'):
     if not names <= doff <= len(d): red(f'{label}: SARC data at {doff:#x}, its {n} entries and the names end at {names:#x}, the archive at {len(d):#x}')
     for i in range(n):
         h, attr, s, e = struct.unpack_from('<IIII', d, hl + 12 + 16 * i)
+        # An empty member may point into trailing alignment padding omitted from the file.
+        if s == e and len(d) - doff < s <= len(d) - doff + 0x100:
+            continue
         if not s <= e <= len(d) - doff: red(f'{label}: SARC member {i} at {s:#x}..{e:#x} of the data lies outside its {len(d) - doff:#x} bytes')
         if attr >> 24:   # up to the name's own NUL: splitting the rest of the archive per member was quadratic (Fire Emblem Fortune's Weave's Layout/Common.arc.zst: 6 minutes)
             o = names + (attr & 0xffffff) * 4; z = d.find(b'\0', o)
@@ -4469,23 +4483,32 @@ def glslc_module(exefs):   # a module of the profile's that defines glslcCompile
         if m != 'main' and os.path.exists(p) and any(s == 'glslcCompile' and defined for s, defined, _ in nso_syms.dynsyms(nso_image(p))): return m
     return None
 
+def ue_archive(path):
+    """A decoded shader code archive for ue_shaders: a read-only map of the file, whose pages the system can drop and read again, and which goes with its last view. Read whole when it is
+    empty (no map can be; uepak.archive names it as damaged) or no file of its own (inside a RomFS image, a .nup or a direct NSP)"""
+    from romfs import mmap
+    with open(path, 'rb') as f: return mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if isinstance(f.raw, io.FileIO) and os.path.getsize(path) else f.read()
+
 def ue_shaders(d, label):
     """An Unreal Engine shader code archive with every shader decoded (Octopath Traveler 0: the two .ushaderbytecode files of its pak, whose shaders are Oodle-compressed; the NSP script decodes them
     on the Mac with the game's own Oodle, uepak.py): each shader is an LSLG record holding one stage's code area and control section (uepak.lslg); the stage is the record's tag (SV vertex,
     SP pixel, SC compute), checked against the archive entry's frequency. The engine combines vertex and pixel shaders per draw, so they are paired as single-stage programs (separable_pairs).
     Unreal Engine 5.6 for the Switch 2 (Orbitals: SF_GLSL_SWITCH2 / SP_GLSL_SWITCH2) keeps NVN2 records with no LSLG in the archives, as 5.4's cooked packages do (uepak.sage_record): the stage is
-    then the record's own (nvn2_stage), checked against the frequency in Unreal Engine 5's numbering, where 1 and 2 are mesh and amplification (task) instead of hull and domain"""
-    a, out = uepak.archive(d), []
+    then the record's own (nvn2_stage), checked against the frequency in Unreal Engine 5's numbering, where 1 and 2 are mesh and amplification (task) instead of hull and domain.
+    A generator: one (where, stage, control section, code area) at a time, the last two as views of d. A list with a copy of every shader beside its archive ended the phone's split for memory
+    (issue #3889, DRAGON QUEST I & II HD-2D Remake: 138,645 shaders in three archives, 69,924 keys)"""
+    a, view = uepak.archive(d), memoryview(d)
+    def lies(at, s, part): at += s.index(part); return view[at:at + len(part)]   # part, bytes of the record s at at in d, as a view
     for i, (off, size, raw, fr) in enumerate(a['shaders']):
         if size != raw: red(f'{label}: shader {i} is still compressed (an archive the NSP script has not decoded)')
-        s = d[a['code'] + off:a['code'] + off + size]
+        at = a['code'] + off; s = d[at:at + size]
         rec = uepak.lslg(s)
         if not rec and not uepak.sage_record(s) and (bare := uepak.nvn_record(s)):   # LSLG's body without its front (uepak.nvn_record): the stage is the code's own
             ctl, code = bare; st = 'cs' if code[:4] == CS_MAGIC else sph_stage(code)
             if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
-            out.append((f'{label}#UE{i}', st, bytes(ctl), bytes(code)))
+            yield f'{label}#UE{i}', st, lies(at, s, ctl), lies(at, s, code)
             continue
         if not rec:
             sage = uepak.sage_record(s)
@@ -4494,14 +4517,13 @@ def ue_shaders(d, label):
             if st not in {0: ('vs',), 1: ('ms',), 2: ('ts',), 3: ('ps',), 4: ('gs',), 5: ('cs',)}.get(fr, ()): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
-            out.append((f'{label}#UE{i}', st, bytes(ctl), bytes(code)))
+            yield f'{label}#UE{i}', st, lies(at, s, ctl), lies(at, s, code)
             continue
         tag, ctl, code = rec; st = UE_TAG.get(tag)
         if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} has tag {tag} but frequency {fr}')
         why = check(label, st, ctl, code)
         if why: red(f'{label}: shader {i} ({st}): {why}')
-        out.append((f'{label}#UE{i}', st, ctl, code))
-    return out
+        yield f'{label}#UE{i}', st, lies(at, s, ctl), lies(at, s, code)
 
 def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     """The translator's layout of an NVN2 task / mesh program (dmsh_xlate job "mesh", Ryujinx StructuredIr/MeshShaderInfo.cs; after azmasm/switch2mac nx2_split.py, MIT):
@@ -4839,8 +4861,8 @@ def uniq_keys(found):
     if isinstance(found, Shaders): return found.uniq
     s = Shaders(); s.extend(found); return s.uniq
 
-def last_entries(found):   # {key: entry} of the last copy of each key, unchecked (main's and the host's saved shaders, as before)
-    return {k: entry(w, s, c, code, k) for w, s, c, code in found for k in [skey(c, code)]}
+def last_entries(found):   # {key: entry} of the last copy of each key, unchecked (the host's saved shaders; main's: split_once)
+    return LastShaders(found).uniq
 
 def nso_image(path):   # an NSO's image (packer/nso.py); nso.Error (a ValueError) on a damaged file
     import nso
@@ -5351,6 +5373,7 @@ def main():
             if isinstance(e, MemoryError) or not ooz_split.fallback(): raise
             why = str(e) if isinstance(e, OozDiffers) else 'the split stopped: ' + (str(e).removeprefix('[RED] ') if isinstance(e, SystemExit) else f'{type(e).__name__}: {e}')[:500]
         if why is None: return save(out, paths)
+        out = None   # before the second split: not two splits' shaders at once, and no map of a decoded archive that ue_ondevice.decode is to replace
         oodle_close()
         ooz_split.off(why, prof, mains)
         save(*split_once())
@@ -5441,6 +5464,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
         # file (below): a saved copy has only the control bytes the host keeps, so a shader a file also holds takes the file's copy
         dumps += nvn_dumps(os.environ.get('DM_NVN_SHDUMP_DIR') or os.path.join(os.path.dirname(os.path.abspath(romfs)), 'nvn_shdump'))
         # Unreal Engine shader code archives decoded on the Mac (uepak.py): <version dir>/ue_shaders, or DM_UE_SHADERS; needed when the RomFS has Unreal paks
+        found = LastShaders(found)   # one entry a key from here on, as they come: an archive's shaders are never all copied out of it (ue_shaders)
         ued = os.environ.get('DM_UE_SHADERS') or os.path.join(os.path.dirname(os.path.abspath(romfs)), 'ue_shaders')
         names = sorted(f for f in os.listdir(ued) if f.endswith('.ushaderbytecode') and not f.startswith('._')) if os.path.isdir(ued) else []   # PEANUTS(upstream-candidate): AppleDouble metadata, not decoded shader archives
         v1_names = []
@@ -5448,6 +5472,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
             v1 = uepak.v1_archives(romfs, mains=[mainnso])
             for nm, b in v1: found += ue_shaders(b, f'/ue_shaders/{nm}')
             names = v1_names = [nm for nm, _ in v1]
+            v1 = b = None   # the decoded bytes stay only where an entry is a view of them
         if not names:
             # PEANUTS: test for the archive itself. IoStore can hold a library beside a pak containing only other assets.
             try: needs_archives = uepak.unreal_paks(romfs, inline=False, mains=[mainnso]) or uepak.io_shader_tocs(romfs)
@@ -5459,9 +5484,9 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
             if needs_archives and not names:
                 red(f'the RomFS has Unreal shader archives, but there are no decoded shader code archives in {ued} (the NSP script writes them)')
         for nm in names:
-            if nm not in v1_names: found += ue_shaders(open(os.path.join(ued, nm), 'rb').read(), f'/ue_shaders/{nm}')   # PEANUTS: v1_names were taken above
+            if nm not in v1_names: found += ue_shaders(ue_archive(os.path.join(ued, nm)), f'/ue_shaders/{nm}')   # PEANUTS: v1_names were taken above
         ue_archived = ue_archived or bool(names)   # PEANUTS
-        results.append(('main', last_entries(found), var_pairs(found), {}))
+        results.append(('main', found.uniq, var_pairs(found), {}))
     for given, romfs in zip(dlc_n, dlc_v):
         name = os.path.basename(os.path.normpath(romfs))
         tag = 'aoc/' + (given or (name.removesuffix('.img') if is_image(romfs) else name))

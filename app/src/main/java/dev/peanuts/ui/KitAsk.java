@@ -130,7 +130,7 @@ final class KitAsk {
         Context c = a.getApplicationContext();
         new Thread(() -> {
             PnkFeedClient.hold(c, i.titleId, i.next);
-            a.runOnUiThread(() -> { KitsUi.kitChanged(); if (again != null) again.run(); });
+            a.runOnUiThread(() -> { KitsUi.feedChanged(); if (again != null) again.run(); });
         }, "kit-keep").start();
     }
 
@@ -168,9 +168,9 @@ final class KitAsk {
             } catch (java.io.IOException | RuntimeException e) { failed = KitWork.words(e); }
             String why = failed;
             a.runOnUiThread(() -> {
+                if (why == null && !i.companion) KitsUi.kitChanged();
                 if (a.isFinishing() || a.isDestroyed()) return;
                 if (why != null) { Feel.refused(a); new Sheet(a).setTitle("Not removed").setMessage(why).setPositiveButton("OK", null).show(); }
-                if (!i.companion) KitsUi.kitChanged();
                 if (again != null) again.run();
             });
         }, "kit-remove").start(), null, null, "Cancel", null);
